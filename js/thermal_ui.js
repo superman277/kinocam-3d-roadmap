@@ -1,19 +1,20 @@
 /**
- * KinoCam Thermal tab: LED holder design and heat propagation.
+ * KinoCam Thermal tab: LED holder design, cooling and heat propagation.
  *
  * Owns the holder design fitted to both LED heads (shown in every tab), the
  * cooling mode, the solver mesh, the transient solution (solved in time
  * slices, painted progressively), the 2D cross-section map, the warm-up
- * chart, the ranked design list, the engineering spec and the comparison of
- * all designs. Uses the optic chosen in the Lighting Lab (its
- * thermal_model and lift) through getOpticsPreset().
+ * chart, the ranked design list and the comparison of all designs. Uses the
+ * optic chosen in the Lighting Lab (its thermal_model and lift) through
+ * getOpticsPreset(). Every number is an estimate from a 2D model.
  */
-import {buildThermalModel, steadyThermal, simulateThermalAsync, wallPlugEfficiency, waterLoop, turbo, NICHIA, RESOLUTIONS} from './thermal.js';
-import {FORMS, formById, HOLDER, FAN, WATER, BOARD, holderEnvelope} from './holder.js';
+import {buildThermalModel, steadyThermal, simulateThermalAsync, wallPlugEfficiency, turbo, NICHIA, RESOLUTIONS} from './thermal.js';
+import {FORMS, formById, FAN, WATER} from './holder.js';
 import {attachThermalView} from './thermal_view.js';
 
-const TITLES = {run: 'Heat', holder: 'Holder', cooling: 'Cooling', mesh: 'Mesh', compare: 'Compare', dims: 'Dims'};
+const TITLES = {run: 'Heat', holder: 'Holder & cooling', compare: 'Compare', dims: 'Dims'};
 const COOL_LABEL = {passive: 'passive', fan: 'fans', water: 'water'};
+const COOL_COLOR = {passive: '#c9ccd6', fan: '#8fe3ff', water: '#5aa9ff'};
 const escHtml = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const fmtClock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const tjClass = v => v >= NICHIA.tj_max ? 'is-bad' : v >= NICHIA.tj_rated ? 'is-warn' : 'is-ok';
@@ -25,10 +26,10 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
   const $ = id => document.getElementById(id);
   const state = {
     band: 'uv', powerW: 20, ambientC: 25, cooling: 'passive', form: 'mono_xcut', res: 'standard',
-    scale: 'absolute', axis: 'area', t: 0, playing: false, speed: 60, last: 0, raf: 0,
+    scale: 'absolute', t: 0, playing: false, speed: 60, last: 0, raf: 0,
     run: null, runKey: '', model: null, modelKey: '', view: null, compare: null, compareKey: '', compareToken: 0,
-    simToken: 0, abort: null, active: false, drawer: 'run', collapsed: false, flow: true, cells: false,
-    solveMs: 0, convergence: null, lastPainted: -1,
+    simToken: 0, abort: null, active: false, drawer: 'run', collapsed: false, flow: true,
+    solveMs: 0, lastPainted: -1,
   };
   const dom = {
     layout: $('thermal-layout'), title: $('th-drawer-title'),
@@ -36,11 +37,11 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     panes: Object.fromEntries(Object.keys(TITLES).map(k => [k, $('th-drawer-' + k)])),
     time: $('th-time'), clock: $('th-clock'), play: $('btn-th-play'), power: $('th-power'), powerVal: $('th-power-val'),
     heatVal: $('th-heat-val'), ambient: $('th-ambient'), solveState: $('th-solve-state'), kpis: $('th-kpis'),
-    list: $('th-form-list'), spec: $('th-spec'), specSub: $('th-spec-sub'), coolNote: $('th-cool-note'),
-    coolFacts: $('th-cool-facts'), meshFacts: $('th-mesh-facts'), scatter: $('th-scatter'), facts: $('th-facts'),
+    list: $('th-form-list'), formNote: $('th-form-note'), coolNote: $('th-cool-note'), coolFacts: $('th-cool-facts'),
+    compare: $('th-compare'), compareBody: $('th-compare-body'), facts: $('th-facts'),
     tmax: $('th-tmax'), tj: $('th-tj'), steady: $('th-steady'), bar: $('th-bar'), barLo: $('th-bar-lo'), barHi: $('th-bar-hi'),
     section: $('th-section'), chart: $('th-chart'), note: $('th-note'), mapSub: $('th-map-sub'), mapWin: $('th-map-window'),
-    toolbarTitle: $('th-toolbar-title'),
+    toolbarTitle: $('th-toolbar-title'), fine: $('th-fine'),
   };
 
   /* ---------------- context ---------------- */
@@ -49,9 +50,8 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
   const liftOf = () => optics()?.geometry?.mount_lift_mm ?? 0;
   const form = () => formById(state.form);
   const channel = () => state.band === 'nir' ? 'NIR' : 'UV';
-  function headHeatW() {
-    const p = state.powerW;
-    return state.band === 'nir' ? p * (1 - .42) : p * (1 - wallPlugEfficiency(p));
+  function headHeatW(p = state.powerW, band = state.band) {
+    return band === 'nir' ? p * (1 - .42) : p * (1 - wallPlugEfficiency(p));
   }
 
   /** Fit the design to both heads (visible in every tab). */
@@ -79,15 +79,15 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
       b.classList.toggle('is-active', on);
       b.setAttribute('aria-pressed', String(on));
     }
-    setTimeout(() => { getSceneView?.()?.resize?.(); drawScatter(); paint(true); }, 200);
+    setTimeout(() => { getSceneView?.()?.resize?.(); drawCompare(); paint(true); }, 220);
   }
   function openDrawer(name) {
     if (!dom.panes[name]) return;
     state.drawer = name;
     dom.title.textContent = TITLES[name];
-    for (const [k, p] of Object.entries(dom.panes)) { p.hidden = k !== name; p.classList.toggle('is-active', k === name); }
+    for (const [k, p] of Object.entries(dom.panes)) { if (!p) continue; p.hidden = k !== name; p.classList.toggle('is-active', k === name); }
     setCollapsed(false);
-    if (name === 'compare') setTimeout(drawScatter, 220);
+    if (name === 'compare') setTimeout(drawCompare, 230);
   }
 
   /* ---------------- solving ---------------- */
@@ -96,10 +96,8 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     if (!tm) return null;
     const key = [optics()?.id, state.form, state.res].join('|');
     if (state.modelKey !== key) {
-      const t0 = performance.now();
       state.model = buildThermalModel(tm, form(), {res: RESOLUTIONS[state.res]});
       state.modelKey = key;
-      state.buildMs = performance.now() - t0;
     }
     return state.model;
   }
@@ -114,11 +112,10 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     } catch (err) { console.warn('KinoCam: heat view unavailable', err); }
   }
 
-  function runKey() {
-    return [state.modelKey, state.band, state.cooling, state.powerW, state.ambientC].join('|');
-  }
+  const runKey = () => [state.modelKey, state.band, state.cooling, state.powerW, state.ambientC].join('|');
 
   let resimTimer = 0;
+  /** New transient; the warm-up animation restarts from switch-on. */
   function resimulate(now = false) {
     clearTimeout(resimTimer);
     const go = () => {
@@ -129,15 +126,17 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
       const token = ++state.simToken;
       const key = runKey();
       state.run = null;
+      state.t = 0;
+      state.lastPainted = -1;
       dom.solveState.textContent = 'solving…';
       const t0 = performance.now();
       const opts = {heatW: headHeatW(), cooling: state.cooling, ambientC: state.ambientC, tEnd: 3600};
       if (state.res === 'fine') {
-        // Start the fine solve from the standard one (same holder, 0.5 mm).
         const coarse = buildThermalModel(tmOf(), form(), {res: RESOLUTIONS.standard});
         opts.hint = steadyThermal(coarse, opts);
       }
       let lastPaint = 0;
+      if (state.active) setPlaying(true);
       simulateThermalAsync(model, opts, (p, run) => {
         if (token !== state.simToken) return;
         state.run = run;
@@ -150,8 +149,9 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
         state.solveMs = performance.now() - t0;
         state.run = run;
         dom.solveState.textContent = `solved in ${(state.solveMs / 1000).toFixed(1)} s`;
-        renderKpis(); renderCoolingFacts(); renderMeshFacts();
+        renderKpis(); renderCoolingFacts();
         paint(true);
+        if (state.active && !state.playing && state.t < 3600) setPlaying(true);
       }).catch(err => { if (err?.name !== 'AbortError') console.warn('KinoCam: thermal solve failed', err); });
     };
     if (now) go(); else resimTimer = setTimeout(go, 160);
@@ -216,14 +216,14 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     const dec = hi - lo < 10 ? 1 : 0;
     dom.barLo.textContent = lo.toFixed(dec) + ' °C';
     dom.barHi.textContent = hi.toFixed(dec) + ' °C';
-    dom.mapSub.textContent = `${form().short} · ${state.powerW} W · ${COOL_LABEL[state.cooling]} · t ${fmtClock(t)}`;
+    dom.mapSub.textContent = `${form().short} · ${COOL_LABEL[state.cooling]} · t ${fmtClock(t)}`;
     drawSection(run, s, lo, hi);
     drawChart(run, t, range(run)[0]);
     const st = run.steadyInfo, bad = st.tj >= NICHIA.tj_max;
     dom.note.className = 'heat-note' + (bad ? ' is-bad' : '');
-    dom.note.textContent = `${form().short} · ${headHeatW().toFixed(1)} W of heat into the ${state.band.toUpperCase()} head · ` +
-      `${state.cooling === 'water' ? 'coolant at ' + st.tWater.toFixed(1) + ' °C' : state.cooling === 'fan' ? 'extraction fans' : 'natural convection + radiation'}` +
-      ` · ambient ${state.ambientC} °C · ${run.model.res} mm cells. ` + (bad ? 'Junction exceeds 130 °C.' : `Junction settles at ${st.tj.toFixed(0)} °C.`);
+    dom.note.textContent = `Estimate · ${headHeatW().toFixed(1)} W of heat into the ${state.band.toUpperCase()} head · ` +
+      `${state.cooling === 'water' ? 'coolant ' + st.tWater.toFixed(1) + ' °C' : state.cooling === 'fan' ? 'extraction fans' : 'natural convection + radiation'}` +
+      ` · ${state.ambientC} °C ambient · ${run.model.res} mm cells. ` + (bad ? 'Junction exceeds 130 °C.' : `Junction settles at ${st.tj.toFixed(0)} °C.`);
   }
 
   /** Solved cross-section (both halves), with the slot, the LEDs and the hot spot. */
@@ -250,51 +250,45 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     off.getContext('2d').putImageData(img, 0, 0);
     const rect = c.getBoundingClientRect();
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const W = Math.max(200, Math.round(rect.width));
-    const H = Math.round(Math.min(W * nz / cols, 190));
+    const W = Math.max(160, Math.round(rect.width));
+    const H = Math.round(Math.min(W * nz / cols, 150));
     c.style.height = H + 'px';
     if (c.width !== W * dpr || c.height !== H * dpr) { c.width = W * dpr; c.height = H * dpr; }
     const ctx = c.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    const scale = Math.min(W / cols, H / nz), ox = (W - cols * scale) / 2, oy = (H - nz * scale) / 2;
-    ctx.imageSmoothingEnabled = !state.cells;
+    // Keep a margin for the labels so nothing is cropped.
+    const pad = 4, scale = Math.min((W - 2 * pad) / cols, (H - 18) / nz);
+    const ox = (W - cols * scale) / 2, oy = 4;
+    ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(off, ox, oy, cols * scale, nz * scale);
     const px = y => ox + (y + yMax) / res * scale, pz = z => oy + (nz - (z - z0) / res) * scale;
-    if (state.cells && scale >= 3) {
-      ctx.strokeStyle = 'rgba(0,0,0,.28)'; ctx.lineWidth = .5;
-      ctx.beginPath();
-      for (let k = 0; k <= cols; k++) { ctx.moveTo(ox + k * scale, oy); ctx.lineTo(ox + k * scale, oy + nz * scale); }
-      for (let k = 0; k <= nz; k++) { ctx.moveTo(ox, oy + k * scale); ctx.lineTo(ox + cols * scale, oy + k * scale); }
-      ctx.stroke();
-    }
     ctx.font = '10px "JetBrains Mono", Consolas, monospace';
-    ctx.textAlign = 'center';
-    // Camera line of sight through the slot (Y = 0).
+    ctx.textBaseline = 'middle';
     if (m.form.kind === 'mono') {
       ctx.setLineDash([3, 3]); ctx.strokeStyle = 'rgba(125,211,252,.75)'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(px(0), oy); ctx.lineTo(px(0), oy + nz * scale); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = 'rgba(125,211,252,.9)'; ctx.fillText('camera', px(0), oy + 10);
     }
-    // LED faces of both rows.
     const tm = m.tm;
     for (const sgn of [1, -1]) {
-      const y = sgn * tm.F1[0], z = tm.F1[1];
       ctx.fillStyle = state.band === 'nir' ? '#ff7765' : '#b69cff';
-      ctx.beginPath(); ctx.arc(px(y), pz(z), 2.6, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(px(sgn * tm.F1[0]), pz(tm.F1[1]), 2.4, 0, Math.PI * 2); ctx.fill();
     }
-    ctx.fillStyle = '#f4f4f6';
-    ctx.fillText(`Tj ${s.tj.toFixed(0)} °C`, px(tm.F1[0]) + (px(tm.F1[0]) > W - 40 ? -28 : 30), pz(tm.F1[1]) + 12);
-    // Hot spot.
     const hi_ = hotAt % nx, hj = Math.floor(hotAt / nx), hy = y0 + (hi_ + .5) * res, hz = z0 + (hj + .5) * res;
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.arc(px(hy), pz(hz), 4, 0, Math.PI * 2); ctx.stroke();
-    // 10 mm scale bar.
+    // Bottom strip: camera, Tj and the 10 mm scale bar, inside the canvas.
+    const by = H - 7;
+    ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(125,211,252,.9)';
+    if (m.form.kind === 'mono') ctx.fillText('camera slot', 4, by);
+    ctx.textAlign = 'center'; ctx.fillStyle = '#f4f4f6';
+    ctx.fillText(`Tj ${s.tj.toFixed(0)} °C`, W / 2, by);
     const sb = 10 / res * scale;
     ctx.strokeStyle = 'rgba(244,244,246,.8)'; ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.moveTo(W - 8 - sb, H - 8); ctx.lineTo(W - 8, H - 8); ctx.stroke();
-    ctx.fillStyle = 'rgba(244,244,246,.8)'; ctx.fillText('10 mm', W - 8 - sb / 2, H - 12);
+    ctx.beginPath(); ctx.moveTo(W - 6 - sb, by); ctx.lineTo(W - 6, by); ctx.stroke();
+    ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(244,244,246,.8)';
+    ctx.fillText('10 mm', W - 10 - sb, by);
   }
 
   function drawChart(run, t, lo) {
@@ -302,17 +296,16 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     if (!c) return;
     const rect = c.getBoundingClientRect();
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const W = Math.max(200, Math.round(rect.width)), H = Math.max(90, Math.round(rect.height));
+    const W = Math.max(160, Math.round(rect.width)), H = Math.max(80, Math.round(rect.height));
     if (c.width !== W * dpr || c.height !== H * dpr) { c.width = W * dpr; c.height = H * dpr; }
     const ctx = c.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    const padL = 34, padR = 8, padT = 8, padB = 18;
+    const padL = 30, padR = 8, padT = 8, padB = 16;
     const top = Math.max(run.steadyTj, ...run.tj, 60) * 1.06;
-    const T0 = 3600;
-    const sx = x => padL + (W - padL - padR) * x / T0;
+    const sx = x => padL + (W - padL - padR) * x / 3600;
     const sy = y => padT + (H - padT - padB) * (1 - (y - lo) / (top - lo));
-    ctx.font = '10px "JetBrains Mono", Consolas, monospace';
+    ctx.font = '9.5px "JetBrains Mono", Consolas, monospace';
     ctx.fillStyle = '#8b8f9c'; ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = 1;
     const step = top - lo > 120 ? 40 : top - lo > 60 ? 20 : 10;
     for (let v = Math.ceil(lo / step) * step; v <= top; v += step) {
@@ -320,7 +313,7 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
       ctx.textAlign = 'right'; ctx.fillText(v + '°', padL - 4, sy(v) + 3);
     }
     ctx.textAlign = 'center';
-    for (const mnt of [0, 15, 30, 45, 60]) ctx.fillText(mnt + ' min', sx(mnt * 60), H - 5);
+    for (const mnt of [0, 15, 30, 45, 60]) ctx.fillText(mnt + (mnt ? '' : ' min'), Math.min(W - 14, Math.max(padL + 12, sx(mnt * 60))), H - 4);
     for (const [limit, col] of [[NICHIA.tj_max, '#ef4444'], [NICHIA.tj_rated, '#f59e0b']]) {
       if (limit > top) continue;
       ctx.setLineDash([4, 3]); ctx.strokeStyle = col; ctx.globalAlpha = .7;
@@ -340,13 +333,13 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     ctx.beginPath(); ctx.moveTo(sx(t), padT); ctx.lineTo(sx(t), H - padB); ctx.stroke();
     const s = run.sample(t);
     for (const [v, col] of [[s.tj, '#ff7a45'], [s.tmax, '#f4f4f6']]) {
-      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(sx(t), sy(v), 2.6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(sx(t), sy(v), 2.4, 0, Math.PI * 2); ctx.fill();
     }
-    const ly = H - padB - 8;
+    const ly = H - padB - 7;
     ctx.textAlign = 'right';
-    let x = W - padR - 4;
-    for (const [label, col] of [['fins mean', 'rgba(160,170,190,.9)'], ['T max', '#f4f4f6'], ['Tj', '#ff7a45'], ...(run.water ? [['coolant', '#5aa9ff']] : [])]) {
-      ctx.fillStyle = col; ctx.fillText(label, x, ly); x -= ctx.measureText(label).width + 12;
+    let x = W - padR - 2;
+    for (const [label, col] of [['fins', 'rgba(160,170,190,.9)'], ['T max', '#f4f4f6'], ['Tj', '#ff7a45'], ...(run.water ? [['coolant', '#5aa9ff']] : [])]) {
+      ctx.fillStyle = col; ctx.fillText(label, x, ly); x -= ctx.measureText(label).width + 10;
     }
   }
 
@@ -363,12 +356,11 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
       <div class="lab-kpi"><span class="lab-kpi__lbl">95 % warm-up</span><strong class="lab-kpi__val">${t95 ? fmtClock(t95) + ' min' : '> 60 min'}</strong></div>`;
   }
 
-  function renderDesignPanel() {
-    renderList(); renderSpec(); renderFacts(); drawScatter(); renderCoolingFacts(); renderMeshFacts();
-  }
+  function renderDesignPanel() { renderList(); renderFacts(); drawCompare(); renderCoolingFacts(); }
 
   function renderList() {
-    const rows = state.compare, el = dom.list;
+    const rows = state.compare, el = dom.list, f = form();
+    if (dom.formNote) dom.formNote.textContent = `${f.note} ${f.process}.`;
     if (!el) return;
     if (!rows) { el.innerHTML = '<span class="mono-muted">Solving the designs…</span>'; return; }
     const pick = r => r.res[effectiveCooling(r.form)];
@@ -389,175 +381,95 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     }).join('');
   }
 
-  function renderSpec() {
-    const f = form(), tm = tmOf();
-    if (!dom.spec || !tm) return;
-    const env = holderEnvelope(f, tm), sec = env.section, e = sec.extent, fin = sec.fin;
-    const row = selectedRow(), m = row?.model;
-    const dx = env.x[1] - env.x[0], dy = env.y[1] - env.y[0], dz = env.z[1] - env.z[0];
-    const lowest = Math.min(env.z[0], ...sec.regions.filter(r => r.kind !== 'pcb').flatMap(r => r.pts.map(p => p[1])));
-    const lines = [
-      ['Envelope X × Y × Z', `${dx.toFixed(0)} × ${dy.toFixed(0)} × ${dz.toFixed(0)} mm`],
-      ['Above the mean flour', `${lowest.toFixed(1)} → ${env.z[1].toFixed(1)} mm (optics below: 3.4 mm)`],
-    ];
-    if (m) lines.push(['Mass · surface (head)', `${(m.mass_kg * 1000).toFixed(0)} g · ${(m.area_m2 * 1e4).toFixed(0)} cm²`]);
-    lines.push(['Material', f.kind === 'row' ? '6063-T5 extrusions + carrier frame' : HOLDER.material]);
-    lines.push(['Process', f.process]);
-    lines.push(['Boards', `2 × Al-core MCPCB ${(2 * 29.1).toFixed(1)} × ${(BOARD.u[1] - BOARD.u[0]).toFixed(1)} × 1.6 mm, 5 × M2.5 each, tilted 35°`]);
-    lines.push(['Interface', HOLDER.tim]);
-    if (f.kind === 'mono') {
-      lines.push(['Camera slot', `${(2 * e.ySlot).toFixed(1)} mm along the whole line; ${HOLDER.WALL} mm walls to ${e.zTip.toFixed(0)} mm`]);
-      lines.push(['End plates', `rear ${HOLDER.END} mm (2 × M4 into the hanger yoke, 4 × M3), front bridge ${HOLDER.END} mm (6 × M3)`]);
-    }
-    if (fin?.type === 'xcut') lines.push(['Fins', `${fin.n} cross-cut plates · ${fin.t} mm thick · ${fin.h} mm high · ${fin.gap.toFixed(1)} mm gap`]);
-    else if (fin?.type === 'long') lines.push(['Fins', `${fin.n} plates per half along the line · ${fin.t} mm · ${fin.h} mm high · ${fin.gap.toFixed(1)} mm gap`]);
-    else if (fin?.type === 'pin') lines.push(['Pins', `Ø${fin.d} mm × ${fin.h} mm · pitch ${fin.pitchY} × ${fin.pitchX} mm · ${fin.columns.length * Math.round(HOLDER.L / fin.pitchX)} per half`]);
-    if (f.channel) {
-      lines.push(['Cold plate', `Ø${f.channel.d} mm gun-drilled channel per half, ${(-f.channel.w + BOARD.w[0] - f.channel.d / 2).toFixed(1)} mm wall to the board`]);
-      lines.push(['Coolant loop', `${WATER.flow_lpm} L/min per head · ${WATER.hose} · front U-bend, rear fittings`]);
-      lines.push(['Remote cooler', `${WATER.unit_mm.join(' × ')} mm on the bench, ${Math.abs(WATER.unit_pos_mm[0]).toFixed(0)} mm behind the line; 120 mm fan blows away from the belt`]);
-    }
-    if (state.cooling === 'fan' && f.kind === 'mono') lines.push(['Fans', `4 × ${FAN.size_mm} mm per head on a hood, tilted ${FAN.tilt_deg}° outward, extraction`]);
-    dom.specSub.textContent = f.short;
-    dom.spec.innerHTML = `<p>${escHtml(f.note)}</p>` + lines.map(([k, v]) => `<span>${escHtml(k)}</span><strong>${escHtml(v)}</strong>`).join('');
-  }
-
   function renderCoolingFacts() {
     const run = state.run;
-    for (const b of document.querySelectorAll('[data-th-cooling]')) {
-      b.classList.toggle('is-active', b.dataset.thCooling === state.cooling);
-    }
+    for (const b of document.querySelectorAll('[data-th-cooling]')) b.classList.toggle('is-active', b.dataset.thCooling === state.cooling);
     if (dom.coolNote) dom.coolNote.textContent = state.cooling === 'water'
       ? WATER.label + '. No air is moved at the belt.'
-      : state.cooling === 'fan' ? FAN.label + '. Air enters at the outer side of the fins and leaves away from the flour and the camera slot.'
+      : state.cooling === 'fan' ? FAN.label + '. No air reaches the flour or the camera slot.'
       : 'Natural convection and radiation only: zero airflow at the flour, nothing to clean or fail.';
     if (!dom.coolFacts) return;
     const st = run?.steadyInfo;
     if (!st) { dom.coolFacts.innerHTML = '<span>Solving…</span><strong></strong>'; return; }
-    let html = `<span>h fins / open faces</span><strong>${st.h.channel.toFixed(1)} / ${st.h.open.toFixed(1)} W/m²K</strong>`;
+    let html = `<span>Heat into the head</span><strong>${st.heatW.toFixed(1)} W (${(st.heatW / 2).toFixed(1)} W per row)</strong>
+      <span>h fins / open faces</span><strong>${st.h.channel.toFixed(1)} / ${st.h.open.toFixed(1)} W/m²K</strong>`;
     if (state.cooling === 'fan' && st.fan) {
       const fo = st.fan;
       html += `<span>Fans</span><strong>${FAN.per_row * 2} × ${FAN.size_mm} mm per head · ${(fo.power_w * 2).toFixed(1)} W</strong>
-        <span>Airflow per row</span><strong>${(fo.Q * 60000).toFixed(0)} L/min · ${(fo.Q * 3600).toFixed(1)} m³/h</strong>
+        <span>Airflow per side</span><strong>${(fo.Q * 60000).toFixed(0)} L/min · ${(fo.Q * 3600).toFixed(1)} m³/h</strong>
         <span>Between the fins</span><strong>${fo.V.toFixed(2)} m/s · Δp ${fo.dp.toFixed(1)} Pa · Re ${fo.re.toFixed(0)}</strong>`;
     }
     if (state.cooling === 'water' && st.water) {
       const w = st.water;
       html += `<span>Coolant</span><strong>${WATER.flow_lpm} L/min · ${w.V.toFixed(2)} m/s · Re ${w.re.toFixed(0)}</strong>
         <span>h in the channel</span><strong>${w.h.toFixed(0)} W/m²K</strong>
-        <span>Coolant temperature</span><strong>${st.tWater.toFixed(1)} °C (ambient + ${(st.tWater - state.ambientC).toFixed(1)} K)</strong>
-        <span>Rise along the channel</span><strong>${(st.heatW / w.mdotCp).toFixed(2)} K</strong>
-        <span>Loop Δp · pump · cooler fan</span><strong>${(w.dp / 1000).toFixed(1)} kPa · ${w.pump_w} W · ${w.fan_w} W</strong>
-        <span>Radiator (both heads)</span><strong>${w.R_rad} K/W water to air</strong>`;
+        <span>Coolant temperature</span><strong>${st.tWater.toFixed(1)} °C (+${(st.tWater - state.ambientC).toFixed(1)} K)</strong>
+        <span>Loop Δp · pump · cooler fan</span><strong>${(w.dp / 1000).toFixed(1)} kPa · ${w.pump_w} W · ${w.fan_w} W</strong>`;
     }
-    html += `<span>Heat into the head</span><strong>${st.heatW.toFixed(1)} W (${(st.heatW / 2).toFixed(1)} W per row)</strong>`;
     dom.coolFacts.innerHTML = html;
-  }
-
-  function renderMeshFacts() {
-    for (const b of document.querySelectorAll('[data-th-res]')) b.classList.toggle('is-active', b.dataset.thRes === state.res);
-    const m = state.model;
-    if (!dom.meshFacts || !m) return;
-    const conv = state.convergence;
-    dom.meshFacts.innerHTML = `
-      <span>Cell size</span><strong>${m.res} mm</strong>
-      <span>Solid cells (both halves)</span><strong>${m.cells.toLocaleString('en-US')}</strong>
-      <span>Grid (one half)</span><strong>${m.nx} × ${m.nz}</strong>
-      <span>Transient 0 → 60 min</span><strong>${state.solveMs ? (state.solveMs / 1000).toFixed(1) + ' s' : '…'}</strong>
-      <span>Grid convergence (steady T<sub>j</sub>)</span><strong>${conv ? `${conv.std.toFixed(2)} → ${conv.fine.toFixed(2)} °C (Δ ${(conv.fine - conv.std).toFixed(2)} K)` : '<button id="btn-th-converge" class="btn-outline btn-xs" type="button">Check 0.5 vs 0.25 mm</button>'}</strong>`;
-    $('btn-th-converge')?.addEventListener('click', () => {
-      const tm = tmOf(), opts = {heatW: headHeatW(), cooling: state.cooling, ambientC: state.ambientC};
-      $('btn-th-converge').textContent = 'solving…';
-      setTimeout(() => {
-        const a = steadyThermal(buildThermalModel(tm, form(), {res: RESOLUTIONS.standard}), opts);
-        const b = steadyThermal(buildThermalModel(tm, form(), {res: RESOLUTIONS.fine}), {...opts, hint: a});
-        state.convergence = {std: a.tj, fine: b.tj};
-        renderMeshFacts();
-      }, 30);
-    });
   }
 
   function renderFacts() {
     const row = selectedRow();
     if (!dom.facts) return;
-    if (!row) { dom.facts.innerHTML = '<span>Solving…</span><strong></strong>'; return; }
+    if (!row) { dom.facts.innerHTML = ''; return; }
     const c = effectiveCooling(row.form), st = row.res[c], m = row.model;
-    const area = m.area_m2, massG = m.mass_kg * 1000, vol = m.volume_cm3, G = 1 / st.rSink;
-    const derate = 100 * -0.0028 * (st.tj - 25);
+    const G = 1 / st.rSink;
     dom.facts.innerHTML = `
-      <span>Steady T<sub>j</sub> / holder max</span><strong class="${tjClass(st.tj)}">${st.tj.toFixed(0)} / ${st.tmax.toFixed(0)} °C</strong>
-      <span>R holder→air · junction→air</span><strong>${st.rSink.toFixed(2)} · ${st.rJA.toFixed(2)} K/W</strong>
-      <span>Surface · mass · envelope</span><strong>${(area * 1e4).toFixed(0)} cm² · ${massG.toFixed(0)} g · ${vol.toFixed(0)} cm³</strong>
-      <span title="Heat removed per kelvin and per m² of surface">Surface efficiency 1/(R·A)</span><strong>${(G / area).toFixed(1)} W/m²K</strong>
-      <span title="Conductance per 100 g of aluminium">Mass efficiency</span><strong>${(G / massG * 100).toFixed(2)} W/K per 100 g</strong>
-      <span title="Conductance per 100 cm³ of envelope">Volume efficiency</span><strong>${(G / vol * 100).toFixed(2)} W/K per 100 cm³</strong>
-      <span>Fin efficiency</span><strong>${row.form.fin ? (100 * st.finEfficiency).toFixed(0) + ' %' : '–'}</strong>
-      <span>UV flux at steady T<sub>j</sub></span><strong>${derate.toFixed(0)} %</strong>`;
+      <span>Selected · ${escHtml(row.form.short)} · ${COOL_LABEL[c]}</span><strong class="${tjClass(st.tj)}">${st.tj.toFixed(0)} °C</strong>
+      <span>Conductance per 100 g of aluminium</span><strong>${(G / (m.mass_kg * 1000) * 100).toFixed(2)} W/K</strong>
+      <span>Conductance per 100 cm³ of envelope</span><strong>${(G / m.volume_cm3 * 100).toFixed(2)} W/K</strong>
+      <span>UV flux at steady T<sub>j</sub></span><strong>${(100 * -0.0028 * (st.tj - 25)).toFixed(0)} %</strong>`;
   }
 
-  function drawScatter() {
-    const c = dom.scatter, rows = state.compare;
+  /** Grouped horizontal bars: steady Tj per design and cooling, sorted by the best mode. */
+  function drawCompare() {
+    const c = dom.compare, rows = state.compare;
     if (!c || !rows) return;
     const rect = c.getBoundingClientRect();
     if (rect.width < 10) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(rect.width), H = Math.round(rect.height);
+    const order = rows.slice().sort((a, b) => Math.min(...Object.values(a.res).map(v => v.tj)) - Math.min(...Object.values(b.res).map(v => v.tj)));
+    const barH = 7, gap = 3, groupGap = 10, labelH = 13;
+    const H = 10 + order.reduce((s, r) => s + labelH + Object.keys(r.res).length * (barH + gap) + groupGap, 0) + 14;
+    const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(rect.width);
+    c.style.height = H + 'px';
     c.width = W * dpr; c.height = H * dpr;
     const ctx = c.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    const axis = state.axis;
-    const xOf = r => axis === 'mass' ? r.model.mass_kg * 1000 : axis === 'volume' ? r.model.volume_cm3 : r.model.area_m2 * 1e4;
-    const unit = axis === 'mass' ? 'g' : axis === 'volume' ? 'cm³' : 'cm²';
-    const xs = rows.map(xOf), ys = rows.flatMap(r => Object.values(r.res).map(v => v.tj));
-    const padL = 34, padR = 10, padT = 10, padB = 22;
-    const x1 = Math.max(...xs) * 1.12;
-    const y0 = Math.floor(state.ambientC / 10) * 10, y1 = Math.max(140, Math.ceil(Math.max(...ys) / 10) * 10 + 10);
-    const sx = x => padL + (W - padL - padR) * x / x1;
-    const sy = y => padT + (H - padT - padB) * (1 - (y - y0) / (y1 - y0));
-    ctx.font = '10px "JetBrains Mono", Consolas, monospace';
-    ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.fillStyle = '#8b8f9c'; ctx.lineWidth = 1;
-    const ys0 = y1 - y0 > 120 ? 40 : 20;
-    for (let v = Math.ceil(y0 / ys0) * ys0; v <= y1; v += ys0) {
-      ctx.beginPath(); ctx.moveTo(padL, sy(v)); ctx.lineTo(W - padR, sy(v)); ctx.stroke();
-      ctx.textAlign = 'right'; ctx.fillText(v + '°', padL - 4, sy(v) + 3);
-    }
-    const xstep = [50, 100, 200, 250, 500, 1000].find(s => x1 / s <= 6) || 1000;
-    ctx.textAlign = 'center';
-    for (let v = 0; v <= x1; v += xstep) ctx.fillText(String(v), sx(v), H - 8);
-    ctx.textAlign = 'right'; ctx.fillText(unit, W - padR, H - 8);
-    for (const [limit, col] of [[NICHIA.tj_max, '#ef4444'], [NICHIA.tj_rated, '#f59e0b']]) {
-      if (limit > y1) continue;
-      ctx.setLineDash([4, 3]); ctx.strokeStyle = col; ctx.globalAlpha = .65;
-      ctx.beginPath(); ctx.moveTo(padL, sy(limit)); ctx.lineTo(W - padR, sy(limit)); ctx.stroke();
+    const x0 = 8, x1 = W - 46, t0 = state.ambientC, t1 = Math.max(140, ...rows.flatMap(r => Object.values(r.res).map(v => v.tj))) + 5;
+    const sx = v => x0 + (x1 - x0) * (v - t0) / (t1 - t0);
+    for (const [limit, col] of [[NICHIA.tj_rated, '#f59e0b'], [NICHIA.tj_max, '#ef4444']]) {
+      ctx.setLineDash([3, 3]); ctx.strokeStyle = col; ctx.globalAlpha = .6;
+      ctx.beginPath(); ctx.moveTo(sx(limit), 4); ctx.lineTo(sx(limit), H - 14); ctx.stroke();
       ctx.setLineDash([]); ctx.globalAlpha = 1;
+      ctx.fillStyle = col; ctx.font = '9.5px "JetBrains Mono", Consolas, monospace'; ctx.textAlign = 'center';
+      ctx.fillText(limit + '°', sx(limit), H - 4);
     }
-    const placed = [];
-    for (const r of rows) {
-      const x = sx(xOf(r)), sel = r.form.id === state.form;
-      const pts = Object.entries(r.res).map(([k, v]) => [k, sy(v.tj)]);
-      if (pts.length > 1) {
-        ctx.strokeStyle = sel ? 'rgba(224,70,34,.8)' : 'rgba(150,160,180,.35)'; ctx.lineWidth = sel ? 1.6 : 1;
-        ctx.beginPath(); ctx.moveTo(x, pts[0][1]); ctx.lineTo(x, pts[1][1]); ctx.stroke();
+    let y = 10;
+    for (const r of order) {
+      const sel = r.form.id === state.form;
+      ctx.font = (sel ? '600 ' : '') + '11px "Inter","Segoe UI",sans-serif';
+      ctx.fillStyle = sel ? '#f4f4f6' : '#a6aab6'; ctx.textAlign = 'left';
+      ctx.fillText(r.form.short + (sel ? '  ◂ selected' : ''), x0, y + 9);
+      y += labelH;
+      for (const [k, v] of Object.entries(r.res)) {
+        ctx.fillStyle = 'rgba(255,255,255,.05)'; ctx.fillRect(x0, y, x1 - x0, barH);
+        ctx.fillStyle = COOL_COLOR[k]; ctx.globalAlpha = sel ? 1 : .72;
+        ctx.fillRect(x0, y, Math.max(2, sx(v.tj) - x0), barH);
+        ctx.globalAlpha = 1;
+        ctx.font = '10px "JetBrains Mono", Consolas, monospace'; ctx.textAlign = 'left';
+        ctx.fillStyle = tjColor(v.tj);
+        ctx.fillText(v.tj.toFixed(0) + ' °C', Math.min(x1 + 4, sx(v.tj) + 4), y + barH - .5);
+        y += barH + gap;
       }
-      for (const [k, y] of pts) {
-        if (k === 'passive') { ctx.fillStyle = sel ? '#e04622' : '#c9ccd6'; ctx.beginPath(); ctx.arc(x, y, sel ? 4.2 : 3.2, 0, Math.PI * 2); ctx.fill(); }
-        else if (k === 'fan') { ctx.strokeStyle = sel ? '#e04622' : '#8fe3ff'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(x, y, sel ? 4 : 3.2, 0, Math.PI * 2); ctx.stroke(); }
-        else { ctx.fillStyle = sel ? '#e04622' : '#5aa9ff'; ctx.beginPath(); ctx.moveTo(x, y - 4.5); ctx.lineTo(x + 4.5, y); ctx.lineTo(x, y + 4.5); ctx.lineTo(x - 4.5, y); ctx.closePath(); ctx.fill(); }
-      }
-      const yp = pts[0][1];
-      ctx.font = (sel ? '600 ' : '') + '10px "Inter","Segoe UI",sans-serif';
-      const label = r.form.short.replace('Integrated ', ''), tw = ctx.measureText(label).width, th = 11;
-      const slots = [[x + 6, yp - th / 2], [x - 6 - tw, yp - th / 2], [x - tw / 2, yp - 7 - th], [x - tw / 2, yp + 6],
-        [x + 6, yp - th * 1.6], [x - 6 - tw, yp - th * 1.6], [x + 6, yp + th * .6], [x - 6 - tw, yp + th * .6]];
-      const free = ([lx, ly]) => lx >= padL + 1 && lx + tw <= W - padR && ly >= padT && ly + th <= H - padB &&
-        !placed.some(q => lx < q[0] + q[2] + 2 && lx + tw + 2 > q[0] && ly < q[1] + q[3] && ly + th > q[1]);
-      const [lx, ly] = slots.find(free) || slots[0];
-      placed.push([lx, ly, tw, th]);
-      ctx.fillStyle = sel ? '#f4f4f6' : '#a6aab6';
-      ctx.textAlign = 'left';
-      ctx.fillText(label, lx, ly + th - 2);
-      ctx.font = '10px "JetBrains Mono", Consolas, monospace';
+      y += groupGap;
     }
+    if (dom.compareBody) dom.compareBody.innerHTML = order.map(r => {
+      const st = r.res[effectiveCooling(r.form)];
+      return `<tr class="${r.form.id === state.form ? 'is-active' : ''}"><td>${escHtml(r.form.short.replace('Integrated ', ''))}</td><td class="num">${(r.model.mass_kg * 1000).toFixed(0)}</td>
+        <td class="num">${(r.model.area_m2 * 1e4).toFixed(0)}</td><td class="num">${r.model.volume_cm3.toFixed(0)}</td><td class="num">${st.rSink.toFixed(2)}</td></tr>`;
+    }).join('');
   }
 
   function updateToolbar() {
@@ -567,9 +479,8 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
   /* ---------------- actions ---------------- */
   function refreshAll({design = true} = {}) {
     if (design) applyDesign();
-    state.convergence = null;
     updateToolbar();
-    renderSpec(); renderCoolingFacts(); renderList(); renderFacts(); drawScatter();
+    renderCoolingFacts(); renderList(); renderFacts(); drawCompare();
     if (state.active) { attachView(); resimulate(true); }
   }
   function selectForm(id) {
@@ -600,10 +511,11 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     const dt = state.last ? Math.min(.1, (now - state.last) / 1000) : 0;
     state.last = now;
     const solved = state.run ? state.run.times[state.run.times.length - 1] : 0;
-    state.t = Math.min(3600, Math.min(state.t + dt * state.speed, Math.max(solved, state.t)));
+    // Play up to what is solved; the solver runs well ahead of the playback.
+    state.t = Math.min(3600, state.t + dt * state.speed, Math.max(solved, state.t));
     paint();
-    if (state.t >= 3600) setPlaying(false);
-    else state.raf = requestAnimationFrame(heatLoop);
+    if (state.t >= 3600) { setPlaying(false); return; }
+    state.raf = requestAnimationFrame(heatLoop);
   }
   function setPlaying(on) {
     state.playing = Boolean(on) && state.active;
@@ -622,6 +534,7 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     $('btn-th-map-min')?.addEventListener('click', () => {
       const min = dom.mapWin.classList.toggle('is-min');
       $('btn-th-map-min').textContent = min ? '+' : '–';
+      if (!min) setTimeout(() => paint(true), 30);
     });
     for (const b of document.querySelectorAll('[data-th-band]')) b.addEventListener('click', () => {
       state.band = b.dataset.thBand === 'nir' ? 'nir' : 'uv';
@@ -629,7 +542,10 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
         const on = x.dataset.thBand === state.band;
         x.classList.toggle('is-active', on); x.setAttribute('aria-pressed', String(on));
       }
+      // Fly to the head being solved.
       getSceneView?.()?.setFocusBand?.(state.band);
+      jumpCameraPreset?.('led');
+      $('btn-th-closeup')?.classList.add('is-active'); $('btn-th-overview')?.classList.remove('is-active');
       setPower(state.powerW, false);
       refreshAll({design: false});
       ensureComparison();
@@ -654,20 +570,13 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
       for (const x of document.querySelectorAll('[data-th-scale]')) x.classList.toggle('is-active', x === b);
       paint(true);
     });
+    dom.fine?.addEventListener('change', () => {
+      state.res = dom.fine.checked ? 'fine' : 'standard';
+      refreshAll({design: false});
+    });
     dom.list?.addEventListener('click', e => { const b = e.target.closest('[data-pick-form]'); if (b) selectForm(b.dataset.pickForm); });
     for (const b of document.querySelectorAll('[data-th-cooling]')) b.addEventListener('click', () => setCooling(b.dataset.thCooling));
     $('th-flow')?.addEventListener('change', e => { state.flow = e.target.checked; setFlowVisible(state.flow); });
-    for (const b of document.querySelectorAll('[data-th-res]')) b.addEventListener('click', () => {
-      state.res = b.dataset.thRes === 'fine' ? 'fine' : 'standard';
-      renderMeshFacts();
-      refreshAll({design: false});
-    });
-    $('th-cells')?.addEventListener('change', e => { state.cells = e.target.checked; paint(true); });
-    for (const b of document.querySelectorAll('[data-th-axis]')) b.addEventListener('click', () => {
-      state.axis = b.dataset.thAxis;
-      for (const x of document.querySelectorAll('[data-th-axis]')) x.classList.toggle('is-active', x === b);
-      drawScatter();
-    });
     $('btn-th-closeup')?.addEventListener('click', () => {
       jumpCameraPreset?.('led');
       $('btn-th-closeup').classList.add('is-active'); $('btn-th-overview').classList.remove('is-active');
@@ -676,6 +585,7 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
       jumpCameraPreset?.('isometric');
       $('btn-th-overview').classList.add('is-active'); $('btn-th-closeup').classList.remove('is-active');
     });
+    window.addEventListener('resize', () => { if (state.active) { drawCompare(); paint(true); } });
   }
 
   wire();
@@ -701,11 +611,10 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
       applyDesign();
       attachView();
       ensureComparison();
-      renderSpec(); renderCoolingFacts(); renderMeshFacts();
-      if (!state.run || state.runKey !== runKey()) { state.t = 0; resimulate(true); }
-      else paint(true);
-      setPlaying(true);
-      setTimeout(() => { drawScatter(); paint(true); }, 260);
+      renderCoolingFacts(); renderList();
+      if (!state.run || state.runKey !== runKey()) resimulate(true);
+      else { paint(true); setPlaying(true); }
+      setTimeout(() => { drawCompare(); paint(true); }, 260);
     },
     onLeave() {
       state.active = false;
@@ -714,5 +623,26 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
       state.view = null;
     },
     getDesign: () => ({form: form(), cooling: state.cooling, tm: tmOf(), liftMm: liftOf()}),
+    /** Data for the estimate report: all designs and the current run. */
+    async getReportData() {
+      const tm = tmOf();
+      if (!tm) return null;
+      const out = {powerW: state.powerW, ambientC: state.ambientC, designs: []};
+      for (const band of ['uv', 'nir']) {
+        const opts = {heatW: headHeatW(state.powerW, band), ambientC: state.ambientC};
+        for (const f of FORMS) {
+          const model = buildThermalModel(tm, f, {res: RESOLUTIONS.standard});
+          for (const c of f.cooling) {
+            const st = steadyThermal(model, {...opts, cooling: c});
+            out.designs.push({band, form: f, cooling: c, tj: st.tj, tmax: st.tmax, rSink: st.rSink, rJA: st.rJA, heatW: st.heatW,
+              mass_g: model.mass_kg * 1000, area_cm2: model.area_m2 * 1e4, volume_cm3: model.volume_cm3, tWater: st.tWater,
+              fan: st.fan, water: st.water, t95: st.t95Estimate});
+          }
+          await new Promise(r => setTimeout(r, 0));
+        }
+      }
+      out.current = {form: form(), cooling: state.cooling, band: state.band, run: state.run ? {steadyTj: state.run.steadyTj, steadyMax: state.run.steadyMax, t95: state.run.t95} : null};
+      return out;
+    },
   };
 }

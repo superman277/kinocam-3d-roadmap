@@ -23,7 +23,8 @@ import { createLedOpticsController } from './led_optics_ui.js';
 import { createThermalController } from './thermal_ui.js';
 import { createDimsController } from './dims.js';
 import { createTargetLibrary } from './targets.js';
-import { createPcScreen, createPcSpecCard } from './pc_screen.js';
+import { createPcScreen, createPcSpecCard, pcRequirements } from './pc_screen.js';
+import { buildReport, buildDimsReport, download } from './report.js';
 
 const DEFAULT_SHEET_URL =
   'https://docs.google.com/spreadsheets/d/1OKvaHnzRDPgl_QShqen0bXhV_-IW65CeumdWnQP373c/edit';
@@ -37,18 +38,6 @@ const RESOLUTION_MAP = Object.freeze({
   '4k':    { width: 3840, height: 2160, label: '3840 × 2160 px (4K UHD)' },
 });
 
-const HERO_STILLS = Object.freeze({
-  1: {
-    url: 'assets/renders/phase1_hero.png',
-    filename: 'kinocam_phase1_cycles_4k.png',
-    meta: 'Phase 1 (Mid-Feb) · Pre-rendered 4K Cycles Still',
-  },
-  2: {
-    url: 'assets/renders/phase2_hero.png',
-    filename: 'kinocam_phase2_cycles_4k.png',
-    meta: 'Phase 2 (TBD · T-Link + 4-UV) · Pre-rendered 4K Cycles Still',
-  },
-});
 
 const BUILTIN_LED_PRESETS = {
   baseline: {
@@ -280,9 +269,9 @@ const appState = {
   rtOverlayVisible: false,
   rtSplitMode: true,
   rtSplitPct: 50,
-  rtActiveImageUrl: HERO_STILLS[1].url,
-  rtActiveFilename: HERO_STILLS[1].filename,
-  rtActiveMeta: HERO_STILLS[1].meta,
+  rtActiveImageUrl: '',
+  rtActiveFilename: '',
+  rtActiveMeta: '',
 
   // Verification Matrix state
   matrixItems: [],
@@ -402,7 +391,6 @@ const dom = {
   viewportFallback: $('viewport-fallback'),
   fallbackCanvas: $('fallback-canvas'),
   fallbackMsg: $('fallback-msg'),
-  btnFallbackHero: $('btn-fallback-hero'),
 
   // Cycles Controls & Split-Compare Overlay
   rtModeCaption: $('rt-mode-caption'),
@@ -428,7 +416,6 @@ const dom = {
   rtProgressTime: $('rt-progress-time'),
   btnCancelPoll: $('btn-cancel-poll'),
   rtErrorBox: $('rt-error-box'),
-  stillCards: Array.from(document.querySelectorAll('[data-still-phase]')),
   btnCompareCurrent: $('btn-compare-current'),
   btnSaveLastPng: $('btn-save-last-png'),
 
@@ -506,6 +493,7 @@ function openDrawer(name) {
 }
 
 function setActiveCamPresetMenu(presetName) {
+  appState.cameraPreset = presetName;
   $('btn-exit-detail').hidden=presetName==='isometric';
   dom.btnLabCloseup?.classList.toggle('is-active',presetName==='led');
   dom.btnLabOverview?.classList.toggle('is-active',presetName==='isometric');
@@ -650,7 +638,133 @@ function updateResolutionReadouts(metrics) {
   $('res-bar').textContent = `${um(2 * dx)} across · ${um(2 * m.step_mm)} along`;
   $('res-line').textContent = `${m.fov_x_mm.toFixed(1)} mm · ${fps.toFixed(0)} fps`;
 }
+/** PDF / Excel estimate report of all tabs. */
+async function exportReport(kind) {
+  const view = appState.sceneView, status = $('report-status');
+  if (!view || !ledOpticsCtrl?.getState?.().data) { if (status) status.textContent = 'The 3D scene is still loading.'; return; }
+  try {
+    if (status) status.textContent = 'Solving every design and capturing the views…';
+    await new Promise(r => setTimeout(r, 30));
+    const m = view.getState?.() || sim.snapshot();
+    const lab = ledOpticsCtrl.getState();
+    const thermal = await thermalCtrl?.getReportData?.();
+    const pc = pcRequirements(m, view.getConfig().pc_indus, targetState.spatialPx);
+    const shots = view.captureViews?.(['isometric', 'led']) || [];
+    const snapshots = shots.map(s => ({url: s.url, caption: s.name === 'led' ? 'LED head close-up (current holder and cooling).' : 'Rig overview.', maxH: s.name === 'led' ? 210 : 260}));
+    const sec = $('th-section');
+    if (sec && sec.width > 10 && thermalCtrl?.state?.run) snapshots.push({url: sec.toDataURL('image/jpeg', .9), caption: 'Solved holder cross-section (Thermal tab).', maxH: 140});
+    const des = thermalCtrl?.getDesign?.();
+    const notes = [
+      `Holder: ${des?.form?.label || ''}, cooling ${des?.cooling || ''}. Optic: ${ledOpticsCtrl.getPreset()?.label || ''}.`,
+      'Flour: 3 mm mean layer with 5 mm peak-to-valley relief (0.5 to 5.5 mm above the belt). Mirrors trimmed 3.5 mm above the mean flour; glass (rods, lenses) kept at least 7.5 mm above it.',
+      'NIR LEDs: no datasheet yet. Assumed 26 × 980 nm LEDs in the NVSU233B footprint and emission pattern, 42 % wall-plug efficiency, 8.8 W optical at 20 W.',
+      'Excitation filter model: dielectric 365/40 nm band-pass, effective index 1.85, LED 365 nm / 9 nm FWHM; transmission integrated per traced ray at its angle of incidence.',
+      'Thermal model: 2D cross-section (uniform along the line), natural convection by channel correlations, generic 30 mm fan curve, generic 120 mm radiator (0.11 K/W).',
+      'PC sizing assumes 1920 × 1080 12-bit sensors, ' + targetState.spatialPx + ' spatial pixels along the line and 4× spectral binning.',
+      'T-Light box taken as 60 (X) × 80 (Y) × 40 (Z) mm; KinoCam body 50 × 50 × 140 mm without the objective.',
+    ];
+    const {pdf, xlsx} = buildReport({data: lab.data, choice: ledOpticsCtrl.getChoice(), beltMm: m.belt_width_mm, presetId: lab.presetId,
+      filterT: lab.filterT, powerW: thermalCtrl?.state?.powerW ?? 20, dims: dimsCtrl?.allTables?.() || [], thermal, pc, metrics: m, snapshots, notes});
+    const day = new Date().toISOString().slice(0, 10);
+    download(kind === 'xlsx' ? xlsx : pdf, `KinoCam_estimates_${day}.${kind === 'xlsx' ? 'xlsx' : 'pdf'}`);
+    if (status) status.textContent = (kind === 'xlsx' ? 'Excel workbook' : 'PDF') + ' saved to your downloads.';
+  } catch (err) {
+    console.error('KinoCam: report failed', err);
+    if (status) status.textContent = 'Report failed: ' + (err?.message || err);
+  }
+}
+
+/**
+ * Rough envelopes for the enclosure designer: camera, LED head and holder /
+ * heatsink, each the largest over every optic and every holder + cooling
+ * (measured on the real 3D assemblies), and the station head. No PC, no T-Light.
+ */
+async function roughDimensionRows() {
+  const view = appState.sceneView, d = view.getConfig(), m = view.getState?.() || sim.metrics;
+  const data = ledOpticsCtrl.getState().data;
+  const [T, {FORMS, holderEnvelope}, {createHeatsinkAssembly}] = await Promise.all([import('three'), import('./holder.js'), import('./heatsink3d.js')]);
+  const presets = data.presets.filter(p => p.camera_view === 'clear' && p.envelope_mm && p.thermal_model);
+  const k = d.kinocam, o = d.objective, H = m.height_mm, A = o.pupil_to_mount_mm;
+  const sz = b => ({x: b.x[1] - b.x[0], y: b.y[1] - b.y[0], z: b.z[1] - b.z[0], zFrom: b.z[0], zTo: b.z[1]});
+  const union = (a, b) => a ? {x: [Math.min(a.x[0], b.x[0]), Math.max(a.x[1], b.x[1])], y: [Math.min(a.y[0], b.y[0]), Math.max(a.y[1], b.y[1])],
+    z: [Math.min(a.z[0], b.z[0]), Math.max(a.z[1], b.z[1])]} : b;
+  const rows = [];
+  rows.push({part: 'KinoCam body (without objective)', x: k.depth_x_mm, y: k.width_y_mm, z: k.height_mm,
+    note: 'Mounting ears add 15.5 mm on each side in Y (about 81 mm across the ears).'});
+  rows.push({part: 'Objective (Thorlabs MVL16M23)', x: o.barrel_diameter_mm, y: o.barrel_diameter_mm, z: A,
+    note: 'Ø 33.5 mm; M27 × 0.5 filter thread at the front (NIR: 700 nm long-pass).'});
+  rows.push({part: 'Camera + objective', x: k.depth_x_mm, y: k.width_y_mm + 31, z: A + k.height_mm, zFrom: H, zTo: H + A + k.height_mm,
+    note: `Objective front ${H} mm above the flour (adjustable 200–400 mm). Allow about 30 mm above for the M12 connector and the cable bend.`});
+  // LED head: optics + boards + LEDs, largest over every optic.
+  let led = null, ledBig = {};
+  for (const p of presets) {
+    led = union(led, p.envelope_mm);
+    const s0 = sz(p.envelope_mm);
+    for (const ax of ['x', 'y', 'z']) if (!ledBig[ax] || s0[ax] > ledBig[ax].v) ledBig[ax] = {v: s0[ax], id: p.short};
+  }
+  rows.push({part: `LED head: optics + boards + LEDs (largest of ${presets.length} optics)`, ...sz(led),
+    note: `Widest in Y: ${ledBig.y.id}; tallest: ${ledBig.z.id}. Mirrors stop 3.5 mm above the mean flour, glass 7.5 mm.`});
+  // Holder / heatsink + cooling hardware, measured on the 3D models.
+  let hs = null, hsBig = {};
+  const box = new T.Box3();
+  let n = 0;
+  for (const p of presets) for (const f of FORMS) for (const c of f.cooling) {
+    const lift = p.geometry?.mount_lift_mm ?? 0;
+    const a = createHeatsinkAssembly({form: f, tm: p.thermal_model, cooling: c, liftMm: lift, flow: false});
+    a.root.updateMatrixWorld(true);
+    box.setFromObject(a.root);
+    a.dispose();
+    // The drawn comb itself lives in the optic's GLB: take its parametric envelope.
+    let b = box.isEmpty() ? null
+      : {x: [box.min.x * 1000, box.max.x * 1000], y: [box.min.y * 1000, box.max.y * 1000], z: [box.min.z * 1000 + lift, box.max.z * 1000 + lift]};
+    if (f.kind === 'row') b = b ? union(b, holderEnvelope(f, p.thermal_model)) : holderEnvelope(f, p.thermal_model);
+    if (!b) continue;
+    hs = union(hs, b);
+    const s0 = sz(b), name = `${f.short} · ${c}`;
+    for (const ax of ['x', 'y', 'z']) if (!hsBig[ax] || s0[ax] > hsBig[ax].v) hsBig[ax] = {v: s0[ax], id: name};
+    if (++n % 12 === 0) await new Promise(r => setTimeout(r, 0));
+  }
+  rows.push({part: 'Heatsink / LED holder with its cooling hardware (largest of all designs and coolings)', ...sz(hs),
+    note: `Measured on ${n} holder 3D models (fans and louvres, water fittings and U-bend included; remote cooler and hoses not). Largest in X: ${hsBig.x.id}; Y: ${hsBig.y.id}; Z: ${hsBig.z.id}.`});
+  const head = union(led, hs);
+  rows.push({part: 'LED head + holder together (largest)', ...sz(head), note: 'Envelope of the illuminator below the camera.'});
+  for (const hh of [...new Set([H, 400])]) {
+    const camTop = hh + A + k.height_mm;
+    const x = Math.max(k.depth_x_mm, o.barrel_diameter_mm, head.x[1] - head.x[0]) + 20;
+    const y = Math.max(k.width_y_mm + 31, head.y[1] - head.y[0]) + 20;
+    rows.push({part: `Station head enclosure at camera height ${hh} mm (+10 mm all round)`, x, y, z: camTop - head.z[0] + 20,
+      zFrom: Math.max(0, head.z[0] - 10), zTo: camTop + 10, note: 'Camera, objective, LED head and holder of one station; add about 30 mm above the camera for the cable.'});
+  }
+  rows.push({part: 'Pitch between the two station axes (VIS → NIR), exact', y: d.station_spacing_mm, exact: true, note: 'Two head enclosures side by side along the belt must fit this pitch (or share one enclosure).'});
+  return rows;
+}
+
+async function exportDims(kind) {
+  const view = appState.sceneView, status = $('report-status');
+  if (!view || !ledOpticsCtrl?.getState?.().data) { if (status) status.textContent = 'The 3D scene is still loading.'; return; }
+  try {
+    if (status) status.textContent = 'Measuring every optic and holder…';
+    await new Promise(r => setTimeout(r, 30));
+    const rows = await roughDimensionRows();
+    const shots = view.captureViews?.(['front', 'led']) || [];
+    const snapshots = shots.map(s => ({url: s.url, caption: s.name === 'front' ? 'Front view: both stations (camera, objective, LED head, holder).' : 'LED head and holder (current design).', maxH: 200}));
+    const notes = ['Rough estimates for the enclosure layout, rounded up to 5 mm. The industrial PC and the T-Light drivers are not included.',
+      'Optics: every camera-safe design of the Lighting Lab. Holders: integrated cross-cut, large, pins, extrusion, skived, water-cooled, and the drawn comb, each with every cooling option.'];
+    const {pdf, xlsx} = buildDimsReport({rows, snapshots, notes, heightMm: (view.getState?.() || sim.metrics).height_mm});
+    const day = new Date().toISOString().slice(0, 10);
+    download(kind === 'xlsx' ? xlsx : pdf, `KinoCam_rough_dimensions_${day}.${kind === 'xlsx' ? 'xlsx' : 'pdf'}`);
+    if (status) status.textContent = 'Rough dimensions ' + (kind === 'xlsx' ? 'workbook' : 'PDF') + ' saved to your downloads.';
+  } catch (err) {
+    console.error('KinoCam: dimensions export failed', err);
+    if (status) status.textContent = 'Export failed: ' + (err?.message || err);
+  }
+}
+
 function wireTargets() {
+  $('btn-report-pdf')?.addEventListener('click', () => exportReport('pdf'));
+  $('btn-report-xlsx')?.addEventListener('click', () => exportReport('xlsx'));
+  $('btn-dims-pdf')?.addEventListener('click', () => exportDims('pdf'));
+  $('btn-dims-xlsx')?.addEventListener('click', () => exportDims('xlsx'));
   for (const b of document.querySelectorAll('[data-target]')) b.addEventListener('click', () => setTarget(b.dataset.target));
   $('btn-target-image')?.addEventListener('click', () => $('inp-target-image').click());
   $('inp-target-image')?.addEventListener('change', async e => {
@@ -704,7 +818,10 @@ function applyParams(patch, { syncControls = false } = {}) {
   const metrics = appState.sceneView?.setParams
     ? appState.sceneView.setParams(patch)
     : sim.setParams(patch);
-  if (oldSpeed !== metrics.speed_mm_s && appState.activeTab === 'studio' && $('motion-auto').checked)
+  // Auto-focus on the belt only when the view is already on the LED / belt:
+  // looking at the PC screen or anywhere else, a speed change keeps the view.
+  if (oldSpeed !== metrics.speed_mm_s && appState.activeTab === 'studio' && $('motion-auto').checked &&
+      ['belt', 'led'].includes(appState.cameraPreset))
     motionView('belt');
   if (syncControls) {
     syncControlsFromMetrics(metrics);
@@ -1319,10 +1436,10 @@ function setCyclesBackendState(available, version) {
   } else {
     if (dom.backendStatusBadge) {
       dom.backendStatusBadge.className = 'status-led is-static';
-      dom.backendStatusBadge.title = 'WebGL2 60 fps · Static Mode (4K stills available)';
+      dom.backendStatusBadge.title = 'WebGL2 60 fps · Static Mode (live Cycles renders need the local server)';
     }
     if (dom.backendStatusText) dom.backendStatusText.textContent = 'Static Mode';
-    if (dom.rtModeCaption) dom.rtModeCaption.textContent = 'Pre-rendered 4K stills active';
+    if (dom.rtModeCaption) dom.rtModeCaption.textContent = 'Live Cycles renders need the local server (launch.bat)';
     if (dom.rtServerBanner) dom.rtServerBanner.className = 'rt-status rt-status--static';
     if (dom.rtBannerTitle) dom.rtBannerTitle.textContent = 'Static Mode';
   }
@@ -1547,12 +1664,8 @@ function onCyclesRenderComplete(imageUrl, phase, samples, resKey) {
 /* ==========================================================================
    SPLIT-COMPARE OVERLAY & PNG EXPORT
    ========================================================================== */
-function openHeroStillOverlay(phase, splitMode = true) {
-  const still = HERO_STILLS[phase === 2 ? 2 : 1];
-  openRayTraceOverlay(still.url, still.filename, still.meta, splitMode);
-}
-
 function openRayTraceOverlay(url, filename, meta, splitMode = true) {
+  if (!url) return;
   appState.rtActiveImageUrl = url;
   appState.rtActiveFilename = filename;
   appState.rtActiveMeta = meta;
@@ -1561,6 +1674,8 @@ function openRayTraceOverlay(url, filename, meta, splitMode = true) {
   dom.rtOverlayImg.src = url;
   dom.rtOverlayMeta.textContent = meta;
   dom.rtOverlay.hidden = false;
+  if (dom.btnCompareCurrent) dom.btnCompareCurrent.disabled = false;
+  if (dom.btnSaveLastPng) dom.btnSaveLastPng.disabled = false;
   if (splitMode && appState.rtOpen && appState.rtSplitPct > 60) {
     appState.rtSplitPct = 36;
   }
@@ -1593,8 +1708,8 @@ function setSplitPosition(pct) {
 }
 
 async function saveActivePng() {
-  const url = appState.rtActiveImageUrl || HERO_STILLS[sim.metrics.phase].url;
-  const filename = appState.rtActiveFilename || HERO_STILLS[sim.metrics.phase].filename;
+  const url = appState.rtActiveImageUrl, filename = appState.rtActiveFilename || 'kinocam_cycles.png';
+  if (!url) return;
   try {
     const res = await fetch(url);
     if (!res.ok) throw new Error('Direct download fallback');
@@ -1882,7 +1997,10 @@ function wireControls() {
     if (appState.rtBackendAvailable) {
       triggerCyclesRender();
     } else {
-      openHeroStillOverlay(sim.metrics.phase, true);
+      // Hosted / offline: no Blender here. Say so on the button for a moment.
+      const b = dom.btnLabCycles, old = b.textContent;
+      b.textContent = 'Needs the local server';
+      setTimeout(() => { b.textContent = old; }, 2600);
     }
   });
 
@@ -1891,9 +2009,6 @@ function wireControls() {
     const activate = () => {
       const phase = Number(el.dataset.phaseSelect) === 2 ? 2 : 1;
       applyParams({ phase });
-      if (appState.rtOverlayVisible && appState.rtActiveImageUrl.includes('_hero.png')) {
-        openHeroStillOverlay(phase, appState.rtSplitMode);
-      }
     };
     el.addEventListener('click', activate);
   }
@@ -2046,9 +2161,6 @@ function wireControls() {
     window.dispatchEvent(new CustomEvent('kinocam:reset-view'));
   });
 
-  dom.btnFallbackHero.addEventListener('click', () => {
-    openHeroStillOverlay(sim.metrics.phase, false);
-  });
 
   // Cycles Path-Tracer Controls
   dom.rtSamples.addEventListener('input', () => updateRtSamplesUI(dom.rtSamples.value));
@@ -2066,15 +2178,8 @@ function wireControls() {
     dom.rtProgressBox.hidden = true;
   });
 
-  for (const card of dom.stillCards) {
-    card.addEventListener('click', () => {
-      const p = Number(card.dataset.stillPhase);
-      if (appState.activeTab === 'matrix') switchTab('studio');
-      openHeroStillOverlay(p, true);
-      if (dom.menuView) dom.menuView.open = false;
-    });
-  }
-  dom.btnCompareCurrent?.addEventListener('click', () => openHeroStillOverlay(sim.metrics.phase, true));
+  dom.btnCompareCurrent?.addEventListener('click', () =>
+    openRayTraceOverlay(appState.rtActiveImageUrl, appState.rtActiveFilename, appState.rtActiveMeta, true));
   dom.btnSaveLastPng?.addEventListener('click', saveActivePng);
 
   // Overlay Controls
@@ -2131,7 +2236,6 @@ const publicApi = {
   openDrawer,
   switchTab,
   setRayTracingOpen: setRayTracingDrawerOpen,
-  openHeroStill: openHeroStillOverlay,
   registerScene: attachSceneView,
   getSceneView: () => appState.sceneView,
   onStateChange(fn) {

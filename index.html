@@ -76,7 +76,7 @@
 
         <!-- Clean Folding View Dropdown Menu -->
         <details id="menu-view" class="tb-menu">
-          <summary class="tb-btn" title="Camera presets and studio stills">
+          <summary class="tb-btn" title="Camera presets and links">
             <span>View</span>
             <svg class="tb-caret" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
               <path d="M3 4.5L6 7.5L9 4.5"/>
@@ -94,12 +94,30 @@
             <button type="button" class="tb-menu__item" data-cam-preset="screen">PC Screen (live image)</button>
             <button id="btn-reset-3d" type="button" class="tb-menu__item">Reset Camera</button>
             <div class="tb-menu__divider"></div>
-            <div class="tb-menu__group">Studio Stills &amp; Links</div>
-            <button id="btn-menu-still-p1" type="button" class="tb-menu__item" data-still-phase="1">4K Still · Phase 1</button>
-            <button id="btn-menu-still-p2" type="button" class="tb-menu__item" data-still-phase="2">4K Still · Phase 2</button>
+            <div class="tb-menu__group">Links</div>
             <a id="header-sheet-link" class="tb-menu__item"
                href="https://docs.google.com/spreadsheets/d/1OKvaHnzRDPgl_QShqen0bXhV_-IW65CeumdWnQP373c/edit"
                target="_blank" rel="noopener noreferrer">Google Sheet ↗</a>
+          </div>
+        </details>
+
+        <details id="menu-report" class="tb-menu">
+          <summary class="tb-btn" title="Export every dimension, flux and heat estimate">
+            <span>Report</span>
+            <svg class="tb-caret" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="M3 4.5L6 7.5L9 4.5"/>
+            </svg>
+          </summary>
+          <div class="tb-menu__pop tb-menu__pop--report" role="menu">
+            <div class="tb-menu__group">Full export · every tab</div>
+            <button id="btn-report-pdf" type="button" class="tb-menu__item">Full report · PDF (dimensions, flux, heat, PC)</button>
+            <button id="btn-report-xlsx" type="button" class="tb-menu__item">Full report · Excel</button>
+            <div class="tb-menu__divider"></div>
+            <div class="tb-menu__group">Dimensions only · rough</div>
+            <button id="btn-dims-pdf" type="button" class="tb-menu__item">Camera, LED head, heatsink · PDF</button>
+            <button id="btn-dims-xlsx" type="button" class="tb-menu__item">Camera, LED head, heatsink · Excel</button>
+            <p class="tb-menu__note">All values are estimates from simulation and the parametric model, not final values.</p>
+            <p id="report-status" class="tb-menu__note"></p>
           </div>
         </details>
 
@@ -326,7 +344,7 @@
                     <button class="btn-outline" type="button" id="motion-focus">Δy cutaway</button>
                     <button class="btn-outline" type="button" id="motion-reset">Full rig</button>
                   </div>
-                  <label class="motion-option"><input id="motion-auto" type="checkbox" checked> Focus belt on speed change</label>
+                  <label class="motion-option" title="Only when the view is already on the belt or the LED head"><input id="motion-auto" type="checkbox" checked> Refocus the belt view on speed change</label>
                   <div class="ctrl adv-only">
                     <label class="ctrl__row" for="flour-sigma" title="Total top-to-bottom height difference of the flour surface">Flour height (peak-to-valley) <output id="sigma-value">5.0 mm</output></label>
                     <input type="range" class="slider" id="flour-sigma" min="0" max="5" step="0.1" value="5">
@@ -503,7 +521,7 @@
             <div id="drawer-render" class="drawer-pane adv-only" hidden>
               <div id="rt-server-banner" class="rt-status rt-status--static">
                 <strong id="rt-banner-title">Static Mode</strong>
-                <span id="rt-mode-caption" class="rt-status__sub">Pre-rendered 4K stills available</span>
+                <span id="rt-mode-caption" class="rt-status__sub">Live Cycles renders need the local server</span>
               </div>
 
               <fieldset id="rt-live-fieldset" class="rt-fieldset" disabled>
@@ -591,21 +609,11 @@
               </fieldset>
 
               <details class="fold" open>
-                <summary class="fold__head"><span>4K Studio Stills</span></summary>
+                <summary class="fold__head"><span>Last Cycles render</span></summary>
                 <div class="fold__body">
-                  <div class="stills-pair">
-                    <button id="btn-still-p1" class="still-thumb" type="button" data-still-phase="1">
-                      <img src="assets/renders/phase1_hero.png" alt="Phase 1 4K render" loading="lazy">
-                      <span>Phase 1</span>
-                    </button>
-                    <button id="btn-still-p2" class="still-thumb" type="button" data-still-phase="2">
-                      <img src="assets/renders/phase2_hero.png" alt="Phase 2 4K render" loading="lazy">
-                      <span>Phase 2</span>
-                    </button>
-                  </div>
                   <div class="inline-pair">
-                    <button id="btn-compare-current" class="btn-outline btn-xs" type="button">Split Compare</button>
-                    <button id="btn-save-last-png" class="btn-outline btn-xs" type="button">Save PNG</button>
+                    <button id="btn-compare-current" class="btn-outline btn-xs" type="button" disabled>Split Compare</button>
+                    <button id="btn-save-last-png" class="btn-outline btn-xs" type="button" disabled>Save PNG</button>
                   </div>
                 </div>
               </details>
@@ -623,7 +631,6 @@
             <canvas id="fallback-canvas" class="fallback-canvas"></canvas>
             <div class="fallback-banner">
               <span id="fallback-msg">Loading 3D scene…</span>
-              <button id="btn-fallback-hero" class="btn-outline btn-xs" type="button">4K Still</button>
             </div>
           </div>
 
@@ -641,7 +648,7 @@
               <span id="rt-label-right" class="rt-corner-tag rt-corner-tag--right">Cycles</span>
             </div>
             <div class="rt-overlay-toolbar">
-              <span id="rt-overlay-meta" class="mono-val">4K Cycles Still</span>
+              <span id="rt-overlay-meta" class="mono-val">Cycles render</span>
               <div class="inline-pair">
                 <button id="btn-overlay-split" class="btn-outline btn-xs is-active" type="button">Split</button>
                 <button id="btn-overlay-full" class="btn-outline btn-xs" type="button">Full</button>
@@ -734,7 +741,6 @@
               </div>
               <div class="lab-design-head">
                 <h3 id="study-design-title">Elliptical reflectors (UV aluminium sheet)</h3>
-                <span id="study-design-summary" class="mono-muted"></span>
               </div>
               <section id="study-kpis" class="lab-kpis"></section>
               <div class="lab-plane" id="lab-plane">Mean flour plane · Z = 0 mm</div>
@@ -746,10 +752,17 @@
                 </div>
               </details>
 
-              <details class="fold" open>
-                <summary class="fold__head"><span>LED &amp; T-Light budget</span></summary>
+              <details class="fold adv-only" open>
+                <summary class="fold__head"><span>Excitation filter</span><span class="mono-muted">advanced</span></summary>
                 <div class="fold__body">
-                  <select id="study-sel-choice" class="sel" aria-label="LED and T-Light budget"></select>
+                  <div class="ctrl__row">
+                    <span class="ctrl__label" title="Dielectric 365 nm band-pass, 40 nm FWHM, as a cover window on each LED row: cuts the LED's visible tail that would add to the flour fluorescence">365/40 nm band-pass on the LEDs</span>
+                    <label class="adv-toggle adv-toggle--compact">
+                      <input id="chk-exc-filter" type="checkbox">
+                      <span class="adv-toggle__track"></span>
+                    </label>
+                  </div>
+                  <div id="filter-facts" class="heat-facts"></div>
                 </div>
               </details>
             </div>
@@ -883,6 +896,7 @@
                     <span class="mono-muted">0</span>
                     <span id="study-legend-bar" class="legend-bar"></span>
                     <span id="study-legend-max" class="mono-val">7.85 W/cm²</span>
+                    <span id="map-ray-note" class="mono-muted map-ray-note"></span>
                   </div>
                   <canvas id="study-emap-canvas" class="emap-canvas"></canvas>
                   <div class="axis-row"><span>−32 mm</span><span>along the line (X) · ±12 mm across</span><span>+32 mm</span></div>
@@ -910,26 +924,12 @@
               </svg>
               <span>Heat</span>
             </button>
-            <button class="rail-btn" type="button" data-th-drawer="holder" title="LED holder and heatsink design" aria-pressed="false">
+            <button class="rail-btn" type="button" data-th-drawer="holder" title="LED holder design and cooling" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
                 <path d="M3 16l4-7h6l4 7"/>
                 <path d="M6 9V4M9 9V3M11 9V3M14 9V4"/>
               </svg>
               <span>Holder</span>
-            </button>
-            <button class="rail-btn" type="button" data-th-drawer="cooling" title="Passive, fans or water cooling" aria-pressed="false">
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
-                <circle cx="10" cy="10" r="1.6"/>
-                <path d="M10 8.4C9 5 11 3 13.5 4.2 14.6 6.6 12.6 8.6 10 8.4zM11.6 10.2c3.3 1 4.2 3.6 2.4 5.6-2.6.3-3.9-2.2-2.4-5.6zM8.6 11.2c-2.4 2.5-5.1 2-5.6-.6 1.1-2.4 3.9-2.4 5.6.6z"/>
-              </svg>
-              <span>Cooling</span>
-            </button>
-            <button class="rail-btn" type="button" data-th-drawer="mesh" title="Solver mesh resolution" aria-pressed="false">
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
-                <rect x="3" y="3" width="14" height="14" rx="1"/>
-                <path d="M3 7.7h14M3 12.3h14M7.7 3v14M12.3 3v14"/>
-              </svg>
-              <span>Mesh</span>
             </button>
             <button class="rail-btn" type="button" data-th-drawer="compare" title="Compare all designs: junction temperature against size" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -1009,59 +1009,53 @@
                   <button class="seg__btn" type="button" data-th-scale="gradient">Gradient</button>
                 </div>
               </div>
+              <div class="ctrl__row heat-scale-row">
+                <span class="ctrl__label" title="Solver cells of 0.25 mm instead of 0.5 mm: four times the cells, a few seconds longer">Fine mesh (0.25 mm)</span>
+                <label class="adv-toggle adv-toggle--compact">
+                  <input id="th-fine" type="checkbox">
+                  <span class="adv-toggle__track"></span>
+                </label>
+              </div>
             </div>
 
-            <!-- HOLDER -->
+            <!-- HOLDER & COOLING -->
             <div id="th-drawer-holder" class="drawer-pane" hidden>
+              <div class="th-cool-block">
+                <span class="ctrl__label">Cooling</span>
+                <div class="seg seg--wide seg--three" role="group" aria-label="Cooling">
+                  <button class="seg__btn is-active" type="button" data-th-cooling="passive" title="Natural convection and radiation: zero airflow at the belt">Passive</button>
+                  <button class="seg__btn" type="button" data-th-cooling="fan" title="30 mm extraction fans on the outer fin faces, exhaust louvred up and outward">Fans</button>
+                  <button class="seg__btn" type="button" data-th-cooling="water" title="Drilled cold plate in the holder, remote radiator and fan far from the flour">Water</button>
+                </div>
+                <p id="th-cool-note" class="hs-note"></p>
+              </div>
               <details class="fold" open>
                 <summary class="fold__head"><span>Holder design</span><span class="mono-muted">steady T<sub>j</sub></span></summary>
                 <div class="fold__body">
                   <div id="th-form-list" class="bar-list" role="listbox" aria-label="Holder design"></div>
+                  <p id="th-form-note" class="hs-note"></p>
                 </div>
               </details>
               <details class="fold" open>
-                <summary class="fold__head"><span>Engineering</span><span id="th-spec-sub" class="mono-muted"></span></summary>
+                <summary class="fold__head"><span>Cooling figures</span><span class="mono-muted">estimates</span></summary>
                 <div class="fold__body">
-                  <div id="th-spec" class="spec-card"></div>
+                  <div id="th-cool-facts" class="heat-facts"></div>
+                  <label class="motion-option"><input type="checkbox" id="th-flow" checked> Animate airflow and coolant</label>
                 </div>
               </details>
-            </div>
-
-            <!-- COOLING -->
-            <div id="th-drawer-cooling" class="drawer-pane" hidden>
-              <div class="seg seg--wide seg--three" role="group" aria-label="Cooling">
-                <button class="seg__btn is-active" type="button" data-th-cooling="passive" title="Natural convection and radiation: zero airflow at the belt">Passive</button>
-                <button class="seg__btn" type="button" data-th-cooling="fan" title="2 × 30 mm extraction fans per row, exhaust up and outward">Fans</button>
-                <button class="seg__btn" type="button" data-th-cooling="water" title="Drilled cold plate in the holder, remote radiator and fan far from the flour">Water</button>
-              </div>
-              <p id="th-cool-note" class="hs-note"></p>
-              <div id="th-cool-facts" class="heat-facts"></div>
-              <label class="motion-option"><input type="checkbox" id="th-flow" checked> Animate airflow and coolant</label>
-            </div>
-
-            <!-- MESH -->
-            <div id="th-drawer-mesh" class="drawer-pane" hidden>
-              <div class="seg seg--wide" role="group" aria-label="Mesh resolution">
-                <button class="seg__btn is-active" type="button" data-th-res="standard" title="0.5 mm cells">Standard · 0.5 mm</button>
-                <button class="seg__btn" type="button" data-th-res="fine" title="0.25 mm cells: four times the cells">Fine · 0.25 mm</button>
-              </div>
-              <div id="th-mesh-facts" class="heat-facts"></div>
-              <label class="motion-option"><input type="checkbox" id="th-cells"> Show cells on the section map</label>
-              <p class="hs-note">The cross-section of one head is solved on a square grid: board, thermal pad, holder, fins and coolant channel are rasterised from the same geometry as the 3D model. The 3D colours read the field per pixel at the solver's resolution.</p>
             </div>
 
             <!-- COMPARE -->
             <div id="th-drawer-compare" class="drawer-pane" hidden>
-              <div class="ctrl__row">
-                <span class="ctrl__label">Steady T<sub>j</sub> vs</span>
-                <div class="seg" role="group" aria-label="Chart axis">
-                  <button class="seg__btn is-active" type="button" data-th-axis="area">Surface</button>
-                  <button class="seg__btn" type="button" data-th-axis="mass">Mass</button>
-                  <button class="seg__btn" type="button" data-th-axis="volume">Volume</button>
-                </div>
+              <p class="hs-note th-compare-intro">Steady LED junction temperature of every design at the power and ambient of the Heat menu. Shorter bars are cooler. Lines: 85 °C rating, 130 °C maximum.</p>
+              <canvas id="th-compare" class="th-compare" aria-label="Steady junction temperature of each design and cooling"></canvas>
+              <div class="hs-legend"><span class="hs-key hs-key--passive"></span>passive <span class="hs-key hs-key--fan"></span>fans <span class="hs-key hs-key--water"></span>water</div>
+              <div class="tbl-wrap">
+                <table class="leica-tbl th-compare-tbl">
+                  <thead><tr><th>Design</th><th class="num">g</th><th class="num">cm²</th><th class="num" title="Envelope volume">cm³</th><th class="num" title="Holder to air, per head">K/W</th></tr></thead>
+                  <tbody id="th-compare-body"></tbody>
+                </table>
               </div>
-              <canvas id="th-scatter" class="hs-scatter" aria-label="Steady junction temperature against holder size"></canvas>
-              <div class="hs-legend"><span class="hs-dot hs-dot--passive"></span>passive <span class="hs-dot hs-dot--fan"></span>fans <span class="hs-dot hs-dot--water"></span>water <span class="hs-dash"></span>85 / 130 °C</div>
               <div id="th-facts" class="heat-facts"></div>
             </div>
 

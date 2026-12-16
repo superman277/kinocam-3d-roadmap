@@ -276,8 +276,11 @@ function annotations(canvas, camera) {
   }
   let simpleHud=true,mode='simple',dims=[],dimsVersion=0;
   // Engineering dimension: extension lines from a and b, offset along dir by
-  // off (mm), dimension line with arrows, value chip in the middle.
-  function drawDim(dm){
+  // off (mm), dimension line with arrows, tagged value chip. Chips of one
+  // group never overlap each other: a chip slides along its own dimension
+  // line, then steps aside, until it is clear of the group's other chips.
+  function chipSize(text){ctx.font='600 11px "Inter","Segoe UI",sans-serif';return [ctx.measureText(text).width+13,19];}
+  function drawDim(dm,placed){
     const off=dm.off??10, dir=dm.dir||[0,0,1], col=dm.color||'#7dd3fc';
     const a=dm.a, b=dm.b;
     const ao=[a[0]+dir[0]*off,a[1]+dir[1]*off,a[2]+dir[2]*off], bo=[b[0]+dir[0]*off,b[1]+dir[1]*off,b[2]+dir[2]*off];
@@ -286,16 +289,32 @@ function annotations(canvas, camera) {
     const len=Math.hypot(qb[0]-qa[0],qb[1]-qa[1]);
     if(len<6) return;
     const ext=(p,q)=>{const dx=q[0]-p[0],dy=q[1]-p[1],l=Math.hypot(dx,dy)||1;return [q[0]+dx/l*4,q[1]+dy/l*4];};
-    ctx.globalAlpha=.85;
-    if(off){line(pa,ext(pa,qa),'rgba(10,12,16,.7)',2.4);line(pa,ext(pa,qa),col,.9);line(pb,ext(pb,qb),'rgba(10,12,16,.7)',2.4);line(pb,ext(pb,qb),col,.9);}
-    ctx.globalAlpha=1;
+    if(off){
+      ctx.setLineDash([3,3]);
+      for(const [p,q] of [[pa,qa],[pb,qb]]){line(p,ext(p,q),'rgba(10,12,16,.6)',2.2);line(p,ext(p,q),col,.9);}
+      ctx.setLineDash([]);
+    }
     line(qa,qb,'rgba(10,12,16,.75)',3.2);line(qa,qb,col,1.3);
     const ang=Math.atan2(qb[1]-qa[1],qb[0]-qa[0]);
     if(len>26){arrow(qa,ang+Math.PI,col);arrow(qb,ang,col);}
-    const mx=(qa[0]+qb[0])/2,my=(qa[1]+qb[1])/2;
-    chip(mx,my,dm.text,col,'rgba(255,255,255,.18)',true);
+    const [cw,chh]=chipSize(dm.text);
+    const hit=(x,y)=>placed.some(r=>Math.abs(r[0]-x)<(r[2]+cw)/2+2 && Math.abs(r[1]-y)<(r[3]+chh)/2+1);
+    let px=0,py=0,found=false;
+    for(const t of [.5,.35,.65,.22,.78,.12,.88]){
+      px=qa[0]+(qb[0]-qa[0])*t; py=qa[1]+(qb[1]-qa[1])*t;
+      if(!hit(px,py)){found=true;break;}
+    }
+    if(!found){ px=(qa[0]+qb[0])/2; py=(qa[1]+qb[1])/2; for(let k=1;k<12 && hit(px,py);k++) py+=(k%2?1:-1)*k*(chh+2); }
+    // A label whose line is off screen is not pinned to the edge.
+    if(px<cw/2 || px>width-cw/2 || py<chh/2 || py>height-chh/2) return;
+    placed.push([px,py,cw,chh]);
+    chip(px,py,dm.text,col,'rgba(255,255,255,.18)',true);
   }
-  function drawDims(){ for(const dm of dims) drawDim(dm); }
+  function drawDims(){
+    const groups=new Map();
+    for(const dm of dims){ if(!groups.has(dm.group)) groups.set(dm.group,[]); groups.get(dm.group).push(dm); }
+    for(const list of groups.values()){ const placed=[]; for(const dm of list) drawDim(dm,placed); }
+  }
   return {
     setDims(list){ dims=list||[]; dimsVersion++; last=''; },
     setSimple(on){ simpleHud=Boolean(on); last=''; },
@@ -838,7 +857,8 @@ export async function createScene3D(element,options={}) {
 
   let dirty=true,width=1,height=1,raf=0,previous=0,disposed=false,suspended=false;
   const customHS=[null,null];   // procedural holder / fan assemblies per LED bar
-  let hsSpec=null,cooler=null,beltTexture=null;
+  let hsSpec=null,cooler=null,beltTexture=null,filterGroup=null,ghostOn=false;
+  const holderGhosts=new Map(), ghosted=new Map();
   let state=sim.snapshot(),h=state.height_mm,blend=state.phase-1;
   let preset=null,goal=null,frameTime=0,sampleCount=0;
   let cap=1,dpr=1,minimum=1,stable=0;
@@ -1032,6 +1052,7 @@ export async function createScene3D(element,options={}) {
     rig.setHeatsinksVisible(!lab||labHeatsinks);
     for(const a of customHS)if(a)a.root.visible=!lab||labHeatsinks;
     if(cooler)cooler.root.visible=hsSpec?.cooling==='water';
+    ghostHolder(lab);
     for(let i=0;i<2;i++){
       const hidden=cutaway && i===0;
       rig.mounts[i].visible=!hidden;
@@ -1147,10 +1168,56 @@ export async function createScene3D(element,options={}) {
     ghostOptics(lightingMode==='raytraced' && ledOverlay.isSmooth());
     return shown;
   }
+  // Lighting Lab: the holder / heatsink turns to glass so the optics read.
+  function ghostHolder(on){
+    for(const [o,mat] of holderGhosts){o.material.dispose();o.material=mat;}
+    holderGhosts.clear();
+    if(!on) return;
+    const glassy=old=>{const g=old.clone();Object.assign(g,{transparent:true,opacity:.14,depthWrite:false});return g;};
+    for(let i=0;i<2;i++){
+      const roots=[customHS[i]?.root,installed[i]].filter(Boolean);
+      for(const r of roots) r.traverse(o=>{
+        if(!o.isMesh || holderGhosts.has(o) || /Airflow|Coolant|Fan_Blur/.test(o.name)) return;
+        const names=[o.name,o.parent?.name,...[o.material].flat().map(x=>x?.name)].join(' ');
+        if(!/Custom_|Heatsink|Optics_Carrier_Frame|Fan|Holder|hood/i.test(names) || /LED_Optics_/.test(o.parent?.name||'')) return;
+        holderGhosts.set(o,o.material);
+        o.material=Array.isArray(o.material)?o.material.map(glassy):glassy(o.material);
+      });
+    }
+  }
+  // Excitation band-pass: a coated cover window in front of each UV row.
+  function setExcitationFilter(on,{tm=null,liftMm=0}={}){
+    if(filterGroup){filterGroup.traverse(o=>{o.geometry?.dispose();o.material?.dispose?.();});filterGroup.removeFromParent();filterGroup=null;}
+    if(!on || !tm){dirty=true;return;}
+    filterGroup=new T.Group();
+    filterGroup.name='Excitation_Filter_UV';
+    const mat=new T.MeshPhysicalMaterial({color:0xc4b5fd,metalness:0,roughness:.04,transparent:true,opacity:.42,
+      iridescence:1,iridescenceIOR:1.8,iridescenceThicknessRange:[180,420],depthWrite:false,side:T.DoubleSide,name:'Dielectric band-pass 365/40'});
+    const [ax,az]=tm.a,[tx,tz]=tm.t,F=[tm.F1[0],tm.F1[1]-liftMm];
+    for(const s of [1,-1]){
+      // Plate 54 x 7.6 x 0.7 mm, 0.4 mm in front of the LED windows, parallel to the board.
+      const g=new T.BoxGeometry(54*mm,7.6*mm,.7*mm);
+      const m=new T.Mesh(g,mat);
+      const w=.75, u=1.25;
+      const cy=F[0]+u*tx+w*ax, cz=F[1]+u*tz+w*az;
+      m.position.set(0,s*cy*mm,cz*mm);
+      m.rotation.x=s*Math.atan2(ax,-az);
+      m.renderOrder=8;
+      filterGroup.add(m);
+    }
+    installed[0].add(filterGroup);
+    dirty=true;
+  }
+  function focusOptics(band='uv'){
+    const bar=installed[band==='nir'?1:0];
+    const optics=bar.getObjectByName(band==='nir'?'LED_Optics_NIR':'LED_Optics_UV')||bar.getObjectByName('LED_Optics_UV')||bar;
+    bar.updateMatrixWorld(true);
+    const b=new T.Box3().setFromObject(optics);
+    if(b.isEmpty()) return;
+    api.frameBox(b.min.clone().multiplyScalar(1000).toArray(),b.max.clone().multiplyScalar(1000).toArray(),[1,-.32,.36]);
+  }
   // Light-field view: reflectors, end mirrors and rods turn to glass so the
   // light inside them is visible; the solid finish returns with the rays.
-  const ghosted=new Map();
-  let ghostOn=false;
   function ghostOptics(on){
     on=Boolean(on);
     if(on===ghostOn && (!on || [...ghosted.keys()].every(o=>o.parent)))return;
@@ -1205,7 +1272,47 @@ export async function createScene3D(element,options={}) {
     resetView,setAnimated,swapLEDBar,setLedOpticsOverlay,setHeatsinksVisible,setLedOpticalGeometry,
     setLightingMode,setSimpleHud,start,stop,resize,dispose,
     setDimensions(list){hud.setDims(list);dirty=true;},
+    /** Fly to a box (mm, world), seen from dir (default 3/4 view). */
+    frameBox(min,max,dir=[1,-.485,.575]){
+      const d0=vec(...dir).normalize(), c=xyz(...min).lerp(xyz(...max),.5);
+      const r=xyz(...max).sub(xyz(...min)).length()/2;
+      const fov=28, dist=Math.max(.05,r*1.18/Math.tan(fov*Math.PI/360)/Math.min(1,camera.aspect));
+      preset=null; options.onPreset?.('manual');
+      if(cutaway){cutaway=false;applyLightingMode();}
+      goal={aim:c,position:c.clone().addScaledVector(d0,dist),fov};
+      dirty=true;
+    },
     getBelt:()=>belt,
+    getLedField:()=>ledOverlay.getField(),
+    /** JPEG snapshots of camera presets (3D + overlay), then the view is restored. */
+    captureViews(names=['isometric'],{width=1600}={}){
+      // A fixed 16:9 drawing buffer for the shots (the CSS size never changes,
+      // and everything is restored in the same task, before the next paint).
+      const saved={position:camera.position.clone(),target:controls.target.clone(),fov:camera.fov,aspect:camera.aspect,preset,goal,
+        ratio:renderer.getPixelRatio(),size:renderer.getSize(new T.Vector2())};
+      const height=Math.round(width*9/16), out=[];
+      renderer.setPixelRatio(1);
+      renderer.setSize(width,height,false);
+      camera.aspect=width/height;camera.updateProjectionMatrix();
+      for(const name of names){
+        try{
+          const id=presetName(name);
+          setPose(viewPose(id,dims,{...sim.metrics,labBand,ledScale:Math.min(1.9,Math.max(1,(customHS[labBand==='nir'?1:0]?.span||0)/72)),
+            monitor:scene.getObjectByName('PC_Monitor_Hypercube')},camera.aspect));
+        }catch{continue;}
+        camera.near=clamp(camera.position.distanceTo(controls.target)*.035,.00025,.1);camera.updateProjectionMatrix();
+        renderer.render(scene,camera);
+        out.push({name,url:canvas.toDataURL('image/jpeg',.88)});
+      }
+      renderer.setPixelRatio(saved.ratio);
+      renderer.setSize(saved.size.x,saved.size.y,false);
+      camera.aspect=saved.aspect;
+      camera.position.copy(saved.position);controls.target.copy(saved.target);camera.fov=saved.fov;camera.updateProjectionMatrix();
+      preset=saved.preset;goal=saved.goal;
+      dirty=true;render(0);
+      return out;
+    },
+    setExcitationFilter,focusOptics,
     /** Test card on the belt (targets.js tile) or null for the flour. */
     setBeltTarget(canvas,sizeMM=[50,100]){
       if(beltTexture){beltTexture.dispose();beltTexture=null;}

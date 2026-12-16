@@ -4,14 +4,16 @@
  * (config/dimensions.json, the same numbers Blender uses) or measured from
  * the visible meshes in the scene, in mm, world frame: X across the belt,
  * Y downstream, Z up from the mean flour surface under the VIS station.
- * Each group can be drawn as dimension lines in the 3D view; the tables can
- * be copied (tab-separated) or downloaded as CSV.
+ * Each group folds open in the menu, can be drawn as dimension lines in the
+ * 3D view (ticking it flies the view to it) and the tables can be copied
+ * (tab-separated) or downloaded as CSV. All values are design estimates.
  */
 import * as T from 'three';
 import {holderEnvelope, HOLDER, WATER, FAN} from './holder.js';
 
 const COLORS = ['#7dd3fc', '#fbbf24', '#a78bfa', '#34d399', '#f472b6', '#fb923c'];
-const fmt = v => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)).replace(/\.0+$/, '');
+export const fmtMM = v => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)).replace(/\.0+$/, '');
+const fmt = fmtMM;
 
 /** World bounding box (mm) of the visible meshes under an object. */
 function boxOf(obj) {
@@ -31,18 +33,20 @@ function boxOf(obj) {
 const size = b => [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z];
 
 /** Three dims (X, Y, Z) of a box, drawn on its outer edges. */
-function boxDims(name, b, color, {skip = ''} = {}) {
-  const [sx, sy, sz] = size(b), out = [];
-  if (!skip.includes('x')) out.push({name: name + ' · X', value: sx, a: [b.min.x, b.min.y, b.min.z], b: [b.max.x, b.min.y, b.min.z], dir: [0, -1, 0], off: 10, color});
-  if (!skip.includes('y')) out.push({name: name + ' · Y', value: sy, a: [b.max.x, b.min.y, b.min.z], b: [b.max.x, b.max.y, b.min.z], dir: [1, 0, 0], off: 10, color});
-  if (!skip.includes('z')) out.push({name: name + ' · Z', value: sz, a: [b.max.x, b.min.y, b.min.z], b: [b.max.x, b.min.y, b.max.z], dir: [1, -1, 0].map(v => v / Math.SQRT2), off: 12, color});
-  return out;
+function boxDims(name, tag, b, color) {
+  const [sx, sy, sz] = size(b);
+  return [
+    {name: name + ' · X', tag: tag + ' X', value: sx, a: [b.min.x, b.min.y, b.min.z], b: [b.max.x, b.min.y, b.min.z], dir: [0, -1, 0], off: 10, color},
+    {name: name + ' · Y', tag: tag + ' Y', value: sy, a: [b.max.x, b.min.y, b.min.z], b: [b.max.x, b.max.y, b.min.z], dir: [1, 0, 0], off: 10, color},
+    {name: name + ' · Z', tag: tag + ' Z', value: sz, a: [b.max.x, b.min.y, b.min.z], b: [b.max.x, b.min.y, b.max.z], dir: [1, -1, 0].map(v => v / Math.SQRT2), off: 12, color},
+  ];
 }
 
 export function createDimsController({getSceneView, getMetrics, getDesign, getOpticsPreset}) {
   const panels = {studio: document.getElementById('studio-dims'), optics: document.getElementById('lab-dims'), thermal: document.getElementById('th-dims')};
   // Nothing is drawn until a group is ticked: the views stay clean by default.
   const enabled = {studio: new Set(), optics: new Set(), thermal: new Set()};
+  const open = {studio: new Set(), optics: new Set(), thermal: new Set()};
   let tab = 'studio', groups = [], timer = 0, lastKey = '', pushKey = '';
 
   function station(view, i) {
@@ -62,61 +66,61 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
     const d = view.getConfig(), m = getMetrics(), H = m.height_mm;
     const k = d.kinocam, o = d.objective, c = d.conveyor, A = o.pupil_to_mount_mm;
     const st = station(view, 0), y0 = st.y;
-    const fl = c.flour_thickness_mm;
-    const camBox = {min: new T.Vector3(-k.depth_x_mm / 2, y0 - k.width_y_mm / 2, H + A), max: new T.Vector3(k.depth_x_mm / 2, y0 + k.width_y_mm / 2, H + A + k.height_mm)};
+    const fl = c.flour_thickness_mm, top = H + A + k.height_mm;
+    const camBox = {min: new T.Vector3(-k.depth_x_mm / 2, y0 - k.width_y_mm / 2, H + A), max: new T.Vector3(k.depth_x_mm / 2, y0 + k.width_y_mm / 2, top)};
     const g = [];
-    g.push({id: 'camera', name: 'KinoCam & objective', dims: [
-      ...boxDims('KinoCam body', camBox, COLORS[0]),
-      {name: 'Objective length (mount → front)', value: A, a: [o.barrel_diameter_mm / 2, y0 - o.barrel_diameter_mm / 2, H], b: [o.barrel_diameter_mm / 2, y0 - o.barrel_diameter_mm / 2, H + A], dir: [0, -1, 0], off: 14, color: COLORS[0]},
-      {name: 'Objective Ø', value: o.barrel_diameter_mm, a: [-o.barrel_diameter_mm / 2, y0, H + A * .4], b: [o.barrel_diameter_mm / 2, y0, H + A * .4], dir: [0, -1, 0], off: 26, color: COLORS[0]},
+    const r = o.barrel_diameter_mm / 2;
+    g.push({id: 'camera', name: 'KinoCam & objective', view: [1, -.35, .12], dims: [
+      ...boxDims('KinoCam body', 'Body', camBox, COLORS[0]),
+      {name: 'Objective length (mount → front)', tag: 'Objective', value: A, a: [r, y0 - r, H], b: [r, y0 - r, H + A], dir: [0, -1, 0], off: 14, color: COLORS[0]},
+      {name: 'Objective Ø', tag: 'Ø', value: o.barrel_diameter_mm, a: [-r, y0, H + A * .4], b: [r, y0, H + A * .4], dir: [0, -1, 0], off: 30, color: COLORS[0]},
     ]});
-    // Heights stand side by side upstream of the VIS head (readable from the front and in 3/4 views).
-    const xh = -k.depth_x_mm / 2 - 12;
-    const yk = i => y0 - k.width_y_mm / 2 - 26 - 22 * i;
-    g.push({id: 'heights', name: 'Heights (Z)', dims: [
-      {name: 'Objective front → mean flour (working distance)', value: H, a: [xh, yk(0), 0], b: [xh, yk(0), H], dir: [0, -1, 0], off: 0, color: COLORS[1]},
-      {name: 'Mean flour → camera top', value: H + A + k.height_mm, a: [xh, yk(1), 0], b: [xh, yk(1), H + A + k.height_mm], dir: [0, -1, 0], off: 0, color: COLORS[1]},
-      {name: 'Belt surface → camera top', value: H + A + k.height_mm + fl, a: [xh, yk(2), -fl], b: [xh, yk(2), H + A + k.height_mm], dir: [0, -1, 0], off: 0, color: COLORS[1]},
-      {name: 'Bench → belt surface', value: -fl - c.floor_z_mm, a: [xh, yk(3), c.floor_z_mm], b: [xh, yk(3), -fl], dir: [0, -1, 0], off: 0, color: COLORS[1]},
-      {name: 'Flour layer (mean, ±' + fmt(c.flour_pv_mm / 2) + ' mm relief)', value: fl, a: [m.belt_width_mm / 2 + 4, y0 - 40, -fl], b: [m.belt_width_mm / 2 + 4, y0 - 40, 0], dir: [1, 0, 0], off: 8, color: COLORS[1]},
+    // Heights: each dimension starts on the feature it measures (dashed
+    // extension lines from the objective front, camera top, belt, bench).
+    const xf = k.depth_x_mm / 2 + 3, yb = y0 - k.width_y_mm / 2;
+    const step = i => 16 + 24 * i;
+    g.push({id: 'heights', name: 'Heights (Z)', view: [1, -.12, .08], dims: [
+      {name: 'Objective front → mean flour (working distance)', tag: 'Objective → flour', value: H, a: [r * .7, yb, 0], b: [r * .7, yb, H], dir: [0, -1, 0], off: step(0), color: COLORS[1]},
+      {name: 'Mean flour → camera top', tag: 'Flour → camera top', value: top, a: [xf, yb, 0], b: [xf, yb, top], dir: [0, -1, 0], off: step(1), color: COLORS[1]},
+      {name: 'Belt surface → camera top', tag: 'Belt → camera top', value: top + fl, a: [xf, yb, -fl], b: [xf, yb, top], dir: [0, -1, 0], off: step(2), color: COLORS[1]},
+      {name: 'Bench → belt surface', tag: 'Bench → belt', value: -fl - c.floor_z_mm, a: [xf, yb, c.floor_z_mm], b: [xf, yb, -fl], dir: [0, -1, 0], off: step(1), color: COLORS[1]},
+      {name: 'Flour layer (mean, ±' + fmt(c.flour_pv_mm / 2) + ' mm relief)', tag: 'Flour', value: fl, a: [m.belt_width_mm / 2, yb - 10, -fl], b: [m.belt_width_mm / 2, yb - 10, 0], dir: [1, 0, 0], off: 8, color: COLORS[1]},
     ]});
     const sp = d.station_spacing_mm;
-    g.push({id: 'line', name: 'Line, belt & stations', dims: [
-      {name: 'Imaging line length (slit on the flour)', value: m.fov_x_mm, a: [-m.fov_x_mm / 2, y0 + 30, .5], b: [m.fov_x_mm / 2, y0 + 30, .5], dir: [0, 1, 0], off: 0, color: COLORS[2]},
-      {name: 'Belt width', value: m.belt_width_mm, a: [-m.belt_width_mm / 2, y0 - 60, -fl], b: [m.belt_width_mm / 2, y0 - 60, -fl], dir: [0, -1, 0], off: 6, color: COLORS[2]},
-      {name: 'Station spacing VIS → NIR (optical axes)', value: sp, a: [k.depth_x_mm / 2 + 20, y0, H + A + k.height_mm * .5], b: [k.depth_x_mm / 2 + 20, y0 + sp, H + A + k.height_mm * .5], dir: [1, 0, 0], off: 0, color: COLORS[2]},
+    g.push({id: 'line', name: 'Line, belt & stations', view: [.55, -.25, 1], dims: [
+      {name: 'Imaging line length (slit on the flour)', tag: 'Line', value: m.fov_x_mm, a: [-m.fov_x_mm / 2, y0, .5], b: [m.fov_x_mm / 2, y0, .5], dir: [0, 1, 0], off: 24, color: COLORS[2]},
+      {name: 'Belt width', tag: 'Belt', value: m.belt_width_mm, a: [-m.belt_width_mm / 2, y0 - 40, -fl], b: [m.belt_width_mm / 2, y0 - 40, -fl], dir: [0, -1, 0], off: 8, color: COLORS[2]},
+      {name: 'Station spacing VIS → NIR (optical axes)', tag: 'Spacing', value: sp, a: [0, y0, H + A + k.height_mm * .5], b: [0, y0 + sp, H + A + k.height_mm * .5], dir: [1, 0, 0], off: k.depth_x_mm / 2 + 22, color: COLORS[2]},
     ]});
     const gantry = boxOf(view.scene.getObjectByName('Gantry_Base'));
     const carriage = boxOf(view.scene.getObjectByName('Gantry_Z_Carriage'));
     if (gantry && carriage) {
       const all = {min: gantry.min.clone().min(carriage.min), max: gantry.max.clone().max(carriage.max)};
       // Suggested enclosure around one optical head: camera + objective + LED head, +10 mm.
-      const bars = ['UV', 'NIR'].map(ch => boxOf(view.getLedHardware(ch).bar)).filter(Boolean);
+      const bar = boxOf(view.getLedHardware('UV').bar);
       const head = {min: camBox.min.clone(), max: camBox.max.clone()};
-      if (bars[0]) { head.min.min(bars[0].min); head.max.max(bars[0].max); }
-      head.min.x = Math.min(head.min.x, -o.barrel_diameter_mm / 2);
+      if (bar) { head.min.min(bar.min); head.max.max(bar.max); }
+      head.min.x = Math.min(head.min.x, -r);
       head.min.addScalar(-10); head.max.addScalar(10);
-      g.push({id: 'gantry', name: 'Gantry & head enclosure', dims: [
-        ...boxDims('Gantry overall', all, COLORS[3]),
-        ...boxDims('Head enclosure (VIS, +10 mm)', head, '#86efac'),
-      ]});
+      g.push({id: 'gantry', name: 'Gantry overall', dims: boxDims('Gantry overall', 'Gantry', all, COLORS[3])});
+      g.push({id: 'enclosure', name: 'Head enclosure (VIS, +10 mm)', dims: boxDims('Head enclosure (VIS, +10 mm)', 'Enclosure', head, '#86efac')});
     }
     const bar = boxOf(view.getLedHardware('UV').bar);
     if (bar) g.push({id: 'led', name: 'LED head (installed)', dims: [
-      ...boxDims('LED head', bar, COLORS[4]),
-      {name: 'Lowest LED-head point → mean flour', value: bar.min.z, a: [bar.max.x + 8, y0, 0], b: [bar.max.x + 8, y0, bar.min.z], dir: [1, 0, 0], off: 0, color: COLORS[4]},
+      ...boxDims('LED head', 'LED head', bar, COLORS[4]),
+      {name: 'Lowest LED-head point → mean flour', tag: 'Gap to flour', value: bar.min.z, a: [bar.max.x + 4, y0, 0], b: [bar.max.x + 4, y0, bar.min.z], dir: [1, 0, 0], off: 6, color: COLORS[4]},
     ]});
     const t1 = boxOf(view.scene.getObjectByName('TLight_1')), pc = boxOf(view.scene.getObjectByName('PC_Indus_Chassis'));
     const tl = d.t_light, p = d.pc_indus;
-    const dims = [];
     if (t1) {
       const tb = {min: new T.Vector3((t1.min.x + t1.max.x) / 2 - tl.depth_x_mm / 2, (t1.min.y + t1.max.y) / 2 - tl.width_y_mm / 2, c.floor_z_mm + 2),
         max: new T.Vector3((t1.min.x + t1.max.x) / 2 + tl.depth_x_mm / 2, (t1.min.y + t1.max.y) / 2 + tl.width_y_mm / 2, c.floor_z_mm + 2 + tl.height_mm)};
-      dims.push(...boxDims('T-Light box', tb, COLORS[5]));
+      g.push({id: 'tlight', name: 'T-Light driver', dims: boxDims('T-Light box', 'T-Light', tb, COLORS[5])});
     }
-    if (pc) dims.push(...boxDims('Industrial PC (with fins, feet)', pc, COLORS[5]));
-    dims.push({name: 'Monitor (W × H)', value: p.monitor_width_mm, text2: fmt(p.monitor_height_mm), noDraw: true});
-    g.push({id: 'drivers', name: 'T-Lights & industrial PC', dims});
+    if (pc) g.push({id: 'pc', name: 'Industrial PC & monitor', dims: [
+      ...boxDims('Industrial PC (with fins, feet)', 'PC', pc, COLORS[5]),
+      {name: 'Monitor (W × H)', value: p.monitor_width_mm, text2: fmt(p.monitor_height_mm), noDraw: true},
+    ]});
     return g;
   }
 
@@ -130,16 +134,16 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
     const F = [tm.F1[0], tm.F1[1] - lift];
     const optics = view.getLedHardware(ch).bar?.getObjectByName('LED_Optics_UV');
     const ob = boxOf(optics);
-    const g = [{id: 'led', name: 'Rows & aim (UV head)', dims: [
-      {name: 'LED window height above the mean flour', value: tm.F1[1], a: W([30, F[0], -lift]), b: W([30, F[0], F[1]]), dir: [1, 0, 0], off: 6, color: COLORS[0]},
-      {name: 'Row offset from the line (Y)', value: tm.F1[0], a: W([30, 0, F[1]]), b: W([30, F[0], F[1]]), dir: [0, 0, 1], off: 8, color: COLORS[0]},
-      {name: 'LED → line (aim distance)', value: Math.hypot(tm.F1[0], tm.F1[1]), a: W([0, F[0], F[1]]), b: W([0, 0, -lift]), dir: [1, 0, 0], off: 0, color: COLORS[0]},
-      {name: 'Row tilt from vertical (deg)', value: geo?.tilt_deg ?? 35, noDraw: true},
-      {name: 'LED row length (13 × 4 mm pitch)', value: 52, a: W([-26, -F[0], F[1] + 1]), b: W([26, -F[0], F[1] + 1]), dir: [0, -1, 0], off: 10, color: COLORS[0]},
+    const g = [{id: 'led', name: 'Rows & aim (UV head)', view: [1, -.08, .1], dims: [
+      {name: 'LED window height above the mean flour', tag: 'LED height', value: tm.F1[1], a: W([34, F[0], -lift]), b: W([34, F[0], F[1]]), dir: [1, 0, 0], off: 4, color: COLORS[0]},
+      {name: 'Row offset from the line (Y)', tag: 'Row offset', value: tm.F1[0], a: W([34, 0, F[1]]), b: W([34, F[0], F[1]]), dir: [0, 0, 1], off: 8, color: COLORS[0]},
+      {name: 'LED → line (aim distance)', tag: 'Aim', value: Math.hypot(tm.F1[0], tm.F1[1]), a: W([34, -F[0], F[1]]), b: W([34, 0, -lift]), dir: [1, 0, 0], off: 2, color: COLORS[0]},
+      {name: 'Row tilt from vertical (deg)', value: geo?.tilt_deg ?? 35, noDraw: true, deg: true},
+      {name: 'LED row length (13 × 4 mm pitch)', tag: 'Row', value: 52, a: W([-26, -F[0], F[1] + 1]), b: W([26, -F[0], F[1] + 1]), dir: [0, -1, 0], off: 10, color: COLORS[0]},
     ]}];
-    if (ob) g.push({id: 'optics', name: 'Reflectors / optics', dims: [
-      ...boxDims('Optics envelope', ob, COLORS[2]),
-      {name: 'Lowest optic point → mean flour', value: ob.min.z, a: [ob.max.x + 6, st.y, 0], b: [ob.max.x + 6, st.y, ob.min.z], dir: [1, 0, 0], off: 0, color: COLORS[2]},
+    if (ob) g.push({id: 'optics', name: 'Reflectors / optics', view: [1, -.3, .25], dims: [
+      ...boxDims('Optics envelope', 'Optics', ob, COLORS[2]),
+      {name: 'Lowest optic point → mean flour', tag: 'Gap to flour', value: ob.min.z, a: [ob.max.x + 4, st.y, 0], b: [ob.max.x + 4, st.y, ob.min.z], dir: [1, 0, 0], off: 6, color: COLORS[2]},
     ]});
     return g;
   }
@@ -151,64 +155,69 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
     const {form, tm, liftMm, cooling} = des;
     const W = p => barToWorld(view, 'UV', [p[0], p[1], p[2] - liftMm]);
     const env = holderEnvelope(form, tm), e = env.section.extent, fin = env.section.fin;
-    const g = [{id: 'holder', name: form.short, dims: [
-      {name: 'Holder length X (with end plates)', value: env.x[1] - env.x[0], a: W([env.x[0], env.y[0], env.z[1]]), b: W([env.x[1], env.y[0], env.z[1]]), dir: [0, 0, 1], off: 8, color: COLORS[0]},
-      {name: 'Holder width Y', value: env.y[1] - env.y[0], a: W([env.x[1], env.y[0], env.z[1]]), b: W([env.x[1], env.y[1], env.z[1]]), dir: [0, 0, 1], off: 8, color: COLORS[0]},
-      {name: 'Holder height Z (lowest part → top)', value: env.z[1] - env.z[0], a: W([env.x[1], env.y[1], env.z[0]]), b: W([env.x[1], env.y[1], env.z[1]]), dir: [1, 0, 0], off: 10, color: COLORS[0]},
+    const g = [{id: 'holder', name: form.short, view: [1, -.55, .45], dims: [
+      {name: 'Holder length X (with end plates)', tag: 'Length', value: env.x[1] - env.x[0], a: W([env.x[0], env.y[0], env.z[1]]), b: W([env.x[1], env.y[0], env.z[1]]), dir: [0, 0, 1], off: 8, color: COLORS[0]},
+      {name: 'Holder width Y', tag: 'Width', value: env.y[1] - env.y[0], a: W([env.x[1], env.y[0], env.z[1]]), b: W([env.x[1], env.y[1], env.z[1]]), dir: [0, 0, 1], off: 8, color: COLORS[0]},
+      {name: 'Holder height Z (lowest part → top)', tag: 'Height', value: env.z[1] - env.z[0], a: W([env.x[1], env.y[1], env.z[0]]), b: W([env.x[1], env.y[1], env.z[1]]), dir: [1, 0, 0], off: 10, color: COLORS[0]},
       {name: 'Top of the holder above the mean flour', value: env.z[1], noDraw: true},
     ]}];
     if (form.kind === 'mono') {
-      const s = [{name: 'Camera slot width', value: 2 * e.ySlot, a: W([env.x[1], -e.ySlot, e.zTop + 2]), b: W([env.x[1], e.ySlot, e.zTop + 2]), dir: [1, 0, 0], off: 6, color: COLORS[1]},
-        {name: 'Base top above the mean flour', value: e.zTop, a: W([env.x[0], e.yOut, 0]), b: W([env.x[0], e.yOut, e.zTop]), dir: [-1, 0, 0], off: 8, color: COLORS[1]},
+      const s = [{name: 'Camera slot width', tag: 'Slot', value: 2 * e.ySlot, a: W([env.x[1], -e.ySlot, e.zTop + 2]), b: W([env.x[1], e.ySlot, e.zTop + 2]), dir: [1, 0, 0], off: 6, color: COLORS[1]},
+        {name: 'Base top above the mean flour', tag: 'Base top', value: e.zTop, a: W([env.x[0], e.yOut, 0]), b: W([env.x[0], e.yOut, e.zTop]), dir: [-1, 0, 0], off: 8, color: COLORS[1]},
         {name: 'End plates (rear / front bridge)', value: HOLDER.END, noDraw: true}];
       if (fin) {
-        s.push({name: (fin.type === 'pin' ? 'Pin' : 'Fin') + ' height', value: fin.h, a: W([env.x[0], e.yOut, e.zTop]), b: W([env.x[0], e.yOut, e.zTip]), dir: [-1, 0, 0], off: 8, color: COLORS[1]});
-        if (fin.type === 'xcut') s.push({name: 'Fin pitch (' + fin.n + ' × ' + fin.t + ' mm plates)', value: fin.pitch,
+        s.push({name: (fin.type === 'pin' ? 'Pin' : 'Fin') + ' height', tag: 'Fins', value: fin.h, a: W([env.x[0], e.yOut, e.zTop]), b: W([env.x[0], e.yOut, e.zTip]), dir: [-1, 0, 0], off: 8, color: COLORS[1]});
+        if (fin.type === 'xcut') s.push({name: 'Fin pitch (' + fin.n + ' × ' + fin.t + ' mm plates)', tag: 'Pitch', value: fin.pitch,
           a: W([-HOLDER.L / 2 + fin.pitch * .5, e.yOut, e.zTip]), b: W([-HOLDER.L / 2 + fin.pitch * 1.5, e.yOut, e.zTip]), dir: [0, 0, 1], off: 5, color: COLORS[1]});
       }
-      g.push({id: 'features', name: 'Slot, base & fins', dims: s});
+      g.push({id: 'features', name: 'Slot, base & fins', view: [1, -.15, .35], dims: s});
     }
-    if (cooling === 'fan') g.push({id: 'fans', name: 'Fans', dims: [{name: 'Fan size (4 per head)', value: FAN.size_mm, noDraw: true}, {name: 'Fan depth', value: FAN.depth_mm, noDraw: true}, {name: 'Tilt outward (deg)', value: FAN.tilt_deg, noDraw: true}]});
+    if (cooling === 'fan') g.push({id: 'fans', name: 'Fans', dims: [{name: 'Fan size (4 per head)', value: FAN.size_mm, noDraw: true}, {name: 'Fan depth', value: FAN.depth_mm, noDraw: true}]});
     if (cooling === 'water' && env.section.channel) {
       const c = env.section.channel;
-      const unit = view.scene.getObjectByName('Remote_Cooler');
-      const ub = boxOf(unit);
+      const ub = boxOf(view.scene.getObjectByName('Remote_Cooler'));
       const w = [{name: 'Coolant channel Ø', value: 2 * c.r, noDraw: true},
-        {name: 'Channel centre above the mean flour', value: c.z, a: W([env.x[0] - 12, c.y, 0]), b: W([env.x[0] - 12, c.y, c.z]), dir: [-1, 0, 0], off: 6, color: COLORS[3]}];
+        {name: 'Channel centre above the mean flour', tag: 'Channel', value: c.z, a: W([env.x[0] - 12, c.y, 0]), b: W([env.x[0] - 12, c.y, c.z]), dir: [-1, 0, 0], off: 6, color: COLORS[3]}];
       if (ub) {
-        w.push(...boxDims('Remote cooler', {min: ub.min.clone().setY(WATER.unit_pos_mm[1] - WATER.unit_mm[1] / 2), max: ub.max.clone().setY(WATER.unit_pos_mm[1] + WATER.unit_mm[1] / 2)}, COLORS[3]));
-        w.push({name: 'Line → remote cooler (X)', value: -WATER.unit_pos_mm[0], a: [0, WATER.unit_pos_mm[1], -40], b: [WATER.unit_pos_mm[0], WATER.unit_pos_mm[1], -40], dir: [0, 0, 1], off: 0, color: COLORS[3]});
+        w.push(...boxDims('Remote cooler', 'Cooler', {min: ub.min.clone().setY(WATER.unit_pos_mm[1] - WATER.unit_mm[1] / 2), max: ub.max.clone().setY(WATER.unit_pos_mm[1] + WATER.unit_mm[1] / 2)}, COLORS[3]));
+        w.push({name: 'Line → remote cooler (X)', tag: 'Line → cooler', value: -WATER.unit_pos_mm[0], a: [0, WATER.unit_pos_mm[1], -40], b: [WATER.unit_pos_mm[0], WATER.unit_pos_mm[1], -40], dir: [0, 0, 1], off: 0, color: COLORS[3]});
       }
-      g.push({id: 'water', name: 'Water loop', dims: w});
+      g.push({id: 'water', name: 'Water loop', view: [.7, -.7, .55], dims: w});
     }
     return g;
   }
 
-  function build() {
-    const view = getSceneView?.();
-    if (!view?.getConfig) return [];
+  function buildFor(t, view) {
     try {
-      return tab === 'optics' ? labGroups(view) : tab === 'thermal' ? thermalGroups(view) : tab === 'studio' ? studioGroups(view) : [];
+      return t === 'optics' ? labGroups(view) : t === 'thermal' ? thermalGroups(view) : t === 'studio' ? studioGroups(view) : [];
     } catch (err) { console.warn('KinoCam: dimensions', err); return []; }
   }
+  function build() {
+    const view = getSceneView?.();
+    return view?.getConfig ? buildFor(tab, view) : [];
+  }
 
+  const valueText = d => d.deg ? fmt(d.value) + '°' : `${fmt(d.value)}${d.text2 ? ' × ' + d.text2 : ''} mm`;
   function render() {
     const el = panels[tab];
     if (!el) return;
-    const on = enabled[tab];
-    el.innerHTML = groups.map((gr, i) => `
-      <div class="dims-group">
-        <label><input type="checkbox" data-dims-group="${gr.id}" ${on.has(gr.id) ? 'checked' : ''}> ${gr.name}
-          <span class="dims-swatch" style="background:${gr.dims.find(d => d.color)?.color || COLORS[i % COLORS.length]}"></span></label>
-        <div class="dims-rows">${gr.dims.map(d => `<span>${d.name}</span><strong>${fmt(d.value)}${d.text2 ? ' × ' + d.text2 : ''} mm</strong>`).join('').replace(/\(deg\)<\/span><strong>([\d.]+) mm/g, '(deg)</span><strong>$1°')}</div>
-      </div>`).join('') + `
+    const on = enabled[tab], op = open[tab];
+    el.innerHTML = `
       <div class="dims-actions">
         <button class="btn-outline btn-xs" type="button" data-dims-all="1">Show all</button>
         <button class="btn-outline btn-xs" type="button" data-dims-all="0">Hide all</button>
+      </div>` + groups.map((gr, i) => `
+      <details class="dims-group" data-dims-fold="${gr.id}" ${op.has(gr.id) ? 'open' : ''}>
+        <summary><input type="checkbox" data-dims-group="${gr.id}" ${on.has(gr.id) ? 'checked' : ''} aria-label="Show ${gr.name} in 3D">
+          <span>${gr.name}</span><span class="dims-count">${gr.dims.length}</span>
+          <span class="dims-swatch" style="background:${gr.dims.find(d => d.color)?.color || COLORS[i % COLORS.length]}"></span></summary>
+        <div class="dims-rows">${gr.dims.map(d => `<span>${d.name}</span><strong>${valueText(d)}</strong>`).join('')}</div>
+      </details>`).join('') + `
+      <div class="dims-actions">
         <button class="btn-outline btn-xs" type="button" data-dims-copy>Copy table</button>
         <button class="btn-outline btn-xs" type="button" data-dims-csv>CSV</button>
       </div>
-      <p class="dims-note">Values in mm, world frame: X across the belt, Y downstream, Z up from the mean flour under the VIS station. Exact from the parametric build or measured on the visible 3D parts.</p>`;
+      <p class="dims-note">Design estimates in mm, world frame: X across the belt, Y downstream, Z up from the mean flour under the VIS station. Exact from the parametric build or measured on the visible 3D parts; confirm on the final CAD.</p>`;
   }
 
   function push() {
@@ -216,7 +225,8 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
     if (!view?.setDimensions) return;
     const on = enabled[tab];
     const list = [];
-    for (const gr of groups) if (on.has(gr.id)) for (const d of gr.dims) if (!d.noDraw && d.a) list.push({...d, text: fmt(d.value) + ' mm'});
+    for (const gr of groups) if (on.has(gr.id)) for (const d of gr.dims) if (!d.noDraw && d.a)
+      list.push({...d, group: gr.id, text: (d.tag ? d.tag + '  ' : '') + fmt(d.value) + ' mm'});
     const key = tab + JSON.stringify(list.map(d => [d.a, d.b, d.text].flat().map(v => typeof v === 'number' ? v.toFixed(2) : v)));
     if (key === pushKey) return;
     pushKey = key;
@@ -230,9 +240,33 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
     push();
   }
 
+  /** Fly the view to a group's dimension lines. */
+  function focus(gr) {
+    const view = getSceneView?.();
+    if (!view?.frameBox) return;
+    const pts = [];
+    for (const d of gr.dims) if (d.a && !d.noDraw) {
+      const off = d.off ?? 10, dir = d.dir || [0, 0, 1];
+      for (const p of [d.a, d.b]) { pts.push(p); pts.push(p.map((v, i) => v + dir[i] * off)); }
+    }
+    if (!pts.length) return;
+    const min = [0, 1, 2].map(i => Math.min(...pts.map(p => p[i]))), max = [0, 1, 2].map(i => Math.max(...pts.map(p => p[i])));
+    view.frameBox(min, max, gr.view);
+  }
+
+  /** Every group of every tab (for the report), with the current values. */
+  function allTables() {
+    const view = getSceneView?.();
+    if (!view?.getConfig) return [];
+    const out = [];
+    for (const [t, label] of [['studio', 'Instrument'], ['optics', 'Lighting Lab'], ['thermal', 'Thermal']])
+      for (const gr of buildFor(t, view)) for (const d of gr.dims) out.push([label, gr.name, d.name, d.deg ? fmt(d.value) : fmt(d.value) + (d.text2 ? ' x ' + d.text2 : ''), d.deg ? 'deg' : 'mm']);
+    return out;
+  }
+
   function table() {
-    const rows = [['Group', 'Dimension', 'mm']];
-    for (const gr of groups) for (const d of gr.dims) rows.push([gr.name, d.name, fmt(d.value) + (d.text2 ? ' x ' + d.text2 : '')]);
+    const rows = [['Group', 'Dimension', 'Value', 'Unit']];
+    for (const gr of groups) for (const d of gr.dims) rows.push([gr.name, d.name, fmt(d.value) + (d.text2 ? ' x ' + d.text2 : ''), d.deg ? 'deg' : 'mm']);
     return rows;
   }
 
@@ -240,10 +274,21 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
     el?.addEventListener('change', e => {
       const id = e.target.dataset?.dimsGroup;
       if (!id) return;
-      if (e.target.checked) enabled[t].add(id); else enabled[t].delete(id);
+      if (e.target.checked) {
+        enabled[t].add(id);
+        const gr = groups.find(g => g.id === id);
+        if (gr) focus(gr);
+      } else enabled[t].delete(id);
       push();
     });
+    el?.addEventListener('toggle', e => {
+      const id = e.target.dataset?.dimsFold;
+      if (!id) return;
+      if (e.target.open) open[t].add(id); else open[t].delete(id);
+    }, true);
     el?.addEventListener('click', e => {
+      // The checkbox in a summary must tick, not fold the group.
+      if (e.target.matches('summary input')) { e.stopPropagation(); return; }
       const b = e.target.closest('button');
       if (!b) return;
       if (b.dataset.dimsAll) {
@@ -268,5 +313,6 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
     onSceneReady() { refresh(); clearTimeout(timer); loop(); },
     onTab(name) { tab = name; lastKey = pushKey = ''; refresh(); },
     refresh() { lastKey = pushKey = ''; refresh(); },
+    allTables,
   };
 }

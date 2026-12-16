@@ -242,11 +242,19 @@ export function buildThermalModel(tm, form = formById('mono_xcut'), {res = RESOL
   let finFlow = null;
   if (fins) {
     const hM = fins.h * 1e-3, width = (form.kind === 'row' ? BOARD.u[1] - BOARD.u[0] : (sec.extent.yOut - sec.extent.ySlot - HOLDER.WALL)) * 1e-3;
-    if (fins.type === 'xcut') finFlow = {type: 'xcut', H: hM, gap: fins.gap * 1e-3, dh: 2 * fins.gap * 1e-3, area: width * L * (1 - fins.phi)};
+    // Integrated cross-cut and pin holders: fans on the outer fin face, the
+    // flow crosses the fin field (length = its width, area = fin height x
+    // line length). Comb and pure extrusion: hood on top, flow along the fins.
+    const side = form.kind === 'mono' && fins.type !== 'long';
+    if (fins.type === 'xcut') finFlow = side
+      ? {type: 'xcut', H: width, gap: fins.gap * 1e-3, dh: 2 * fins.gap * 1e-3, area: hM * L * (1 - fins.phi)}
+      : {type: 'xcut', H: hM, gap: fins.gap * 1e-3, dh: 2 * fins.gap * 1e-3, area: width * L * (1 - fins.phi)};
     else if (fins.type === 'long') finFlow = {type: 'long', H: hM, gap: fins.gap * 1e-3, dh: 2 * fins.gap * 1e-3, area: fins.n * fins.gap * 1e-3 * L};
     else {
       const cell = fins.pitchX * fins.pitchY, pin = Math.PI * fins.d ** 2 / 4;
-      finFlow = {type: 'pin', H: hM, gap: fins.gap * 1e-3, dh: 4 * (cell - pin) / (Math.PI * fins.d) * 1e-3, area: width * L * (1 - fins.d / fins.pitchY)};
+      const dh = 4 * (cell - pin) / (Math.PI * fins.d) * 1e-3;
+      finFlow = side ? {type: 'pin', H: width, gap: fins.gap * 1e-3, dh, area: hM * L * (1 - fins.d / fins.pitchX)}
+        : {type: 'pin', H: hM, gap: fins.gap * 1e-3, dh, area: width * L * (1 - fins.d / fins.pitchY)};
     }
   }
   const sum = arr => { let s = 0; for (const v of arr) s += v; return s; };

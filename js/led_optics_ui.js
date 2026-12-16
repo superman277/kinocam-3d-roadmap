@@ -11,6 +11,7 @@
  * (thermal_ui.js); onOpticsChanged tells it when another optic is fitted.
  */
 import {INFERNO_LUT, infernoSample, decodeEmap, smoothField, parseRayFile} from './shaders.js';
+import {EXCITATION_BP, NIR_LONGPASS, rayTransmission, meanTransmission, acceptanceDeg, bandpassTable} from './filters.js';
 
 const RAY_MAX = 8192;
 const DRAWER_TITLES = {optics: 'Optics', rays: 'Rays', dims: 'Dims', data: 'Data'};
@@ -44,6 +45,7 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     loadedGlbId: 'side_ellipse_sheet', // gantry.glb ships with side_ellipse_sheet mounted by default
     drawer: 'optics', drawerCollapsed: false,
     rayFiles: new Map(),
+    filter: false, filterT: null,   // excitation band-pass (UV head), mean transmission per placement
   };
 
   const dom = {
@@ -60,10 +62,10 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     chkSmooth: $('chk-led-smooth'),
     chkSmoothQuick: $('chk-led-smooth-quick'),
     studyBandBtns: Array.from(document.querySelectorAll('[data-study-band]')),
-    studySelChoice: $('study-sel-choice'),
+
     studyBeltBadge: $('study-belt-badge'),
     studyTitle: $('study-design-title'),
-    studySummary: $('study-design-summary'),
+
     studyKpis: $('study-kpis'),
     studyCanvas: $('study-emap-canvas'),
     studyLegendBar: $('study-legend-bar'),
@@ -179,6 +181,7 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
         if (!swapped.every(Boolean) || preset.id !== state.presetId) return;
         state.loadedGlbId = preset.id;
         onOpticsChanged?.(preset);
+        if (state.filter) applyFilter3D();
       } catch (err) {
         if (state.presetId !== preset.id) return;
         $('lab-plane').textContent = 'Optical model unavailable · ' + (err?.message || preset.short);
@@ -207,8 +210,13 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
       const available = group => (group || []).filter(p => Math.abs(p[p.length - 3]) <= half).length;
       const maximum = Math.max(1, Math.min(RAY_MAX, available(source?.hit) + (state.showMissRays ? available(source?.miss) : 0)));
       const count = Math.min(state.rayCount, maximum);
+      const tm = preset.thermal_model;
+      const weight = state.filter && band === 'uv' && tm ? (state._weight?.key === preset.id ? state._weight.fn
+        : (state._weight = {key: preset.id, fn: rayTransmission('led', tm)}).fn) : null;
+      const m = computeEffectiveMetrics(preset, getChoice(), band, getBeltWidthMm());
       const displayed = view.setLedOpticsOverlay({
         preset, band, rayCount: count, uniformRays: state.uniformRays,
+        rayWeight: weight, powerScale: m?.scale ?? 1,
         raySet: full || null,
         smooth: state.smooth,
         showRays: state.showRays,
@@ -235,6 +243,8 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
       $('lab-target').textContent = band.toUpperCase() + ' · target';
       $('lab-target').style.setProperty('--ray-color', band === 'uv' ? '#ad99ff' : '#ff7765');
       if (!full && pending) pending.then(r => { if (r && preset.id === state.presetId && band === state.band) sync3DScene(); });
+      if (full && band === 'uv' && tm) updateFilterFacts(preset, full);
+      renderStudyTab({canvasOnly: true});
     }
 
     if (view.setHeatsinksVisible) view.setHeatsinksVisible(state.showHeatsinks);
@@ -245,8 +255,11 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     if (!canvas || !preset?.emap?.data) return;
     const e = state.band === 'nir' && preset.emap_nir ? preset.emap_nir : preset.emap;
     const nx = e.nx, ny = e.ny;
-    let v = decodeEmap(e);
-    if (state.smooth) v = smoothField(v, nx, ny, 1.1);
+    // The map shows the displayed rays (changes with the ray count and the
+    // filter); before they load, the 2.08 M-ray map.
+    const field = getSceneView?.()?.getLedField?.();
+    let v = field?.values?.length === nx * ny ? field.values : decodeEmap(e);
+    if (!field && state.smooth) v = smoothField(v, nx, ny, 1.1);
 
     // Horizontal = along the line (KinoCam X, 64 mm); vertical = across the
     // line, cropped to +-12 mm (the trace keeps +-24 mm), stretched x2.
@@ -298,9 +311,11 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
         'linear-gradient(90deg,' + INFERNO_LUT.map((c) => `rgb(${c[0]},${c[1]},${c[2]})`).join(',') + ')';
     }
     if (dom.studyLegendMax) {
-      const peakVal = (e.vmax_W_cm2 || m?.E_peak_W_cm2 || 0) * (m?.scale ?? 1.0);
+      const peakVal = field?.peak_W_cm2 ?? (e.vmax_W_cm2 || m?.E_peak_W_cm2 || 0) * (m?.scale ?? 1.0);
       dom.studyLegendMax.textContent = `${peakVal.toFixed(2)} W/cm²`;
     }
+    const note = $('map-ray-note');
+    if (note) note.textContent = field ? `${field.rays.toLocaleString('en-US')} rays` + (state.filter && state.band === 'uv' ? ' · filtered' : '') : '2.08 M-ray trace';
   }
 
   function renderProfileSvg(svg, xs, ys, { targetMin, targetMax, xUnit = 'mm', yUnit = 'W/cm²', color = '#8b5cf6' }) {
@@ -405,30 +420,59 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     }
   }
 
-  function renderStudyTab() {
+  /** Mean filter transmission of the target rays, per placement (UV head only). */
+  function updateFilterFacts(preset, rays) {
+    const tm = preset.thermal_model, half = getBeltWidthMm() / 2;
+    const hits = (rays?.hit || []).filter(p => Math.abs(p[p.length - 3]) <= half);
+    if (!hits.length || !tm) return;
+    const key = preset.id + ':' + half;
+    if (state.filterT?.key !== key) state.filterT = {key, led: meanTransmission(hits, 'led', tm), exit: meanTransmission(hits, 'exit', tm), normal: bandpassTable(0)};
+    renderFilterFacts();
+  }
+  function applyFilter3D() {
+    const p = getPreset();
+    getSceneView?.()?.setExcitationFilter?.(state.filter && state.band === 'uv', {tm: p?.thermal_model, liftMm: p?.geometry?.mount_lift_mm ?? 0});
+  }
+  function renderFilterFacts() {
+    const el = $('filter-facts');
+    if (!el) return;
+    const f = state.filterT, preset = getPreset();
+    const m = preset && computeEffectiveMetrics(preset, getChoice(), 'uv', getBeltWidthMm());
+    if (state.band === 'nir') {
+      el.innerHTML = `<p>The NIR head needs no excitation filter. The NIR camera takes a ${NIR_LONGPASS.label}: it blocks the 365 nm light and the flour's visible fluorescence from the UV station.</p>`;
+      return;
+    }
+    if (!f || !m) { el.innerHTML = '<span>Waiting for the traced rays…</span><strong></strong>'; return; }
+    const P = m.P_target_W;
+    el.innerHTML = `
+      <span>Filter</span><strong>${EXCITATION_BP.label}</strong>
+      <span>Transmission at normal incidence</span><strong>${(100 * f.normal).toFixed(0)} %</strong>
+      <span>Half-transmission AOI</span><strong>${acceptanceDeg().toFixed(0)}°</strong>
+      <span>On the LEDs (cover window)</span><strong class="${f.led < .6 ? 'is-bad' : ''}">${(100 * f.led).toFixed(0)} % · ${(P * f.led).toFixed(2)} W in the line (−${(P * (1 - f.led)).toFixed(2)} W)</strong>
+      <span>After the reflector (exit window)</span><strong>${(100 * f.exit).toFixed(0)} % · ${(P * f.exit).toFixed(2)} W in the line (−${(P * (1 - f.exit)).toFixed(2)} W)</strong>
+      <p>Each traced ray is weighted by the band-pass at its own angle of incidence: an interference filter shifts to shorter wavelengths when tilted, so the wide-angle light the reflector collects is the light the filter loses. Estimate: n<sub>eff</sub> ${EXCITATION_BP.nEff}, LED 365 nm / 9 nm FWHM.</p>`;
+  }
+
+  function renderStudyTab({canvasOnly = false} = {}) {
     if (!state.data) return;
     const preset = getPreset();
     const choice = getChoice();
     const beltMm = getBeltWidthMm();
     const m = computeEffectiveMetrics(preset, choice, state.band, beltMm);
     if (!preset || !choice || !m) return;
+    if (canvasOnly) { renderHeatmapCanvas(preset, m, beltMm); renderKpis(preset, m); return; }
     const tr = state.data.trace || {};
     const g = preset.geometry;
+    const glassRule = tr.glass_clearance_mm ? ` · glass ≥ ${tr.glass_clearance_mm} mm` : '';
     $('lab-plane').textContent = `Lowest part ${g.clearance_mm.toFixed(2)} mm above the mean flour · flour ±${((tr.flour_pv_mm ?? 5) / 2).toFixed(1)} mm` +
-      (g.mount_lift_mm > .01 ? ` · head raised ${g.mount_lift_mm.toFixed(2)} mm` : ` · mirrors trimmed at ${(g.mirror_trim_z_mm ?? 3.5).toFixed(1)} mm`) +
-      (tr.n_per_band ? ` · ${(tr.n_per_band / 1e6).toFixed(2)} M rays per band` : '');
+      (g.mount_lift_mm > .01 ? ` · head raised ${g.mount_lift_mm.toFixed(2)} mm${glassRule}` : ` · mirrors trimmed at ${(g.mirror_trim_z_mm ?? 3.5).toFixed(1)} mm`) +
+      (tr.n_per_band ? ` · ${(tr.n_per_band / 1e6).toFixed(2)} M rays per band` : '') +
+      (state.band === 'nir' ? ' · NIR source assumed: 26 × 980 nm LEDs in the same 3.5 mm package, 42 % wall-plug (no datasheet yet), 8.8 W optical at 20 W' : '');
     if (dom.studyBeltBadge) dom.studyBeltBadge.textContent = `Belt ${beltMm} × 4 mm`;
     if (dom.studyTitle) dom.studyTitle.textContent = preset.label || preset.short;
-    if (dom.studySummary) dom.studySummary.textContent = `${state.band === 'nir' ? 'NIR 980 nm' : 'UV 365 nm'} · ${choice.short}`;
     if (dom.mapSub) dom.mapSub.textContent = `${preset.short} · ${state.band.toUpperCase()}`;
-    if (dom.studyKpis) {
-      const ko = g.keepout;
-      dom.studyKpis.innerHTML = `
-        <div class="lab-kpi"><span class="lab-kpi__lbl">Target Power</span><strong class="lab-kpi__val ${m.rejected ? 'is-bad' : ''}">${m.P_target_W.toFixed(2)} W</strong></div>
-        <div class="lab-kpi"><span class="lab-kpi__lbl">Irradiance</span><strong class="lab-kpi__val">${m.E_mean_W_cm2.toFixed(2)} W/cm²</strong></div>
-        <div class="lab-kpi"><span class="lab-kpi__lbl">Uniformity</span><strong class="lab-kpi__val">${(m.U_minmax * 100).toFixed(1)}%</strong></div>
-        <div class="lab-kpi"><span class="lab-kpi__lbl">Cam Margin</span><strong class="lab-kpi__val ${ko.camera_clear ? 'is-ok' : 'is-bad'}">${ko.camera_clear ? '+' + ko.min_margin_to_16mm_f4_cone_mm.toFixed(1) + ' mm' : 'BLOCKED'}</strong></div>`;
-    }
+    renderKpis(preset, m);
+    renderFilterFacts();
     renderHeatmapCanvas(preset, m, beltMm);
     const stroke = state.band === 'nir' ? '#ef4444' : '#8b5cf6';
     renderProfileSvg(dom.studyAlongSvg, m.along_y_mm, m.along_E_W_cm2, {targetMin: -beltMm / 2, targetMax: beltMm / 2, color: stroke});
@@ -446,20 +490,21 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     }
   }
 
+  /** KPI tiles; with the excitation filter on, target power and irradiance include its loss. */
+  function renderKpis(preset, m) {
+    if (!dom.studyKpis) return;
+    const ko = preset.geometry.keepout;
+    const t = state.filter && state.band === 'uv' && state.filterT ? state.filterT.led : 1;
+    const tag = t < 1 ? ` <small>(filter ${(100 * t).toFixed(0)} %)</small>` : '';
+    dom.studyKpis.innerHTML = `
+      <div class="lab-kpi"><span class="lab-kpi__lbl">Target Power</span><strong class="lab-kpi__val ${m.rejected ? 'is-bad' : ''}">${(m.P_target_W * t).toFixed(2)} W${tag}</strong></div>
+      <div class="lab-kpi"><span class="lab-kpi__lbl">Irradiance</span><strong class="lab-kpi__val">${(m.E_mean_W_cm2 * t).toFixed(2)} W/cm²</strong></div>
+      <div class="lab-kpi"><span class="lab-kpi__lbl">Uniformity</span><strong class="lab-kpi__val">${(m.U_minmax * 100).toFixed(1)}%</strong></div>
+      <div class="lab-kpi"><span class="lab-kpi__lbl">Cam Margin</span><strong class="lab-kpi__val ${ko.camera_clear ? 'is-ok' : 'is-bad'}">${ko.camera_clear ? '+' + ko.min_margin_to_16mm_f4_cone_mm.toFixed(1) + ' mm' : 'BLOCKED'}</strong></div>`;
+  }
+
   function populateDropdowns() {
     if (!state.data) return;
-    const sel = dom.studySelChoice;
-    if (sel) {
-      sel.innerHTML = '';
-      for (const c of state.data.led_choices) {
-        const opt = document.createElement('option');
-        opt.value = c.id;
-        opt.textContent = c.id === 'nichia_20w' ? 'Nichia · 20 W per head (1 T-Light)' : c.id === 'nichia_40w' ? 'Study only · 40 W per head' : c.short;
-        opt.disabled = Boolean(c.rejected);
-        sel.appendChild(opt);
-      }
-      sel.value = state.ledChoiceId;
-    }
     if (dom.tabPill) dom.tabPill.textContent = String(state.data.presets.length);
   }
 
@@ -467,8 +512,11 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     const p = getPreset(id);
     if (!p || p.camera_view !== 'clear') return;
     state.presetId = p.id;
+    state.filterT = null;
     renderStudyTab();
     await sync3DScene({ swapMesh: true });
+    // Frame the chosen optic (the holder is ghosted in the lab).
+    if (p.id === state.presetId) getSceneView?.()?.focusOptics?.(state.band);
   }
 
   function selectChoice(id) {
@@ -520,7 +568,12 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
       state.uniformRays = e.target.checked;
       sync3DScene();
     });
-    dom.studySelChoice?.addEventListener('change', () => selectChoice(dom.studySelChoice.value));
+    $('chk-exc-filter')?.addEventListener('change', e => {
+      state.filter = e.target.checked;
+      applyFilter3D();
+      sync3DScene();
+      renderStudyTab();
+    });
 
     const bindToggle = (el, key) => {
       if (!el) return;
@@ -549,6 +602,7 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
         }
         renderStudyTab();
         sync3DScene();
+        applyFilter3D();
         getSceneView?.()?.setFocusBand?.(state.band);
         jumpCameraPreset?.('led');
         $('btn-lab-closeup').classList.add('is-active');

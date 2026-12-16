@@ -96,6 +96,11 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
         r += tmp[0]; g += tmp[1]; b += tmp[2];
       }
       r /= 6; g /= 6; b /= 6;
+      if (!nir && !target) {
+        // Flour seen through the VIS camera under 365 nm: blue-white fluorescence.
+        const v = (r + g + b) / 2.4;
+        r = .58 * v; g = .68 * v; b = Math.min(1, 1.02 * v);
+      }
       if (nir) {
         // NIR camera: monochrome reflectance at 980 nm (organic dyes go bright, carbon stays dark).
         const v = Math.min(1, .25 * r + .3 * g + .15 * b + .35 * Math.max(r, g, b));
@@ -179,26 +184,49 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
     ctx.drawImage(offN, 0, 0, N, nCount, rx, py0, rw, nCount * lineH * rw / pw);
     ctx.imageSmoothingEnabled = true;
     ctx.strokeStyle = '#2a3140'; ctx.strokeRect(rx + .5, py0 + .5, rw - 1, nh - 1);
-    // Spectrum of the centre pixel of the newest line
-    const sy0 = py0 + nh + 34, sh = 120;
+    // Spectra of the centre pixel of the newest lines. VIS: fluorescence of
+    // the flour (or the card's inks) excited at 365 nm, only inside 400-650 nm;
+    // the 365 nm excitation itself is blocked before the sensor. NIR: the
+    // 980 nm LED band reflected by the product (no fluorescence there).
+    const sy0 = py0 + nh + 34, sh = 112, half = (rw - 12) / 2;
     ctx.fillStyle = '#c9d1dd'; ctx.font = '600 13px "Segoe UI", sans-serif';
-    ctx.fillText('Spectrum  ·  centre pixel', rx, sy0 - 12);
-    ctx.fillStyle = '#10141b'; ctx.fillRect(rx, sy0, rw, sh);
-    const c = lines[0] ? [lines[0][4 * (N >> 1)] / 255, lines[0][4 * (N >> 1) + 1] / 255, lines[0][4 * (N >> 1) + 2] / 255] : [.5, .5, .5];
-    const spec = l => .06 + c[2] * Math.exp(-(((l - 455) / 38) ** 2)) + c[1] * Math.exp(-(((l - 545) / 45) ** 2)) + c[0] * Math.exp(-(((l - 625) / 52) ** 2)) +
-      .55 * (c[0] + c[1] + c[2]) / 3 * (1 / (1 + Math.exp(-(l - 720) / 25)));
-    const grad = ctx.createLinearGradient(rx, 0, rx + rw, 0);
-    for (const [t, col] of [[0, '#6d28d9'], [.18, '#2563eb'], [.32, '#16a34a'], [.45, '#eab308'], [.55, '#dc2626'], [.7, '#7f1d1d'], [1, '#3f3f46']]) grad.addColorStop(t, col);
-    ctx.beginPath();
-    for (let k = 0; k <= 120; k++) {
-      const l = 400 + 600 * k / 120, x = rx + rw * k / 120, y = sy0 + sh - 8 - (sh - 20) * Math.min(1, spec(l) / 1.1);
-      k ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-    }
-    ctx.lineTo(rx + rw, sy0 + sh); ctx.lineTo(rx, sy0 + sh); ctx.closePath();
-    ctx.globalAlpha = .35; ctx.fillStyle = grad; ctx.fill(); ctx.globalAlpha = 1;
-    ctx.strokeStyle = grad; ctx.lineWidth = 2; ctx.stroke();
-    ctx.fillStyle = '#6b7383'; ctx.font = '11px Consolas, monospace';
-    ctx.fillText('400', rx + 2, sy0 + sh + 12); ctx.fillText('700', rx + rw / 2 - 10, sy0 + sh + 12); ctx.fillText('1000 nm', rx + rw - 52, sy0 + sh + 12);
+    ctx.fillText('Spectra  ·  centre pixel', rx, sy0 - 12);
+    const mid = N >> 1;
+    const pix = (list, k) => list[0] ? list[0][4 * mid + k] / 255 : .5;
+    const c = [pix(lines, 0), pix(lines, 1), pix(lines, 2)], nirV = pix(nirLines, 0);
+    const band = l => l < 400 || l > 650 ? 0 : Math.min(1, (l - 400) / 12) * Math.min(1, (650 - l) / 25);
+    const flu = l => band(l) * (target
+      ? .9 * c[2] * Math.exp(-(((l - 455) / 32) ** 2)) + .8 * c[1] * Math.exp(-(((l - 530) / 34) ** 2)) + .75 * c[0] * Math.exp(-(((l - 605) / 30) ** 2))
+      : (.95 * Math.exp(-(((l - 445) / 42) ** 2)) + .35 * Math.exp(-(((l - 520) / 55) ** 2))) * (c[0] + c[1] + c[2]) / 2.2);
+    const nirS = l => nirV * Math.exp(-(((l - 980) / 24) ** 2));
+    const plot = (x0, w, l0, l1, f, stops, label, tick) => {
+      ctx.fillStyle = '#10141b'; ctx.fillRect(x0, sy0, w, sh);
+      const g = ctx.createLinearGradient(x0, 0, x0 + w, 0);
+      for (const [t, col] of stops) g.addColorStop(t, col);
+      let peak = .05;
+      for (let k = 0; k <= 100; k++) peak = Math.max(peak, f(l0 + (l1 - l0) * k / 100));
+      ctx.beginPath();
+      for (let k = 0; k <= 100; k++) {
+        const l = l0 + (l1 - l0) * k / 100, x = x0 + w * k / 100, y = sy0 + sh - 6 - (sh - 22) * f(l) / Math.max(peak, .35);
+        k ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      }
+      ctx.lineTo(x0 + w, sy0 + sh); ctx.lineTo(x0, sy0 + sh); ctx.closePath();
+      ctx.globalAlpha = .35; ctx.fillStyle = g; ctx.fill(); ctx.globalAlpha = 1;
+      ctx.strokeStyle = g; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = '#8b95a5'; ctx.font = '11px Consolas, monospace';
+      ctx.fillText(label, x0 + 6, sy0 + 13);
+      ctx.fillStyle = '#6b7383';
+      ctx.fillText(String(l0), x0 + 1, sy0 + sh + 12);
+      ctx.textAlign = 'right'; ctx.fillText(l1 + ' nm', x0 + w - 1, sy0 + sh + 12); ctx.textAlign = 'left';
+      tick?.(x0, w, l0, l1);
+    };
+    plot(rx, half, 380, 720, flu, [[0, '#4c1d95'], [.06, '#6d28d9'], [.25, '#2563eb'], [.45, '#16a34a'], [.62, '#eab308'], [.8, '#dc2626'], [1, '#7f1d1d']],
+      'VIS fluorescence · 365 nm exc.', (x0, w, l0, l1) => {
+        const x = x0 + w * (365 - l0) / (l1 - l0);
+        ctx.strokeStyle = 'rgba(167,139,250,.55)'; ctx.setLineDash([3, 3]); ctx.beginPath();
+        ctx.moveTo(Math.max(x0 + 1, x), sy0 + 18); ctx.lineTo(Math.max(x0 + 1, x), sy0 + sh); ctx.stroke(); ctx.setLineDash([]);
+      });
+    plot(rx + half + 12, half, 700, 1100, nirS, [[0, '#7f1d1d'], [.5, '#991b1b'], [.7, '#ef4444'], [1, '#3f3f46']], 'NIR reflectance · 980 nm LED');
     // Data rates
     if (req) {
       let y = sy0 + sh + 36;

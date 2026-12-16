@@ -25,7 +25,7 @@
     "nichia_part": "Nichia NVSU233B U365",
     "length_x_mm": 52, "width_y_mm": 44, "height_mm": 22,
     "cylindrical_lens_diameter_mm": 4, "diodes": 26,
-    "mount_lift_mm": 0, "flour_margin_mm": 1.0, "min_clearance_mm": 3.5,
+    "mount_lift_mm": 0, "flour_margin_mm": 1.0, "min_clearance_mm": 3.5, "glass_clearance_mm": 7.5,
     "led_window_height_mm": 20.53, "clearance_mm": 3.38,
     "row_tilt_deg": 35.0,
     "offset_y_mm": -14.63, "drop_from_pupil_mm": 179.47,

@@ -61,6 +61,9 @@ const fanFragment = /* glsl */`
     float edge = smoothstep(1.-max(.013,1.3*fwidth(x)),1.,x);
     float intensity = mix(.135+.065*vUV.y, .054+.025*(1.-vUV.y), lighting);
     float alpha = intensity + edge * mix(.65,.22,lighting);
+    // The sheet dissolves into the lit line instead of draping over the
+    // flour relief (the footprint on the flour is drawn by the strips).
+    alpha *= smoothstep(0., .28, vUV.y);
     gl_FragColor = vec4(mix(tint,vec3(1.),.14*edge),alpha*power);
     #include <colorspace_fragment>
   }`;
@@ -87,7 +90,6 @@ function fan(parent, name, uniforms, lighting) {
      void main(){
        vUV=uv;
        vec3 p=position;
-       if(uv.y<.5)p.z+=relief(p.xy).x;
        gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
      }`));
   mesh.name = name;
@@ -322,7 +324,7 @@ export function decodeEmap(e) {
  * Energy-preserving separable Gaussian blur of a map (edge-clamped), renormalised
  * to its own peak. Used only for display: statistics always come from the raw trace.
  */
-export function smoothField(v, nx, ny, sigma = 1.1) {
+export function smoothField(v, nx, ny, sigma = 1.1, normalize = true) {
   if (!(sigma > 0)) return v;
   const r = Math.ceil(3 * sigma), k = [];
   let sum = 0;
@@ -341,6 +343,7 @@ export function smoothField(v, nx, ny, sigma = 1.1) {
     out[ix * ny + iy] = a;
     peak = Math.max(peak, a);
   }
+  if (!normalize) return out;
   const scale = peak > 0 ? 1 / peak : 1;
   for (let i = 0; i < out.length; i++) out[i] *= scale;
   return out;
@@ -524,8 +527,11 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     const count = state.smooth ? hit.length + spill.length : state.count;
     const nSpill = state.smooth ? spill.length
       : Math.min(spill.length, Math.max(Math.round(count * .22), count - hit.length));
-    hitLines = buildLineSegments(sample(hit, count - nSpill), hitMat, 'MC_Rays_Hit');
-    missLines = buildLineSegments(sample(spill, nSpill), missMat, 'MC_Rays_Spill');
+    const hitSel = sample(hit, count - nSpill), missSel = sample(spill, nSpill);
+    hitLines = buildLineSegments(hitSel, hitMat, 'MC_Rays_Hit');
+    missLines = buildLineSegments(missSel, missMat, 'MC_Rays_Spill');
+    rayField = computeRayField(hitSel, missSel);
+    uploadField();
     root.userData.displayed = hitLines.userData.paths + missLines.userData.paths;
     styleRays();
   }
@@ -616,10 +622,53 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
   }
   updateTargetFrame(40);
 
+  /**
+   * Irradiance map from the displayed paths: each path lands with a power
+   * share of the full trace (target strip and spill normalised separately on
+   * the 2.08 M-ray map), times its filter transmission. Fewer rays give the
+   * Monte Carlo noise you would expect; all recorded rays converge on the
+   * full-trace map.
+   */
+  let rayField = null, emapInfo = null;
+  function computeRayField(hitSel, missSel) {
+    if (!emapInfo) return null;
+    const {e, nx, ny, values} = emapInfo;
+    const dx = (e.x1 - e.x0) / nx, dy = (e.y1 - e.y0) / ny, dA = dx * dy / 100;   // cm^2 per bin
+    let pStrip = 0, pRest = 0;
+    for (let ix = 0; ix < nx; ix++) for (let iy = 0; iy < ny; iy++) {
+      const xc = e.x0 + (ix + .5) * dx, yc = e.y0 + (iy + .5) * dy;
+      if (Math.abs(yc) > state.width / 2) continue;   // same span as the displayed paths
+      const p = values[ix * ny + iy] * e.vmax_W_cm2 * dA;
+      if (Math.abs(xc) <= 2) pStrip += p; else pRest += p;
+    }
+    const weight = state.rayWeight, scale = state.powerScale;
+    const acc = new Float32Array(nx * ny);
+    let pTarget = 0, pTarget0 = 0, tSum = 0;
+    const land = (paths, w) => {
+      for (const p of paths) {
+        const X = p[p.length - 3], Y = p[p.length - 2];
+        const t = weight ? weight(p) : 1;
+        const ix = Math.floor((Y - e.x0) / dx), iy = Math.floor((-X - e.y0) / dy);
+        if (ix >= 0 && ix < nx && iy >= 0 && iy < ny) acc[ix * ny + iy] += w * t;
+        if (paths === hitSel && Math.abs(X) <= state.width / 2) { pTarget += w * t; pTarget0 += w; tSum += t; }
+      }
+    };
+    land(hitSel, hitSel.length ? pStrip * scale / hitSel.length : 0);
+    if (missSel.length) land(missSel, pRest * scale / missSel.length);
+    for (let k = 0; k < acc.length; k++) acc[k] /= dA;
+    const field = smoothField(acc, nx, ny, state.smooth ? 2.4 : 1.6, false);
+    let peak = 0;
+    for (const v of field) peak = Math.max(peak, v);
+    const norm = new Float32Array(field.length);
+    for (let k = 0; k < field.length; k++) norm[k] = peak > 0 ? field[k] / peak : 0;
+    return {nx, ny, x0: e.x0, x1: e.x1, y0: e.y0, y1: e.y1, values: norm, peak_W_cm2: peak,
+      P_target_W: pTarget, P_target_unfiltered_W: pTarget0, meanT: hitSel.length ? tSum / Math.max(1, hitSel.filter(p => Math.abs(p[p.length - 3]) <= state.width / 2).length) : 1,
+      rays: hitSel.length + missSel.length};
+  }
   function uploadField() {
     if (!irrField || !irrTex) return;
     const {nx, ny, values} = irrField;
-    const v = state.smooth ? (irrField.smooth ??= smoothField(values, nx, ny, 1.1)) : values;
+    const v = rayField ? rayField.values : state.smooth ? (irrField.smooth ??= smoothField(values, nx, ny, 1.1)) : values;
     const data = irrTex.image.data;
     for (let ix = 0; ix < nx; ix++) for (let col = 0; col < ny; col++)
       data[ix * ny + col] = Math.round(255 * v[ix * ny + ny - 1 - col]);
@@ -661,11 +710,12 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     presetData = preset;
     if (irrMesh) { irrMesh.removeFromParent(); irrMesh.geometry.dispose(); irrMesh = null; }
     if (irrTex) { irrTex.dispose(); irrTex = null; }
-    irrField = null;
+    irrField = null; rayField = null; emapInfo = null;
     const e = state.band === 'nir' ? preset.emap_nir : preset.emap;
     if (e && e.data) {
       const nx = e.nx, ny = e.ny;
       irrField = {nx, ny, values: decodeEmap(e)};
+      emapInfo = {e, nx, ny, values: irrField.values};
       // Plane UV: U along KinoCam X = -y_c (columns ny-1..0), V along KinoCam Y = +x_c (rows 0..nx-1)
       irrTex = new T.DataTexture(new Uint8Array(nx * ny), ny, nx, T.RedFormat, T.UnsignedByteType);
       irrTex.magFilter = irrTex.minFilter = T.LinearFilter;
@@ -685,17 +735,19 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     }
   }
 
-  const state = {rays: true, missRays: false, irradiance: true, keepout: false, width: 40, count: 128,
+  const state = {rayWeight: null, powerScale: 1, rays: true, missRays: false, irradiance: true, keepout: false, width: 40, count: 128,
     uniform: true, band: 'uv', smooth: false, raySet: null};
   const style = {showRays: 'rays', showMissRays: 'missRays', showIrradiance: 'irradiance',
     showKeepout: 'keepout', uniformRays: 'uniform', rayCount: 'count', band: 'band', beltWidthMm: 'width',
-    smooth: 'smooth', raySet: 'raySet'};
+    smooth: 'smooth', raySet: 'raySet', rayWeight: 'rayWeight', powerScale: 'powerScale'};
   return {
     root,
     setPreset(p) { this.setOptions({preset: p}); },
     setViewport(w, h) { viewport.value.set(w, h); },
     /** Smooth light field active: rays live on layer 1 and need createSmoothRayFX. */
     isSmooth: () => state.smooth && state.rays && Boolean(hitLines || missLines),
+    /** Irradiance map built from the displayed paths (see computeRayField). */
+    getField: () => rayField,
     getViewport: () => viewport.value,
     setStation(yMm) { surface.station.value = yMm; root.position.y = yMm * MM; },
     setOptions(opts = {}) {
@@ -706,7 +758,8 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
         if (key === 'band') reload = true;
         if (key === 'width') updateTargetFrame(state.width);
         if (key === 'smooth') { restyle = true; uploadField(); }
-        if (key === 'missRays' || key === 'count' || key === 'uniform' || key === 'width' || key === 'raySet') redraw = true;
+        if (key === 'missRays' || key === 'count' || key === 'uniform' || key === 'width' || key === 'raySet' ||
+            key === 'rayWeight' || key === 'powerScale' || key === 'smooth') redraw = true;
       }
       if (reload) setPreset(opts.preset || presetData);
       if (redraw || reload) rebuild();

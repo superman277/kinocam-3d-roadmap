@@ -58,8 +58,10 @@ function flowMaterial(tint, {speed = .9, spacing = 6, strength = .85} = {}) {
   m.userData.spacingMM = spacing;     // distance between two light pulses
   return m;
 }
+let WITH_FLOW = true;   // off while measuring envelopes: the flow lines are not hardware
 /** Merge one tube per polyline (points in metres) with a per-line random seed. */
 function flowLines(lines, radius, material, name) {
+  if (!WITH_FLOW) { const g = new T.Group(); g.name = name; return g; }
   const spacing = material.userData.spacingMM || 6;
   const geos = lines.map((pts, k) => {
     const curve = new T.CatmullRomCurve3(pts, false, 'centripetal');
@@ -302,7 +304,7 @@ function buildMono(form, tm, mats, cooling) {
   sock.name = 'Custom_Holder_hex_socket';
   group.add(sock);
   const out = {group, rotors: [], flows: [], fittings: [], sec, span: 0};
-  if (cooling === 'fan' && fin) addMonoFans(out, sec, mats);
+  if (cooling === 'fan' && fin) (fin.type === 'long' ? addMonoFans : addSideFans)(out, sec, mats);
   if (cooling === 'water' && sec.channel) addWater(out, sec, mats);
   return out;
 }
@@ -356,6 +358,49 @@ function addMonoFans(out, sec, mats) {
       ]);
     }
   }
+  const flow = flowLines(lines, .2 * MM, mats.air, 'Custom_Airflow');
+  out.group.add(flow);
+  out.flows.push(mats.air);
+}
+
+/**
+ * Fans flush on the outer face of the fin field (2 x 30 mm per side cover the
+ * 60 x 30 mm face exactly), in extraction: air is drawn down into the open
+ * tops of the fin channels, crosses them and leaves through the fans. Angled
+ * louvres turn the exhaust 35 deg upward, away from the flour.
+ */
+function addSideFans(out, sec, mats) {
+  const e = sec.extent, L = HOLDER.L, h = sec.fin.h, zc = e.zTop + h / 2, y0 = e.ySlot + HOLDER.WALL;
+  const slats = [], lines = [];
+  const up = 35 * Math.PI / 180;
+  for (const s of [-1, 1]) for (const x of [-L / 4, L / 4]) {
+    const f = buildFan(mats);
+    const axis = new T.Vector3(0, s, 0);
+    f.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), axis);
+    f.position.set(x * MM, s * (e.yOut + .3) * MM, zc * MM);
+    out.group.add(f);
+    out.rotors.push(f.userData.rotor);
+    // Louvre: 5 slats across the fan exit, tilted up and outward.
+    for (let k = 0; k < 5; k++) {
+      const g = new T.BoxGeometry(30 * MM, 7 * MM, .7 * MM);
+      g.rotateX(s * up);                 // slats parallel to the exhaust, 35 deg up
+      g.translate(x * MM, s * (e.yOut + FAN.depth_mm + 4.2) * MM, (zc - 12 + k * 6) * MM);
+      slats.push(g);
+    }
+    for (let k = 0; k < 9; k++) {
+      const r = (k * .6180339 + (s + 1) * .21 + (x > 0 ? .37 : 0)) % 1, r2 = (k * .7548776 + .41) % 1;
+      const xi = x + (r - .5) * 24, yi = y0 + 2 + r2 * (e.yOut - y0 - 4), zi = e.zTip + 10;
+      const zf = zc + (r2 - .5) * 16;
+      lines.push([
+        v3(xi, s * yi, zi), v3(xi * .9 + x * .1, s * yi, e.zTip - 3), v3(xi * .6 + x * .4, s * (yi + e.yOut) / 2, zf + 3),
+        v3(x + (r - .5) * 10, s * (e.yOut + FAN.depth_mm + 4), zf), v3(x + (r - .5) * 14, s * (e.yOut + FAN.depth_mm + 20), zf + 16 * Math.tan(up) + 4),
+        v3(x + (r - .5) * 20, s * (e.yOut + FAN.depth_mm + 46), zf + 42 * Math.tan(up) + 8),
+      ]);
+    }
+  }
+  const louvre = new T.Mesh(merge(slats), mats.hood);
+  louvre.name = 'Custom_Fan_Louvre';
+  out.group.add(louvre);
   const flow = flowLines(lines, .2 * MM, mats.air, 'Custom_Airflow');
   out.group.add(flow);
   out.flows.push(mats.air);
@@ -456,7 +501,8 @@ function buildCombFans(form, tm, mats) {
  *   cooling: 'passive' | 'fan' | 'water', liftMm: the optic's lift.
  * Returns {root, hasFans, hasWater, fittings (bar frame, m), tick, dispose}.
  */
-export function createHeatsinkAssembly({form, tm, cooling = 'passive', liftMm = 0, sinkMaterial = null}) {
+export function createHeatsinkAssembly({form, tm, cooling = 'passive', liftMm = 0, sinkMaterial = null, flow = true}) {
+  WITH_FLOW = flow;
   const root = new T.Group();
   root.name = 'Custom_Heatsink_Assembly';
   root.userData.custom = true;
@@ -465,6 +511,7 @@ export function createHeatsinkAssembly({form, tm, cooling = 'passive', liftMm = 
   const built = form.kind === 'mono' ? buildMono(form, local, mats, cooling)
     : cooling === 'fan' ? buildCombFans(form, local, mats) : {group: new T.Group(), rotors: [], flows: [], fittings: []};
   root.add(built.group);
+  WITH_FLOW = true;
   let time = 0;
   function tick(dt) {
     time += dt;

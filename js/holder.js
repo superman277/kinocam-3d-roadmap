@@ -30,17 +30,19 @@ export const HOLDER = Object.freeze({
 });
 
 /**
- * Ducted 30 mm fans. On the integrated holder they sit on a hood over the
- * fin field, tilted 25° outward: air enters at the outer side of the fins,
- * rises through the channels and leaves up and away from the slot, so no
- * jet reaches the flour (below) or the camera's line of sight (centre).
+ * 30 mm fans in extraction. On cross-cut and pin holders they sit flush on
+ * the outer face of the fin field (two per side cover the 60 x 30 mm face):
+ * air is drawn down into the open fin channels, crosses them and leaves
+ * through the fans and a 35° louvre, up and outward, away from the flour and
+ * the camera slot. The pure extrusion (channels along the line) keeps a hood
+ * on top with the fans tilted 25° outward.
  */
 export const FAN = Object.freeze({
   size_mm: 30, depth_mm: 10, per_row: 2, gap_mm: 4, tilt_deg: 25,
   q_max_m3s: 1.9e-3,   // free-air flow of one fan (~4 CFM)
   p_max_pa: 22,        // static pressure of one fan
   power_w: 0.45, rpm: 7500, blades: 7,
-  label: '2 × 30 mm fans per row in extraction, exhaust tilted up and outward',
+  label: '2 × 30 mm fans per side, flush on the outer fin face, extraction, 35° louvre',
 });
 
 /** Remote liquid cooler, far from the belt (on the bench behind the gantry). */
