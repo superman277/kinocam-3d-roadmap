@@ -78,7 +78,7 @@ export function createScanPreview(library, getMetrics) {
   function show(on) {
     panel.hidden=!on;
     toggle.setAttribute('aria-expanded',String(on));
-    toggle.textContent=on?'Hide scan preview':'Open scan preview ↗';
+    toggle.textContent=on?'Hide line scan preview':'Open line scan preview ↗';
     if(on)update();
     else {card=sample=null;toggle.focus({preventScroll:true});}
   }

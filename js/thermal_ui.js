@@ -668,6 +668,13 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
       state.view?.detach();
       state.view = null;
     },
+    onHighResChanged() {
+      setFlowVisible(state.flow);
+      if (state.active) {
+        attachView();
+        paint(true);
+      }
+    },
     getDesign: () => ({form: form(), cooling: state.cooling, tm: tmOf(), liftMm: liftOf()}),
     /** Data for the estimate report: all designs and the current run. */
     async getReportData() {

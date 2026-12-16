@@ -250,6 +250,7 @@ const sim = new ConveyorSimulation({ ...DEFAULTS, usb:true, extendedHistory:true
 const appState = {
   activeTab: 'studio',
   advancedMode: false,
+  highRes: false,
   activeDrawer: 'rig',
   drawerCollapsed: false,
   ledPreset: 'baseline',
@@ -294,6 +295,7 @@ const appState = {
 const DRAWER_TITLES = {
   rig: 'Rig',
   motion: 'Motion',
+  metrics: 'Data',
   target: 'Test target',
   dims: 'Dimensions',
   render: 'Cycles',
@@ -312,6 +314,8 @@ const dom = {
   backendStatusText: $('backend-status-text'),
   headerSheetLink: $('header-sheet-link'),
   chkAdvancedMode: $('chk-advanced-mode'),
+  chkHighRes: $('chk-high-res'),
+  hiresLabel: $('hires-label'),
   menuView: $('menu-view'),
   camPresetMenuBtns: Array.from(document.querySelectorAll('[data-cam-preset]')),
 
@@ -326,6 +330,7 @@ const dom = {
   drawerPanes: {
     rig: $('drawer-rig'),
     motion: $('drawer-motion'),
+    metrics: $('drawer-metrics'),
     target: $('drawer-target'),
     dims: $('drawer-dims'),
     render: $('drawer-render'),
@@ -463,11 +468,31 @@ function setAdvancedMode(enabled) {
     thermalCtrl?.leaveAdvanced?.();
     if (appState.activeTab === 'optics' && appState.cameraPreset === 'labEnd') appState.sceneView?.setPreset('led');
     if ($('menu-pc')) $('menu-pc').open = false;
-    const sp = $('scan-preview');
-    if (sp && !sp.hidden) $('scan-close')?.click();
   }
   if (!appState.advancedMode && appState.activeDrawer === 'render') {
     openDrawer('rig');
+  }
+}
+
+async function setHighRes(enabled) {
+  const on = Boolean(enabled);
+  appState.highRes = on;
+  document.documentElement.dataset.hires = on ? 'on' : 'off';
+  if (dom.chkHighRes) dom.chkHighRes.checked = on;
+  const wrap = dom.chkHighRes?.closest('.hires-toggle');
+  if (!appState.sceneView?.setHighRes) return;
+  try {
+    if (wrap) wrap.classList.add('is-loading');
+    if (dom.hiresLabel) dom.hiresLabel.textContent = on ? 'High Res…' : 'High Res';
+    if (appState.activeTab === 'thermal') thermalCtrl?.onLeave?.();
+    await appState.sceneView.setHighRes(on);
+    if (appState.activeTab === 'thermal') thermalCtrl?.onEnter?.();
+    else thermalCtrl?.onHighResChanged?.();
+  } catch (err) {
+    console.warn('KinoCam: High Res toggle warning', err);
+  } finally {
+    if (wrap) wrap.classList.remove('is-loading');
+    if (dom.hiresLabel) dom.hiresLabel.textContent = 'High Res';
   }
 }
 
@@ -683,7 +708,7 @@ async function exportReport(kind) {
       `Holder: ${des?.form?.label || ''}, cooling ${des?.cooling || ''}. Optic: ${ledOpticsCtrl.getPreset()?.label || ''}.`,
       `Flour reference for the optical study is a 3 mm layer with 5 mm peak-to-valley relief (0.5 to 5.5 mm above the belt). The displayed relief is ${(view.getFlourPV?.() ?? 5).toFixed(1)} mm. Nominal minimum clearances above the mean are 3.5 mm for mirrors and 7.5 mm for glass.`,
       'NIR LEDs: no datasheet yet. Assumed 26 × 980 nm LEDs in the NVSU233B footprint and emission pattern, 42 % wall-plug efficiency (8.4 W optical at 20 W).',
-      `UV excitation model uses ${filterLabel()}. The 365 nm LED spectrum (9 nm FWHM) is integrated at each recorded incidence angle. Coating shift assumes an effective index of 1.85. Visible leakage needs measurement.`,
+      `UV excitation model uses manufacturer data for ${filterLabel()}. The 365 nm LED spectrum (9 nm FWHM) is integrated at each recorded incidence angle.`,
       'Light and heat use the same drive power per head (set in the Thermal tab) and the same wall-plug efficiency; 0 W gives no light and no heat.',
       'Thermal model: 2D cross-section (uniform along the line), natural convection by channel correlations, generic 30 mm fan curve, generic 120 mm radiator (0.11 K/W).',
       `Two dedicated USB 3.0 controllers. Belt across-line pitch ${(1000*m.dx_mm).toFixed(2)} µm; confirm timing and sustained USB rates in testing.`,
@@ -838,8 +863,10 @@ function wireTargets() {
       setTarget('image');
     } catch (err) { $('target-image-name').textContent = 'could not read that image'; }
   });
-  for (const n of Object.keys(CROP_FPS)) $('spectral-rows').add(new Option(`${Math.round(Number(n) / 4)} bands (${CROP_FPS[n].toFixed(0)} fps)`, n));
-  $('spectral-rows').addEventListener('change', e => applyParams({spectral_rows:+e.target.value}));
+  if ($('spectral-rows')) {
+    for (const n of Object.keys(CROP_FPS)) $('spectral-rows').add(new Option(`${Math.round(Number(n) / 4)} bands (${CROP_FPS[n].toFixed(0)} fps)`, n));
+    $('spectral-rows').addEventListener('change', e => applyParams({spectral_rows:+e.target.value}));
+  }
   $('btn-face-screen')?.addEventListener('click', faceScreen);
 }
 /** The holder design needs both the scene and the optics profiles. */
@@ -934,8 +961,8 @@ function syncControlsFromMetrics(m) {
     dom.spExp.value = m.exp_ms < 10 ? m.exp_ms.toFixed(3) : m.exp_ms.toFixed(2);
     dom.slExp.value = String(toSlider(m.exp_ms, SLIDERS.exp_ms[0], SLIDERS.exp_ms[1]));
 
-    dom.spFps.value = String(m.requested_fps || 0);
-    $('spectral-rows').value = String(m.spectral_rows);
+    if (dom.spFps) dom.spFps.value = String(m.requested_fps || 0);
+    if ($('spectral-rows')) $('spectral-rows').value = String(m.spectral_rows);
 
     // Ruler dropdown
     ensureRulerOption(m.ruler_mm);
@@ -989,8 +1016,10 @@ function updateReadouts(m) {
   scan.update();
   $('motion-dx').textContent = (m.dx_mm * 1000).toFixed(2) + ' µm';
   $('data-dx').textContent = $('motion-dx').textContent;
-  $('crop-timing').textContent = m.readout_fps.toFixed(1) + ' fps max · ' +
-    (1 / m.period_s).toFixed(1) + ' fps active';
+  if ($('crop-timing')) {
+    $('crop-timing').textContent = m.readout_fps.toFixed(1) + ' fps max · ' +
+      (1 / m.period_s).toFixed(1) + ' fps active';
+  }
   paintSpeed(m.speed_mm_s);
   $('motion-dy').textContent = 'Δy  ' + fmtMm(m.dy_mm);
   $('motion-pitch').textContent = fmtMm(m.step_mm);
@@ -1155,6 +1184,7 @@ function attachSceneView(view) {
   view.setFrameVisible?.($('chk-frame').checked);
   view.setSimpleHud?.(!appState.advancedMode);
   view.setLightingMode?.(appState.activeTab === 'optics' ? 'raytraced' : appState.activeTab === 'thermal' ? 'thermal' : 'simple');
+  if (appState.highRes) setHighRes(true);
   (view.setFlourPV || view.setFlourSigma)?.call(view, Number($('flour-sigma').value));
   if(appState.activeTab==='optics')view.setPreset?.('led',true);
   view.resize?.();
@@ -2027,6 +2057,10 @@ function wireControls() {
   dom.chkAdvancedMode?.addEventListener('change', () => {
     setAdvancedMode(dom.chkAdvancedMode.checked);
   });
+  // High Res Toggle (Blender HD models, PBR textures, GTAO, MSAA/SMAA, 4K shadows)
+  dom.chkHighRes?.addEventListener('change', () => {
+    setHighRes(dom.chkHighRes.checked);
+  });
 
   // Leica Icon Rail & Collapsible Single Context Drawer
   for (const btn of dom.railBtns) {
@@ -2191,12 +2225,14 @@ function wireControls() {
   });
 
   dom.spExp.addEventListener('blur', () => { dom.spExp.value = String(sim.metrics.exp_ms); });
-  dom.spFps.addEventListener('input', () => {
-    const raw = dom.spFps.valueAsNumber;
-    if (!appState.syncingControls && Number.isFinite(raw) && raw >= 0)
-      applyParams({ requested_fps: clamp(raw, 0, 10000) });
-  });
-  dom.spFps.addEventListener('blur', () => { dom.spFps.value = String(sim.metrics.requested_fps || 0); });
+  if (dom.spFps) {
+    dom.spFps.addEventListener('input', () => {
+      const raw = dom.spFps.valueAsNumber;
+      if (!appState.syncingControls && Number.isFinite(raw) && raw >= 0)
+        applyParams({ requested_fps: clamp(raw, 0, 10000) });
+    });
+    dom.spFps.addEventListener('blur', () => { dom.spFps.value = String(sim.metrics.requested_fps || 0); });
+  }
 
   // Belt Ruler Dropdown + Fit Δy + Pause/Play + Reset 3D
   dom.cmbRuler.addEventListener('change', () => {
@@ -2305,6 +2341,7 @@ const publicApi = {
   setParams: (patch) => applyParams(patch, { syncControls: true }),
   setPhase: (phase) => applyParams({ phase: phase === 2 ? 2 : 1 }, { syncControls: true }),
   setAdvancedMode,
+  setHighRes,
   openDrawer,
   switchTab,
   setRayTracingOpen: setRayTracingDrawerOpen,

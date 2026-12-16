@@ -59,6 +59,7 @@ function flowMaterial(tint, {speed = .9, spacing = 6, strength = .85} = {}) {
   return m;
 }
 let WITH_FLOW = true;   // off while measuring envelopes: the flow lines are not hardware
+let HI_RES = false;
 /** Merge one tube per polyline (points in metres) with a per-line random seed. */
 function flowLines(lines, radius, material, name) {
   if (!WITH_FLOW) { const g = new T.Group(); g.name = name; return g; }
@@ -89,7 +90,8 @@ function boxMM(x0, x1, y0, y1, z0, z1) {
   return g;
 }
 function cylMM(r, len, axis, x, y, z, seg = 20) {
-  const g = new T.CylinderGeometry(r * MM, r * MM, len * MM, seg);
+  const s = HI_RES ? Math.max(seg, Math.round(seg * 1.6)) : seg;
+  const g = new T.CylinderGeometry(r * MM, r * MM, len * MM, s);
   if (axis === 'x') g.rotateZ(Math.PI / 2);
   if (axis === 'z') g.rotateX(Math.PI / 2);
   g.translate(x * MM, y * MM, z * MM);
@@ -161,7 +163,7 @@ function buildFan(mats, size = FAN.size_mm, depth = FAN.depth_mm, blades = FAN.b
     const hole = new T.Path(); hole.absarc(x * (h - S * .087), y * (h - S * .087), S * .037, 0, Math.PI * 2, true); shape.holes.push(hole);
   }
   const scale = MM;
-  const frameGeo = new T.ExtrudeGeometry(shape, {depth: D, bevelEnabled: true, bevelSize: S * .008, bevelThickness: S * .008, bevelSegments: 2, curveSegments: 28});
+  const frameGeo = new T.ExtrudeGeometry(shape, {depth: D, bevelEnabled: true, bevelSize: S * .008, bevelThickness: S * .008, bevelSegments: HI_RES ? 4 : 2, curveSegments: HI_RES ? 44 : 28});
   frameGeo.scale(scale, scale, scale);
   fan.add(new T.Mesh(frameGeo, mats.frame));
   for (let k = 0; k < 4; k++) {
@@ -173,10 +175,10 @@ function buildFan(mats, size = FAN.size_mm, depth = FAN.depth_mm, blades = FAN.b
   }
   const rotor = new T.Group();
   rotor.name = 'Fan_Rotor';
-  const hubMesh = new T.Mesh(new T.CylinderGeometry(hub * MM, hub * MM, (D - 2.2) * MM, 28), mats.blade);
+  const hubMesh = new T.Mesh(new T.CylinderGeometry(hub * MM, hub * MM, (D - 2.2) * MM, HI_RES ? 44 : 28), mats.blade);
   hubMesh.rotation.x = Math.PI / 2; hubMesh.position.z = (D / 2 - .4) * MM;
   rotor.add(hubMesh);
-  const cap = new T.Mesh(new T.CircleGeometry(hub * .78 * MM, 28), mats.label);
+  const cap = new T.Mesh(new T.CircleGeometry(hub * .78 * MM, HI_RES ? 44 : 28), mats.label);
   cap.position.z = .55 * MM; cap.rotation.y = Math.PI;
   rotor.add(cap);
   const k = S / 30;
@@ -261,7 +263,7 @@ function buildMono(form, tm, mats, cooling) {
     const nx = Math.round(L / fin.pitchX);
     for (let a = 0; a < nx; a++) for (const c of fin.columns) {
       const x = -L / 2 + L / nx * (a + .5);
-      const g = new T.CylinderGeometry(fin.d / 2 * MM, fin.d / 2 * 1.08 * MM, fin.h * MM, 14, 1);
+      const g = new T.CylinderGeometry(fin.d / 2 * MM, fin.d / 2 * 1.08 * MM, fin.h * MM, HI_RES ? 24 : 14, 1);
       g.rotateX(Math.PI / 2);
       g.translate(x * MM, c * MM, (e.zTop + fin.h / 2) * MM);
       body.push(g);
@@ -501,8 +503,9 @@ function buildCombFans(form, tm, mats) {
  *   cooling: 'passive' | 'fan' | 'water', liftMm: the optic's lift.
  * Returns {root, hasFans, hasWater, fittings (bar frame, m), tick, dispose}.
  */
-export function createHeatsinkAssembly({form, tm, cooling = 'passive', liftMm = 0, sinkMaterial = null, flow = true}) {
+export function createHeatsinkAssembly({form, tm, cooling = 'passive', liftMm = 0, sinkMaterial = null, flow = true, highRes = false}) {
   WITH_FLOW = flow;
+  HI_RES = Boolean(highRes);
   const root = new T.Group();
   root.name = 'Custom_Heatsink_Assembly';
   root.userData.custom = true;
@@ -512,6 +515,7 @@ export function createHeatsinkAssembly({form, tm, cooling = 'passive', liftMm = 
     : cooling === 'fan' ? buildCombFans(form, local, mats) : {group: new T.Group(), rotors: [], flows: [], fittings: []};
   root.add(built.group);
   WITH_FLOW = true;
+  HI_RES = false;
   let time = 0;
   function tick(dt) {
     time += dt;

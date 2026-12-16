@@ -19,6 +19,11 @@ import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
+import {SMAAPass} from 'three/addons/postprocessing/SMAAPass.js';
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {ConveyorSimulation, projectSlit} from './physics_engine.js';
 import {createHeatsinkAssembly, createRemoteCooler} from './heatsink3d.js';
 import {holderEnvelope} from './holder.js';
@@ -30,6 +35,7 @@ const xyz = (x,y,z) => vec(x*mm,y*mm,z*mm);
 const clamp = T.MathUtils.clamp;
 const lerp = T.MathUtils.lerp;
 const modelRoot = new URL('../assets/models/',import.meta.url);
+const modelHdRoot = new URL('../assets/models_hd/',import.meta.url);
 // '../config' works for server.py (/js -> /config), the bundle and a sub-path
 // host such as GitHub Pages (/repo/js -> /repo/config); '../../config' is the
 // repository layout (web/js -> config).
@@ -445,7 +451,23 @@ function brushedFinish(){
   tex.anisotropy=4;tex.needsUpdate=true;
   return tex;
 }
-function prepare(root) {
+function applyTextureAnisotropy(root, level) {
+  if (!root) return;
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    for (const mat of [o.material].flat()) if (mat) {
+      for (const tex of [mat.map, mat.roughnessMap, mat.normalMap, mat.metalnessMap, mat.bumpMap, mat.emissiveMap]) {
+        if (!tex) continue;
+        tex.anisotropy = level;
+        tex.generateMipmaps = true;
+        tex.minFilter = T.LinearMipmapLinearFilter;
+        tex.needsUpdate = true;
+      }
+    }
+  });
+}
+
+function prepare(root, { anisotropy = 8 } = {}) {
   let grain;
   const converted=new Map();
   root.traverse(o=>{
@@ -455,7 +477,7 @@ function prepare(root) {
     o.receiveShadow=o.castShadow;
     for(const tex of [mat.map,mat.roughnessMap,mat.normalMap,mat.metalnessMap]){
       if(!tex)continue;
-      tex.anisotropy=8;tex.generateMipmaps=true;tex.minFilter=T.LinearMipmapLinearFilter;
+      tex.anisotropy=anisotropy;tex.generateMipmaps=true;tex.minFilter=T.LinearMipmapLinearFilter;
       tex.needsUpdate=true;
     }
     if(mat.map && /T-Light|T-Link/i.test(mat.name)){
@@ -466,7 +488,7 @@ function prepare(root) {
           '#include <map_fragment>\n diffuseColor.rgb=pow(diffuseColor.rgb,vec3(1.38))*.72;');
       };
     }
-    if(!mat.map && !mat.normalMap && !mat.transmission &&
+    if(!mat.map && !mat.normalMap && !mat.roughnessMap && !mat.transmission &&
        /anodized|Lens black|aluminium|Ground steel|Graphite|knurled|jacket|PU \|/i.test(mat.name)){
       const geo=o.geometry;
       const {position:p,normal:n}=geo.attributes;
@@ -786,68 +808,87 @@ export async function createScene3D(element,options={}) {
   const sim=options.simulation || new ConveyorSimulation(options.params);
   const base=new URL(options.modelBase || modelRoot,document.baseURI);
   if(!base.pathname.endsWith('/')) base.pathname+='/';
+  const hdBase=new URL(modelHdRoot,document.baseURI);
+  if(!hdBase.pathname.endsWith('/')) hdBase.pathname+='/';
   const loader=new GLTFLoader();
   const fallbackModules=[];
   const gl=canvas.getContext('webgl2',{alpha:false, antialias:true, powerPreference:'high-performance'});
   if(!gl) throw new Error('The KinoCam viewport requires WebGL2');
   const renderer=new T.WebGLRenderer({canvas,context:gl,antialias:true});
+  const maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy() || 8);
   renderer.toneMapping=T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure=1.02;
+  renderer.toneMappingExposure=1.04;
   renderer.outputColorSpace=T.SRGBColorSpace;
   renderer.shadowMap.enabled=true;
-  renderer.shadowMap.type=T.PCFShadowMap;
+  renderer.shadowMap.type=T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate=false;
   renderer.shadowMap.needsUpdate=true;
   const scene=new T.Scene();
   scene.background=new T.Color(.006,.009,.016);
-  const env=createStudioEnvironment(renderer);
+  let env=createStudioEnvironment(renderer,false);
   scene.environment=env.texture;
-  scene.environmentIntensity=.94;
-  const key=new T.DirectionalLight(0xffefd9,2.4);
-  const rim=new T.DirectionalLight(0xbcdcff,2.05);
+  scene.environmentIntensity=.96;
+  const key=new T.DirectionalLight(0xfff0dc,2.45);
+  const rim=new T.DirectionalLight(0xbcdcff,2.10);
+  const fill=new T.DirectionalLight(0xdcebff,0.68);
+  const hemi=new T.HemisphereLight(0xe4eeff,0x708096,.40);
   key.position.set(.66,-.48,1.42);
   key.target.position.set(-.04,.08,.08);
   key.castShadow=true;
   Object.assign(key.shadow.camera,{left:-.69,right:.69,top:.64,bottom:-.64,near:.25,far:2.55});
   key.shadow.camera.updateProjectionMatrix();
   key.shadow.mapSize.set(2048,2048);
-  key.shadow.bias=-.0002;key.shadow.normalBias=.00053;key.shadow.radius=3;
-  rim.position.set(-1.1,.55,.95);
-  scene.add(key,key.target,rim,new T.HemisphereLight(0xe4eeff,0x75849a,.36));
-  const assets=await Promise.all(modules.map(async ([name,...required],i)=>{
-    const file=d.assets?.modules?.[i] || name;
-    let root;
-    try {
-      root=(await loader.loadAsync(new URL(file,base).href)).scene;
-      for(const node of required) if(!root.getObjectByName(node))
-        throw new Error('Missing required GLB node '+node);
-      prepare(root);
-    } catch(error) {
-      if(root) release(root);
-      root=proxy(i,d);
-      fallbackModules.push(file);
-      if(options.onFallback) options.onFallback(file,error);
-      else console.warn('KinoCam: using procedural geometry for '+file,error);
-    }
-    root.name=file;
-    return root;
-  }));
-  scene.add(...assets);
-  // Static batching (draw calls), before any run-time lookups by mesh.
-  let batched=0;
-  for(const name of ['Gantry_Base','Gantry_Z_Carriage','External_PC_Group','TLight_1','TLight_2','Phase2_Group'])
-    batched+=batchStatic(scene.getObjectByName(name));
-  scene.userData.batchedDrawCalls=batched;
+  key.shadow.bias=-.00018;key.shadow.normalBias=.00046;key.shadow.radius=2.8;
+  rim.position.set(-1.12,.58,.96);
+  fill.position.set(1.35,-.15,.65);
+  scene.add(key,key.target,rim,fill,hemi);
 
-  const rig=indexRig(scene,d);
+  async function loadModuleSet(baseUrl, { highRes = false, allowFallback = true } = {}) {
+    const aniso = highRes ? maxAniso : Math.min(8, maxAniso);
+    const loaded = await Promise.all(modules.map(async ([name,...required],i)=>{
+      const file=d.assets?.modules?.[i] || name;
+      let root;
+      try {
+        root=(await loader.loadAsync(new URL(file,baseUrl).href)).scene;
+        for(const node of required) if(!root.getObjectByName(node))
+          throw new Error('Missing required GLB node '+node);
+        prepare(root,{anisotropy:aniso});
+      } catch(error) {
+        if(root) release(root);
+        if(!allowFallback) throw error;
+        root=proxy(i,d);
+        fallbackModules.push(file);
+        if(options.onFallback) options.onFallback(file,error);
+        else console.warn('KinoCam: using procedural geometry for '+file,error);
+      }
+      root.name=file;
+      return root;
+    }));
+    let batched=0;
+    for(const root of loaded){
+      for(const name of ['Gantry_Base','Gantry_Z_Carriage','External_PC_Group','TLight_1','TLight_2','Phase2_Group']) {
+        const sub = root.name === name ? root : root.getObjectByName(name);
+        if(sub) batched += batchStatic(sub);
+      }
+    }
+    return { assets: loaded, batched };
+  }
+
+  let highRes = false;
+  const tierCache = { standard: null, hd: null };
+  const stdSet = await loadModuleSet(base, { highRes: false, allowFallback: true });
+  tierCache.standard = stdSet.assets;
+  let activeAssets = stdSet.assets;
+  scene.add(...activeAssets);
+  scene.userData.batchedDrawCalls = stdSet.batched;
+
+  let rig = indexRig(scene, d);
   const spacing=scene.getObjectByName('Station2_NIR').position.y/mm;
   const inlet=-scene.getObjectByName('Roller_In').position.y/mm;
   const end=scene.getObjectByName('Roller_Out').position.y/mm;
   const dims={...d,station_spacing_mm:spacing};
   const floor=studioFloor(dims,spacing);
-  // The shadow catcher only needs the key light's shadow frustum footprint on
-  // the floor. A full-size plane ran the shadow lookup on every background pixel.
-  const shadowFloor=new T.Mesh(shadowFootprint(key,floor.position.z),new T.ShadowMaterial({opacity:.16,depthWrite:false}));
+  const shadowFloor=new T.Mesh(shadowFootprint(key,floor.position.z),new T.ShadowMaterial({opacity:.18,depthWrite:false}));
   shadowFloor.position.z=floor.position.z+.000028;
   shadowFloor.receiveShadow=true;
   const belt=createBeltDetail((end-inlet)/2,end+inlet-8,d.conveyor.flour_thickness_mm);
@@ -874,12 +915,18 @@ export async function createScene3D(element,options={}) {
   let labBand='uv',cutaway=false,ledHeight=20.65,ledOffset=14.63;
   let lightingMode='simple',labHeatsinks=true;
   const bufferSize=new T.Vector2();
-  const hangers=LIGHTS.map(k=>scene.getObjectByName('Bar_Hanger_'+k));
-  const supports=[], harness=[];
-  scene.traverse(o=>{
-    if (/^(Gantry_Cable_Ties|Slide|Arm|Hanger)$/.test(o.name)) supports.push(o);
-    if (/^(SPI_Power_Cables|Cam_Cables_T1_T2|Speed_IO_Cable|TLink_24V_Cable|TLink_Trig_Cables)$/.test(o.name)) harness.push(o);
-  });
+  let hangers=[], supports=[], harness=[];
+  function collectRigRefs() {
+    hangers = LIGHTS.map(k => scene.getObjectByName('Bar_Hanger_' + k));
+    supports = []; harness = [];
+    scene.traverse(o => {
+      if (/^(Gantry_Cable_Ties|Slide|Arm|Hanger)$/.test(o.name)) supports.push(o);
+      if (/^(SPI_Power_Cables|Cam_Cables_T1_T2|Speed_IO_Cable|TLink_24V_Cable|TLink_Trig_Cables)$/.test(o.name)) harness.push(o);
+    });
+    const fb = scene.getObjectByName('Flour_Bed');
+    if (fb) fb.visible = false;
+  }
+  collectRigRefs();
   const previousPosition=container.style.position;
   if(getComputedStyle(container).position==='static') container.style.position='relative';
   const oldStyle=canvas.getAttribute('style');
@@ -915,7 +962,7 @@ export async function createScene3D(element,options={}) {
   let dirty=true,width=1,height=1,raf=0,previous=0,disposed=false,suspended=false;
   const customHS=[null,null];   // procedural holder / fan assemblies per LED bar
   let hsSpec=null,cooler=null,beltTexture=null,filterGroup=null,ghostOn=false;
-  const holderGhosts=new Map(), ghosted=new Map();
+  const holderGhosts=new Map(), holderHidden=new Set(), ghosted=new Map();
   let state=sim.snapshot(),h=state.height_mm,blend=state.phase-1;
   let preset=null,goal=null,frameTime=0,sampleCount=0;
   let cap=1,dpr=1,minimum=1,stable=0;
@@ -961,6 +1008,61 @@ export async function createScene3D(element,options={}) {
   function resetView(){setPreset('isometric');}
   canvas.addEventListener('dblclick',resetView);
 
+  let composer=null, renderPass=null, gtaoPass=null, outputPass=null, smaaPass=null;
+  function syncComposerSize() {
+    if (!composer) return;
+    composer.setPixelRatio(dpr);
+    composer.setSize(width, height);
+  }
+  function ensureComposer() {
+    if (composer) return composer;
+    const rt = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType });
+    composer = new EffectComposer(renderer, rt);
+    renderPass = new RenderPass(scene, camera);
+    gtaoPass = new GTAOPass(scene, camera, 1, 1);
+    gtaoPass.output = GTAOPass.OUTPUT.Default;
+    gtaoPass.blendIntensity = 0.56;
+    gtaoPass.updateGtaoMaterial({
+      radius: 0.022,
+      distanceExponent: 1.6,
+      thickness: 0.032,
+      scale: 1.0,
+      samples: 16,
+      distanceFallOff: 0.85,
+    });
+    gtaoPass.updatePdMaterial({
+      lumaPhi: 8,
+      depthPhi: 2,
+      normalPhi: 3,
+      radius: 4,
+      radiusExponent: 1,
+      rings: 2,
+      samples: 16,
+    });
+    // Keep non-solid optical overlays (fans, volumetric ray-density quad, heatmap, filter plate)
+    // out of GTAOPass's normal/depth prepass so AO only hugs solid hardware and the flour bed.
+    const origGtaoRender = gtaoPass.render.bind(gtaoPass);
+    gtaoPass.render = (r, writeBuf, readBuf, delta, mask) => {
+      const hidden = [];
+      for (const obj of [...paths.map(p => p.root), ledOverlay.root, filterGroup, shadowFloor]) {
+        if (obj && obj.visible) { obj.visible = false; hidden.push(obj); }
+      }
+      try {
+        origGtaoRender(r, writeBuf, readBuf, delta, mask);
+      } finally {
+        for (const obj of hidden) obj.visible = true;
+      }
+    };
+    outputPass = new OutputPass();
+    smaaPass = new SMAAPass();
+    composer.addPass(renderPass);
+    composer.addPass(gtaoPass);
+    composer.addPass(outputPass);
+    composer.addPass(smaaPass);
+    syncComposerSize();
+    return composer;
+  }
+
   function resize() {
     const rect=canvas.getBoundingClientRect();
     const parent=container.getBoundingClientRect();
@@ -971,16 +1073,21 @@ export async function createScene3D(element,options={}) {
       left:(rect.left-parent.left-container.clientLeft+container.scrollLeft)+'px',
       top:(rect.top-parent.top-container.clientTop+container.scrollTop)+'px',
     });
-    const native=Math.min(Math.max(lightingMode==='raytraced'?1:1.45,window.devicePixelRatio||1),options.maxPixelRatio||2);
+    const baseDpr = highRes
+      ? clamp(Math.max(1.5, window.devicePixelRatio || 1), 1.5, 2.0)
+      : Math.min(Math.max(lightingMode==='raytraced'?1:1.45,window.devicePixelRatio||1),options.maxPixelRatio||2);
     const pixels=width*height;
-    cap=adaptive?Math.min(native,Math.max(1,Math.sqrt((lightingMode==='raytraced'?1050000:2950000)/pixels))):native;
-    minimum=Math.min(cap,1.0);
+    cap=(adaptive && !highRes)
+      ? Math.min(baseDpr,Math.max(1,Math.sqrt((lightingMode==='raytraced'?1050000:2950000)/pixels)))
+      : baseDpr;
+    minimum=Math.min(cap, highRes ? 1.5 : 1.0);
     dpr=cap;
     stable=sampleCount=frameTime=0;
     renderer.setPixelRatio(dpr);
     renderer.setSize(width,height,false);
     camera.aspect=width/height;
     camera.updateProjectionMatrix();
+    syncComposerSize();
     hud.resize(width,height);
     dirty=true;
     reframe(true);
@@ -988,13 +1095,13 @@ export async function createScene3D(element,options={}) {
   const observer=new ResizeObserver(()=>{
     if(disposed) return;
     resize();
-    if(!raf) render(0);
+    if(!suspended) render(0);
   });
   observer.observe(canvas);
   resize();
 
   function adapt(dt) {
-    if (!adaptive || dt<=0 || dt>.15) return;
+    if (!adaptive || highRes || dt<=0 || dt>.15) return;
     frameTime+=Math.min(.05,dt);
     if(++sampleCount<72) return;
     const avg=frameTime/sampleCount;
@@ -1028,6 +1135,7 @@ export async function createScene3D(element,options={}) {
     state=s;
     rig.update(h,w,fade,s);
     if(prevH!==h||prevBlend!==blend||prevW!==w)renderer.shadowMap.needsUpdate=true;
+    if((prevBlend>0.01)!==(blend>0.01)) syncFloorShadow();
     belt.update(w,s.belt_mm,pv);
     for(const path of paths)if(path.root.visible)path.update(s,projection);
     for(const a of customHS)if(a?.animated && a.root.visible)a.tick(Math.min(.1,dt));
@@ -1055,7 +1163,13 @@ export async function createScene3D(element,options={}) {
       applyLightingMode();
     }
     if(ledOverlay.root.visible)ledOverlay.prepareDensity(renderer,camera,installed[labBand==='nir'?1:0]);
-    renderer.render(scene,camera);
+    if(highRes && composer && lightingMode!=='thermal') {
+      gtaoPass.enabled = true;
+      gtaoPass.blendIntensity = lightingMode === 'raytraced' ? 0.36 : 0.56;
+      composer.render();
+    } else {
+      renderer.render(scene,camera);
+    }
     hud.draw(state,w,end,inlet);
     sceneFrames++;
     options.onFrame?.(state);
@@ -1105,26 +1219,38 @@ export async function createScene3D(element,options={}) {
     return {cam_pos:position,cam_target:target,cam_fov:fov,height_mm,belt_width_mm,phase,dy_mm,active_uv_nm};
   }
 
-  const original=rig.mounts.map((o,i)=>o.getObjectByName('LED_Bar_'+LIGHTS[i]));
+  let original = rig.mounts.map((o,i)=>o.getObjectByName('LED_Bar_'+LIGHTS[i]));
   // The carrier's port belongs to the mount, independent of which optical
   // insert is installed. Preserve its world transform when swapping heads.
   scene.updateMatrixWorld(true);
-  const ports=rig.mounts.map((mount,i)=>{
+  let ports = rig.mounts.map((mount,i)=>{
     const port=mount.getObjectByName('Cooling_Port_'+LIGHTS[i]);
     if(port)mount.attach(port);
     return port;
   });
-  const installed=original.slice(),serial=[0,0];
+  let installed = original.slice();
+  const serial = [0,0];
+  let currentLedSource = [null, null], currentLedLift = [0, 0];
+  let lastFilterArgs = null;
 
   // Suggested mounting frame (posts, rails, Z slide, camera arms and plates,
   // LED hangers). Keep the same user setting across all three views.
   let frameOn=options.showFrame ?? true;
-  const gantryBase=scene.getObjectByName('Gantry_Base'), zSlide=scene.getObjectByName('Z_Slide');
+  let gantryBase=scene.getObjectByName('Gantry_Base'), zSlide=scene.getObjectByName('Z_Slide');
+  function syncFloorShadow() {
+    floor.userData.updateState?.({
+      frameOn,
+      phase2: blend > 0.01 || sim.metrics.phase === 2,
+      waterOn: Boolean(cooler?.root.visible),
+      highRes,
+    });
+  }
   function applyFrame(){
     if(gantryBase) for(const c of gantryBase.children) if(c.isMesh) c.visible=frameOn;
     if(zSlide) zSlide.visible=frameOn;
     for(const o of supports) o.visible=frameOn;
     for(let i=0;i<2;i++) if(hangers[i]) hangers[i].visible=frameOn && !(cutaway && i===0);
+    syncFloorShadow();
     renderer.shadowMap.needsUpdate=true;
     dirty=true;
   }
@@ -1173,16 +1299,29 @@ export async function createScene3D(element,options={}) {
     let bar=original[i];
     if(source!==null) {
       const file=source instanceof Blob?await source.arrayBuffer():source;
-      const gltf=file instanceof ArrayBuffer ? await loader.parseAsync(file,base.href):
-        await loader.loadAsync(new URL(file,/^(?:\.\/)?assets\//.test(file)?document.baseURI:base).href);
+      let gltf;
+      if (file instanceof ArrayBuffer) {
+        gltf = await loader.parseAsync(file, base.href);
+      } else {
+        const stdHref = new URL(file, /^(?:\.\/)?assets\//.test(file) ? document.baseURI : base).href;
+        if (highRes && typeof file === 'string' && file.includes('assets/models/led_optics/')) {
+          const hdFile = file.replace('assets/models/led_optics/', 'assets/models_hd/led_optics/');
+          const hdHref = new URL(hdFile, document.baseURI).href;
+          try { gltf = await loader.loadAsync(hdHref); } catch { gltf = await loader.loadAsync(stdHref); }
+        } else {
+          gltf = await loader.loadAsync(stdHref);
+        }
+      }
       if(disposed || serial[i]!==ticket) {release(gltf.scene);return false;}
       bar=gltf.scene;
       if(channel==='NIR')bar.traverse(o=>{
         if(/^LED_/.test(o.name))o.name=o.name.replace(/_UV(?=_|$)/,'_NIR');
       });
       if(!bar.getObjectByName('LED_Bar_'+channel))bar.name='LED_Bar_'+channel;
-      prepare(bar);
+      prepare(bar,{anisotropy: highRes ? maxAniso : Math.min(8, maxAniso)});
     }
+    currentLedSource[i] = source;
+    currentLedLift[i] = liftMm;
     // Restore the original materials and detach any custom heatsink BEFORE
     // disposing or caching the outgoing bar (original[i] is reused, so leaving
     // a custom assembly inside it would create a duplicate "zombie" holder!).
@@ -1198,13 +1337,14 @@ export async function createScene3D(element,options={}) {
     installed[i]=bar;
     buildCustomHeatsink(i);
     updateCooler();
+    if (i === 0 && lastFilterArgs?.on) setExcitationFilter(true, lastFilterArgs);
     rig.refreshEmitters();
     applyLightingMode();
     ghostOptics(lightingMode==='raytraced');
     return true;
   }
   function hsSignature(i){
-    return hsSpec ? [hsSpec.form.id,hsSpec.cooling,hsSpec.tm.F1.join(','),hsSpec.tm.a.join(','),hsSpec.liftMm||0,installed[i].uuid].join('|') : '';
+    return hsSpec ? [hsSpec.form.id,hsSpec.cooling,hsSpec.tm.F1.join(','),hsSpec.tm.a.join(','),hsSpec.liftMm||0,highRes?1:0,installed[i].uuid].join('|') : '';
   }
   const wantsAssembly=spec=>spec && (spec.form.kind==='mono' || spec.cooling==='fan');
   function buildCustomHeatsink(i){
@@ -1212,17 +1352,17 @@ export async function createScene3D(element,options={}) {
     customHS[i]=null;
     for(const stray of installed[i].children.filter(c=>c.name==='Custom_Heatsink_Assembly')) stray.removeFromParent();
     if(!wantsAssembly(hsSpec)) return;
-    const a=createHeatsinkAssembly({form:hsSpec.form,tm:hsSpec.tm,cooling:hsSpec.cooling,liftMm:hsSpec.liftMm||0});
+    const a=createHeatsinkAssembly({form:hsSpec.form,tm:hsSpec.tm,cooling:hsSpec.cooling,liftMm:hsSpec.liftMm||0,highRes});
     a.signature=hsSignature(i);
-    const env=holderEnvelope(hsSpec.form,hsSpec.tm);
-    a.span=Math.max(env.y[1]-env.y[0],env.z[1]-env.z[0]+20);
+    const envBox=holderEnvelope(hsSpec.form,hsSpec.tm);
+    a.span=Math.max(envBox.y[1]-envBox.y[0],envBox.z[1]-envBox.z[0]+20);
     installed[i].add(a.root);
     customHS[i]=a;
   }
   // Remote liquid cooler on the bench behind the gantry, shared by both heads.
   function updateCooler(){
     const on=hsSpec?.cooling==='water' && customHS.every(a=>a?.hasWater);
-    if(!on){ if(cooler) cooler.root.visible=false; return; }
+    if(!on){ if(cooler) cooler.root.visible=false; syncFloorShadow(); return; }
     if(!cooler){
       cooler=createRemoteCooler({floorZ:d.conveyor.floor_z_mm,back:d.gantry.backset_mm,outset:d.gantry.post_outset_mm,spacing});
       cooler.root.traverse(o=>{if(o.isMesh){o.castShadow=false;o.receiveShadow=true;}});
@@ -1231,6 +1371,7 @@ export async function createScene3D(element,options={}) {
     scene.updateMatrixWorld(true);
     cooler.setHoses(customHS.map((a,i)=>a.fittings.map(f=>({...f,pos:f.pos.clone().applyMatrix4(installed[i].matrixWorld)}))));
     cooler.root.visible=true;
+    syncFloorShadow();
     renderer.shadowMap.needsUpdate=true;
   }
   /**
@@ -1268,50 +1409,175 @@ export async function createScene3D(element,options={}) {
     ghostOptics(lightingMode==='raytraced');
     return shown;
   }
-  // Lighting Lab: the holder / heatsink turns to glass so the optics read.
+  // Lighting Lab: the holder / heatsink turns to faint glass so the optics read;
+  // hide small front/rear fasteners instead of turning them into bright bokeh circles near the lens.
   function ghostHolder(on){
     for(const [o,mat] of holderGhosts){for(const g of [o.material].flat())g.dispose();o.material=mat;}
     holderGhosts.clear();
+    for(const o of holderHidden) o.visible=true;
+    holderHidden.clear();
     if(!on) return;
-    const glassy=old=>{const g=old.clone();Object.assign(g,{transparent:true,opacity:.085,depthWrite:false});return g;};
+    const glassy=old=>{const g=old.clone();Object.assign(g,{transparent:true,opacity:.055,depthWrite:false,metalness:.15,roughness:.65});return g;};
     for(let i=0;i<2;i++){
       const roots=[customHS[i]?.root,installed[i]].filter(Boolean);
       for(const r of roots) r.traverse(o=>{
-        if(!o.isMesh || holderGhosts.has(o) || /Airflow|Coolant|Fan_Blur/.test(o.name)) return;
+        if(!o.isMesh || holderGhosts.has(o) || holderHidden.has(o) || /Airflow|Coolant|Fan_Blur/.test(o.name)) return;
         const names=[o.name,o.parent?.name,...[o.material].flat().map(x=>x?.name)].join(' ');
-        const fixing=/LED_Housing/.test(names) && /Fastener_Stainless|Hex_Socket_Dark/.test(names);
-        if((!fixing && !/Custom_|Heatsink|Optics_Carrier_Frame|Fan|Holder|hood/i.test(names)) || /LED_Optics_/.test(o.parent?.name||'')) return;
+        const fixing=(/LED_Housing/.test(names) && /Fastener_Stainless|Hex_Socket_Dark/.test(names))
+          || /Custom_Holder_(fastener|hex_socket)/i.test(names);
+        if(fixing){
+          if(o.visible){ o.visible=false; holderHidden.add(o); }
+          return;
+        }
+        if(!/Custom_|Heatsink|Optics_Carrier_Frame|Fan|Holder|hood/i.test(names) || /LED_Optics_/.test(o.parent?.name||'')) return;
         holderGhosts.set(o,o.material);
         o.material=Array.isArray(o.material)?o.material.map(glassy):glassy(o.material);
       });
     }
   }
-  // Excitation band-pass: a coated cover window in front of each UV row.
+  // Excitation band-pass: a coated cover window flush in front of each UV LED row.
   function setExcitationFilter(on,{tm=null,liftMm=0}={}){
+    lastFilterArgs = on && tm ? { on: true, tm, liftMm } : null;
     if(filterGroup){filterGroup.traverse(o=>{o.geometry?.dispose();o.material?.dispose?.();});filterGroup.removeFromParent();filterGroup=null;}
     if(!on || !tm){dirty=true;return;}
     filterGroup=new T.Group();
     filterGroup.name='Excitation_Filter_UV';
-    const mat=new T.MeshPhysicalMaterial({color:0x604aff,emissive:0x281473,metalness:.18,roughness:.19,transparent:true,opacity:.8,
-      iridescence:.6,iridescenceIOR:1.8,iridescenceThicknessRange:[180,420],depthWrite:false,side:T.DoubleSide,name:'UV excitation plate'});
+    const mat=new T.MeshPhysicalMaterial({color:0x604aff,emissive:0x281473,metalness:.18,roughness:.16,transparent:true,opacity:.78,
+      iridescence:.65,iridescenceIOR:1.85,iridescenceThicknessRange:[180,420],depthWrite:false,side:T.DoubleSide,name:'UV excitation plate'});
     const [ax,az]=tm.a,[tx,tz]=tm.t,F=[tm.F1[0],tm.F1[1]-liftMm];
     for(const s of [1,-1]){
-      // Plate 54 x 7.6 x 0.7 mm, 0.4 mm in front of the LED windows, parallel to the board.
-      const g=new T.BoxGeometry(54*mm,7.6*mm,.7*mm);
+      // Symmetrically aligned cover plate (52.5 x 5.2 x 0.6 mm) seated cleanly over the 13 LED windows.
+      const g=new T.BoxGeometry(52.5*mm,5.2*mm,.6*mm);
       const m=new T.Mesh(g,mat);
-      const w=.75, u=1.25;
+      const w=.55, u=.25;
       const cy=F[0]+u*tx+w*ax, cz=F[1]+u*tz+w*az;
       m.position.set(0,s*cy*mm,cz*mm);
       m.rotation.x=s*Math.atan2(ax,-az);
       m.name='UV_Filter_Plate_'+(s>0?'A':'B');
       const rim=new T.LineSegments(new T.EdgesGeometry(g),
-        new T.LineBasicMaterial({color:0xc2b2ff,transparent:true,opacity:.95,depthWrite:false}));
+        new T.LineBasicMaterial({color:0xc2b2ff,transparent:true,opacity:.92,depthWrite:false}));
       m.renderOrder=10; rim.renderOrder=11;
       m.add(rim);
       filterGroup.add(m);
     }
     installed[0].add(filterGroup);
     dirty=true;
+  }
+
+  let highResSerial = 0;
+  async function setHighRes(enabled) {
+    const on = Boolean(enabled);
+    if (on === highRes) return true;
+    const ticket = ++highResSerial;
+    highRes = on;
+
+    // 1. Rebuild Studio GI PMREM environment (512px HD vs 256px Standard) & studio lighting
+    const oldEnv = env;
+    env = createStudioEnvironment(renderer, on);
+    scene.environment = env.texture;
+    scene.environmentIntensity = on ? 1.16 : 0.96;
+    oldEnv.dispose();
+    key.intensity = on ? 2.60 : 2.45;
+    rim.intensity = on ? 2.38 : 2.10;
+    fill.intensity = on ? 0.88 : 0.68;
+    hemi.intensity = on ? 0.48 : 0.40;
+
+    // 2. Upgrade/restore Shadow Map resolution (4096x4096 PCFSoft in High Res vs 2048x2048)
+    const sSize = on ? 4096 : 2048;
+    key.shadow.mapSize.set(sSize, sSize);
+    key.shadow.bias = on ? -0.00014 : -0.00018;
+    key.shadow.normalBias = on ? 0.00040 : 0.00046;
+    key.shadow.radius = on ? 2.4 : 2.8;
+    if (key.shadow.map) { key.shadow.map.dispose(); key.shadow.map = null; }
+
+    // 3. Upgrade procedural flour mesh subdivision (96x840 vs 48x560) & floor shadows
+    belt.setHighRes(on);
+
+    // 4. Load / swap Blender HD GLB rig modules (gracefully keep standard if models_hd unavailable offline)
+    const targetTier = on ? 'hd' : 'standard';
+    let nextAssets = tierCache[targetTier];
+    if (!nextAssets && on) {
+      try {
+        const loaded = await loadModuleSet(hdBase, { highRes: true, allowFallback: false });
+        if (disposed || highResSerial !== ticket) {
+          for (const a of loaded.assets) release(a);
+          return false;
+        }
+        tierCache.hd = loaded.assets;
+        nextAssets = loaded.assets;
+      } catch (err) {
+        console.info('KinoCam: HD GLB models unavailable, keeping standard geometry with HD WebGL2 graphics.', err?.message || err);
+        nextAssets = activeAssets;
+      }
+    }
+
+    if (nextAssets && nextAssets !== activeAssets) {
+      // Preserve live PC screen mesh, detach temporary overlays/heatsinks cleanly
+      ghostOptics(false);
+      ghostHolder(false);
+      const liveScreen = scene.getObjectByName('PC_Live_Screen');
+      if (liveScreen) liveScreen.removeFromParent();
+      if (filterGroup) filterGroup.removeFromParent();
+      for (let i = 0; i < 2; i++) {
+        if (customHS[i]) { customHS[i].dispose(); customHS[i] = null; }
+        if (installed[i] !== original[i]) {
+          installed[i].removeFromParent();
+          release(installed[i]);
+          rig.mounts[i].add(original[i]);
+          installed[i] = original[i];
+        }
+      }
+      for (const a of activeAssets) a.removeFromParent();
+      activeAssets = nextAssets;
+      scene.add(...activeAssets);
+      collectRigRefs();
+      rig = indexRig(scene, d);
+      gantryBase = scene.getObjectByName('Gantry_Base');
+      zSlide = scene.getObjectByName('Z_Slide');
+      original = rig.mounts.map((o, i) => o.getObjectByName('LED_Bar_' + LIGHTS[i]));
+      scene.updateMatrixWorld(true);
+      ports = rig.mounts.map((mount, i) => {
+        const port = mount.getObjectByName('Cooling_Port_' + LIGHTS[i]);
+        if (port) mount.attach(port);
+        return port;
+      });
+      installed = original.slice();
+      if (liveScreen) {
+        const newMon = scene.getObjectByName('PC_Monitor_Hypercube');
+        if (newMon) newMon.add(liveScreen);
+      }
+      // Restore any non-default LED optics selection in matching HD/Standard tier
+      for (let i = 0; i < 2; i++) {
+        if (currentLedSource[i]) {
+          await swapLEDBar(LIGHTS[i], currentLedSource[i], { liftMm: currentLedLift[i] });
+        }
+      }
+      if (disposed || highResSerial !== ticket) return false;
+      rig.setGlbHeatsinkHidden(Boolean(hsSpec?.form?.kind === 'mono'));
+      for (let i = 0; i < 2; i++) buildCustomHeatsink(i);
+      updateCooler();
+      if (lastFilterArgs?.on) setExcitationFilter(true, lastFilterArgs);
+      rig.refreshEmitters();
+    } else {
+      // Rebuild procedural custom heatsinks at higher/standard segment resolution
+      for (let i = 0; i < 2; i++) if (wantsAssembly(hsSpec)) buildCustomHeatsink(i);
+      updateCooler();
+    }
+
+    // 5. Apply max anisotropic filtering (up to 16x) across every texture in the scene
+    applyTextureAnisotropy(scene, on ? maxAniso : Math.min(8, maxAniso));
+    if (beltTexture) { beltTexture.anisotropy = on ? maxAniso : Math.min(8, maxAniso); beltTexture.needsUpdate = true; }
+
+    // 6. Enable HDR EffectComposer (GTAO ambient occlusion + SMAA anti-aliasing + supersampled DPR)
+    if (on) ensureComposer();
+    applyLightingMode();
+    ghostOptics(lightingMode === 'raytraced');
+    syncFloorShadow();
+    resize();
+    renderer.shadowMap.needsUpdate = true;
+    dirty = true;
+    render(0);
+    return true;
   }
   /** A world box (mm) is on screen at a useful size (centre in view, > frac of the frame). */
   function boxInView(min,max,frac=.12){
@@ -1391,6 +1657,10 @@ export async function createScene3D(element,options={}) {
     for(let i=0;i<2;i++) {
       if(installed[i]!==original[i]) release(original[i]);
     }
+    for (const tier of Object.values(tierCache)) {
+      if (tier && tier !== activeAssets) for (const a of tier) release(a);
+    }
+    if (composer) { gtaoPass?.dispose?.(); composer.dispose(); }
     release(scene);key.shadow.dispose();env.dispose();renderer.dispose();
     overlay.remove();
     if(!supplied) canvas.remove();
@@ -1405,7 +1675,7 @@ export async function createScene3D(element,options={}) {
     canvas,scene,camera,renderer,controls,simulation:sim,fallbackModules,
     setParams,setState:setParams,setPreset,setCameraPreset:setPreset,fitRulerToDy,
     resetView,setAnimated,swapLEDBar,setLedOpticsOverlay,setHeatsinksVisible,setLedOpticalGeometry,
-    setLightingMode,setSimpleHud,start,stop,resize,dispose,
+    setLightingMode,setSimpleHud,setHighRes,isHighRes:()=>highRes,start,stop,resize,dispose,
     setDimensions(list){hud.setDims(list);dirty=true;},
     /** Fly to a box (mm, world), seen from dir (default 3/4 view). */
     frameBox(min,max,dir=[1,-.485,.575]){

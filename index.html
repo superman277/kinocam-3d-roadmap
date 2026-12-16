@@ -143,6 +143,13 @@
           <span class="adv-toggle__label">Advanced</span>
         </label>
 
+        <!-- High-Res Graphics & HD Blender Models Toggle -->
+        <label class="adv-toggle hires-toggle" title="High-resolution Blender models, 2K PBR textures, GTAO ambient occlusion, MSAA/SMAA &amp; 4K shadows">
+          <input id="chk-high-res" type="checkbox">
+          <span class="adv-toggle__track" aria-hidden="true"></span>
+          <span id="hires-label" class="adv-toggle__label">High Res</span>
+        </label>
+
         <!-- Minimal status indicator dot (Cycles bridge health in tooltip) -->
         <span id="backend-status-badge" class="status-led" title="Checking local Cycles bridge…">
           <span class="status-led__dot" aria-hidden="true"></span>
@@ -170,7 +177,7 @@
               <span>Rig</span>
             </button>
 
-            <button class="rail-btn" type="button" data-drawer="motion" title="Conveyor Speed & Timing" aria-pressed="false">
+            <button class="rail-btn" type="button" data-drawer="motion" title="Conveyor Speed &amp; Exposure" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
                 <circle cx="5.5" cy="13.5" r="2.5"/>
                 <circle cx="14.5" cy="13.5" r="2.5"/>
@@ -179,6 +186,14 @@
                 <path d="M7 6h6m0 0l-2-2m2 2l-2 2"/>
               </svg>
               <span>Motion</span>
+            </button>
+
+            <button class="rail-btn" type="button" data-drawer="metrics" title="Scan Summary &amp; Optical Data" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M4 16V9M8.5 16V5M13 16V11M17.5 16V7"/>
+                <line x1="2.5" y1="16" x2="18.5" y2="16"/>
+              </svg>
+              <span>Data</span>
             </button>
 
             <button class="rail-btn" type="button" data-drawer="target" title="Test target on the belt and true image resolution" aria-pressed="false">
@@ -308,7 +323,7 @@
               </details>
             </div>
 
-            <!-- DRAWER 2: MOTION -->
+            <!-- DRAWER 2: MOTION (Speed -> Exposure -> Line Scan Preview Window) -->
             <div id="drawer-motion" class="drawer-pane" hidden>
               <details class="fold" open>
                 <summary class="fold__head">
@@ -346,28 +361,9 @@
                   </div>
                 </div>
               </details>
-              <details class="fold" open>
-                <summary class="fold__head"><span>Line scan</span></summary>
-                <div class="fold__body">
-                  <div class="kv-row"><span>Travel per frame</span><strong class="motion-dy" id="motion-dy"></strong></div>
-                  <div class="kv-row adv-only"><span>Across-belt pitch (Δx)</span><strong class="mono-val" id="motion-dx"></strong></div>
-                  <div class="kv-row adv-only"><span>Line pitch</span><strong class="mono-val" id="motion-pitch"></strong></div>
-                  <div class="kv-row adv-only"><span id="motion-gap"></span><strong class="mono-val" id="motion-fps"></strong></div>
-                  <div class="motion-views">
-                    <button class="btn-outline" type="button" id="motion-focus">Line close-up</button>
-                    <button class="btn-outline" type="button" id="motion-reset">Full rig</button>
-                  </div>
-                  <button type="button" class="btn-outline scan-toggle adv-only" id="scan-toggle" aria-controls="scan-preview" aria-expanded="false">Open scan preview ↗</button>
-                  <label class="motion-option adv-only" title="Refit the line view when belt speed changes"><input id="motion-auto" type="checkbox" checked> Follow Δy on speed change</label>
-                  <div class="ctrl adv-only">
-                    <label class="ctrl__row" for="flour-sigma" title="Total top-to-bottom height difference of the flour surface">Flour height (peak-to-valley) <output id="sigma-value">5.0 mm</output></label>
-                    <input type="range" class="slider" id="flour-sigma" min="0" max="5" step="0.1" value="5">
-                  </div>
-                </div>
-              </details>
 
-              <details class="fold adv-only" open>
-                <summary class="fold__head"><span>Exposure &amp; FPS</span></summary>
+              <details class="fold" open>
+                <summary class="fold__head"><span>Exposure</span></summary>
                 <div class="fold__body">
                   <div class="ctrl">
                     <div class="ctrl__row">
@@ -384,40 +380,17 @@
                       <span>500 ms</span>
                     </div>
                   </div>
-
-                  <div class="ctrl">
-                    <div class="ctrl__row">
-                      <label class="ctrl__label" for="sp-fps">FPS cap · 0 = auto</label>
-                      <div class="num-wrap">
-                        <input id="sp-fps" class="num-input" type="number" lang="en" min="0" max="10000" step="any" value="0">
-                        <span class="num-unit">fps</span>
-                      </div>
-                    </div>
-                    <div class="ctrl__row">
-                      <label class="ctrl__label" for="spectral-rows">Spectral mode</label>
-                      <select id="spectral-rows" class="sel sel--sm" aria-label="Spectral mode for both stations"></select>
-                    </div>
-                    <div class="scan-info" id="crop-timing"></div>
-                  </div>
                 </div>
               </details>
 
-              <details class="fold adv-only">
-                <summary class="fold__head"><span>Belt Ruler</span></summary>
-                <div class="fold__body">
-                  <div class="ctrl__row">
-                    <label class="ctrl__label" for="cmb-ruler">Span</label>
-                    <div class="inline-pair">
-                      <select id="cmb-ruler" class="sel sel--sm" aria-label="Belt ruler span">
-                        <option value="20" selected>20 mm</option>
-                      </select>
-                      <button id="btn-fit-dy" class="btn-outline btn-xs" type="button">Fit Δy</button>
-                    </div>
-                  </div>
-                </div>
-              </details>
+              <div class="motion-preview-action">
+                <button type="button" class="btn-outline scan-toggle" id="scan-toggle" aria-controls="scan-preview" aria-expanded="false">Open line scan preview ↗</button>
+              </div>
+            </div>
 
-              <details class="fold">
+            <!-- DRAWER 3: DATA (Instrument Scan Summary & Optical Metrology) -->
+            <div id="drawer-metrics" class="drawer-pane" hidden>
+              <details class="fold" open>
                 <summary class="fold__head"><span>Scan Summary</span></summary>
                 <div class="fold__body">
                   <div class="kpi-line">
@@ -436,7 +409,7 @@
               </details>
 
               <!-- Optical Engineering Metrology (Advanced Only) -->
-              <details class="fold adv-only">
+              <details class="fold adv-only" open>
                 <summary class="fold__head"><span>Optical Metrology</span></summary>
                 <div class="fold__body">
                   <div class="metro-row">
@@ -638,9 +611,34 @@
         <section id="viewport-stage" class="viewport-stage" aria-label="Main 3D Instrument Stage">
           <!-- Shared live Three.js WebGL2 mount (reparented seamlessly to Window 2 when Lighting Lab is open!) -->
           <div id="three-canvas-host" class="three-host" data-kinocam-viewport="true"></div>
-          <aside id="scan-preview" aria-label="Simulated line scan" hidden>
-            <header><strong>Scan preview</strong><span>Simulation</span>
-              <button type="button" id="scan-close" aria-label="Close scan preview">×</button></header>
+          <aside id="scan-preview" aria-label="Line scan &amp; simulated preview" hidden>
+            <header><strong>Line scan</strong><span>Preview</span>
+              <button type="button" id="scan-close" aria-label="Close line scan preview">×</button></header>
+            <div class="scan-linescan">
+              <div class="kv-row"><span>Travel per frame</span><strong class="motion-dy" id="motion-dy"></strong></div>
+              <div class="kv-row adv-only"><span>Across-belt pitch (Δx)</span><strong class="mono-val" id="motion-dx"></strong></div>
+              <div class="kv-row adv-only"><span>Line pitch</span><strong class="mono-val" id="motion-pitch"></strong></div>
+              <div class="kv-row adv-only"><span id="motion-gap"></span><strong class="mono-val" id="motion-fps"></strong></div>
+              <div class="motion-views">
+                <button class="btn-outline btn-xs" type="button" id="motion-focus">Line close-up</button>
+                <button class="btn-outline btn-xs" type="button" id="motion-reset">Full rig</button>
+              </div>
+              <label class="motion-option adv-only" title="Refit the line view when belt speed changes"><input id="motion-auto" type="checkbox" checked> Follow Δy on speed change</label>
+              <div class="ctrl adv-only">
+                <label class="ctrl__row" for="flour-sigma" title="Total top-to-bottom height difference of the flour surface">Flour height (peak-to-valley) <output id="sigma-value">5.0 mm</output></label>
+                <input type="range" class="slider" id="flour-sigma" min="0" max="5" step="0.1" value="5">
+              </div>
+              <div class="ctrl__row adv-only">
+                <label class="ctrl__label" for="cmb-ruler">Belt ruler</label>
+                <div class="inline-pair">
+                  <select id="cmb-ruler" class="sel sel--sm" aria-label="Belt ruler span">
+                    <option value="20" selected>20 mm</option>
+                  </select>
+                  <button id="btn-fit-dy" class="btn-outline btn-xs" type="button">Fit Δy</button>
+                </div>
+              </div>
+            </div>
+            <div class="scan-divider"></div>
             <div class="scan-controls">
               <select id="scan-target" class="sel sel--sm" aria-label="Preview target">
                 <option value="star">Siemens star</option><option value="bars">Resolution bars</option>
@@ -778,27 +776,28 @@
                 </div>
               </details>
 
-              <details class="fold adv-only" open>
+              <details class="fold" open>
                 <summary class="fold__head"><span>Excitation filter</span></summary>
                 <div class="fold__body">
                   <div id="filter-switch" class="ctrl__row">
-                    <span class="ctrl__label" title="Cover window on each UV LED row cutting visible leakage">Excitation filter on the LEDs</span>
+                    <span class="ctrl__label" title="Cover window on each UV LED row cutting visible leakage">Filter on UV LEDs</span>
                     <label class="adv-toggle adv-toggle--compact">
                       <input id="chk-exc-filter" type="checkbox" checked aria-label="Excitation filter on the LEDs">
                       <span class="adv-toggle__track"></span>
                     </label>
                   </div>
                   <div id="filter-parameters" class="filter-spec">
-                    <select id="filter-type" class="sel sel--sm" aria-label="Filter type">
-                      <option value="bandpass" selected>Dielectric band-pass</option>
-                      <option value="shortpass">Dielectric short-pass</option>
-                      <option value="glass">SCHOTT UG11 · 1 mm glass</option>
+                    <select id="filter-type" class="sel sel--sm" aria-label="Excitation filter model">
+                      <option value="semrock_370_36" selected>Semrock FF01-370/36 (BP)</option>
+                      <option value="thorlabs_fesh0400">Thorlabs FESH0400 (SP 400)</option>
+                      <option value="thorlabs_fbh365">Thorlabs FBH365-10 (Narrow BP)</option>
+                      <option value="schott_ug11">SCHOTT UG11 · 1 mm (Glass)</option>
+                      <option value="schott_ug1">SCHOTT UG1 · 1 mm (Glass)</option>
                     </select>
-                    <label data-filter-only="bandpass shortpass" title="Peak in-band transmission at normal incidence">Peak T at 0° <input id="filter-t0" class="num-input" type="number" min="1" max="100" step="1" value="80"> %</label>
-                    <label data-filter-only="bandpass" title="Band centred on 365 nm">FWHM <input id="filter-fwhm" class="num-input" type="number" min="5" max="120" step="1" value="40"> nm</label>
-                    <label data-filter-only="shortpass" title="Short-pass edge at normal incidence" hidden>Edge <input id="filter-edge" class="num-input" type="number" min="375" max="450" step="1" value="405"> nm</label>
                   </div>
-                  <div id="filter-facts" class="heat-facts"></div>
+                  <button id="btn-filter-window" class="btn-outline btn-xs btn-block" type="button" aria-controls="lab-filter-window" aria-expanded="false">
+                    Filter data &amp; plot ↗
+                  </button>
                 </div>
               </details>
             </div>
@@ -875,26 +874,51 @@
               <span id="lab-filter-badge" style="--ray-color:#9685ff" hidden></span>
             </div>
 
-            <!-- Fixed bottom-right window: irradiance map, or heat propagation -->
-            <section id="lab-map-window" class="lab-map-window" aria-label="2D belt irradiance map">
-              <header class="map-win__head">
-                <strong id="map-win-title">2D Belt Irradiance Map</strong>
-                <span id="map-win-sub" class="mono-muted"></span>
-                <button id="btn-map-win-min" class="icon-btn" type="button" aria-label="Minimise map window" title="Minimise">–</button>
-              </header>
-              <div class="map-win__body">
-                <div id="map-irr" class="map-irr">
-                  <div class="legend-row">
-                    <span class="mono-muted">0</span>
-                    <span id="study-legend-bar" class="legend-bar"></span>
-                    <span id="study-legend-max" class="mono-val">7.85 W/cm²</span>
-                    <span id="map-ray-note" class="mono-muted map-ray-note"></span>
+            <!-- Right-docked floating stack: Excitation Filter Data & Plot (top) + 2D Belt Irradiance Map (bottom) -->
+            <div class="lab-right-dock">
+              <section id="lab-filter-window" class="lab-map-window lab-filter-window" aria-label="Excitation filter transmission plot and manufacturer data" hidden>
+                <header class="map-win__head">
+                  <strong id="flt-win-title">Semrock FF01-370/36</strong>
+                  <span id="flt-win-sub" class="mono-muted">Manufacturer data</span>
+                  <button id="btn-flt-scale" class="btn-outline btn-xs flt-scale-btn" type="button" title="Toggle Linear % vs Log OD scale">OD</button>
+                  <button id="btn-flt-win-close" class="icon-btn" type="button" aria-label="Close filter data window" title="Close">✕</button>
+                </header>
+                <div class="map-win__body flt-win__body">
+                  <div class="flt-plot-wrap">
+                    <canvas id="filter-plot-canvas" class="flt-plot-canvas" width="760" height="310" aria-label="Filter spectral transmission curve"></canvas>
+                    <div class="flt-legend">
+                      <span class="flt-leg-item"><i class="flt-leg-line flt-leg-0"></i>0° AOI</span>
+                      <span class="flt-leg-item"><i class="flt-leg-line flt-leg-45"></i>45° AOI</span>
+                      <span class="flt-leg-item"><i class="flt-leg-swatch flt-leg-led"></i><span id="flt-leg-led-lbl">365 nm LED</span></span>
+                      <span class="flt-leg-item" id="flt-leg-fluo-wrap"><i class="flt-leg-swatch flt-leg-fluo"></i>Fluo 400–650</span>
+                      <span id="flt-plot-hover" class="mono-muted flt-hover">Hover curve</span>
+                    </div>
                   </div>
-                  <canvas id="study-emap-canvas" class="emap-canvas"></canvas>
-                  <div class="axis-row"><span>−32 mm</span><span>along the line (X) · ±12 mm across</span><span>+32 mm</span></div>
+                  <div id="filter-facts" class="heat-facts flt-facts"></div>
                 </div>
-              </div>
-            </section>
+              </section>
+
+              <!-- Fixed bottom-right window: 2D belt irradiance map -->
+              <section id="lab-map-window" class="lab-map-window" aria-label="2D belt irradiance map">
+                <header class="map-win__head">
+                  <strong id="map-win-title">2D Belt Irradiance Map</strong>
+                  <span id="map-win-sub" class="mono-muted"></span>
+                  <button id="btn-map-win-min" class="icon-btn" type="button" aria-label="Minimise map window" title="Minimise">–</button>
+                </header>
+                <div class="map-win__body">
+                  <div id="map-irr" class="map-irr">
+                    <div class="legend-row">
+                      <span class="mono-muted">0</span>
+                      <span id="study-legend-bar" class="legend-bar"></span>
+                      <span id="study-legend-max" class="mono-val">7.85 W/cm²</span>
+                      <span id="map-ray-note" class="mono-muted map-ray-note"></span>
+                    </div>
+                    <canvas id="study-emap-canvas" class="emap-canvas"></canvas>
+                    <div class="axis-row"><span>−32 mm</span><span>along the line (X) · ±12 mm across</span><span>+32 mm</span></div>
+                  </div>
+                </div>
+              </section>
+            </div>
           </div>
         </section>
       </div>

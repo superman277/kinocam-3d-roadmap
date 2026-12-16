@@ -17,4 +17,4 @@ on first open and fetches optic models and ray files only when they are selected
 Blender Cycles rendering needs the local server (`launch.bat`); a hosted copy runs
 in Static Mode without it. All figures are design estimates.
 
-Built 2026-12-16 23:44:00.
+Built 2026-12-17 00:42:26.

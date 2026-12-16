@@ -11,8 +11,11 @@
  * (thermal_ui.js); onOpticsChanged tells it when another optic is fitted.
  */
 import {INFERNO_LUT, infernoSample, decodeEmap, smoothField, parseRayFile} from './shaders.js';
-import {NIR_LONGPASS, rayTransmission, meanTransmission, acceptanceDeg, bandpassTable, getFilterSpec, setFilterSpec,
-  incidenceDeg, glassTransmission, specKey, alternatives, FILTER_TYPES} from './filters.js';
+import {
+  NIR_LONGPASS, rayTransmission, meanTransmission, acceptanceDeg, bandpassTable,
+  getFilterSpec, setFilterSpec, getFilterMeta, evalFilterCurve, ledSpectrum,
+  incidenceDeg, specKey, alternatives, FILTER_TYPES,
+} from './filters.js';
 import {wallPlugEfficiency} from './thermal.js';
 
 const RAY_MAX = 8192;
@@ -49,6 +52,9 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     rayFiles: new Map(),
     filter: true, filterT: null,   // excitation filter (UV head), mean transmission per placement
     filterRank: new Map(),          // preset id -> mean transmission (cover window), for the ranked list
+    filterWinOpen: false,           // right-side excitation filter plot & datasheet window
+    filterPlotLog: false,           // false = linear % (0–100%), true = log OD (0–6)
+    filterHoverWl: null,            // cursor wavelength on the transmission plot
   };
 
   const dom = {
@@ -77,6 +83,13 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     mapWin: $('lab-map-window'),
     mapTitle: $('map-win-title'),
     mapSub: $('map-win-sub'),
+    filterWin: $('lab-filter-window'),
+    filterWinTitle: $('flt-win-title'),
+    filterWinSub: $('flt-win-sub'),
+    filterBtn: $('btn-filter-window'),
+    filterCanvas: $('filter-plot-canvas'),
+    filterScaleBtn: $('btn-flt-scale'),
+    filterHover: $('flt-plot-hover'),
   };
 
   function getPreset(id = state.presetId) {
@@ -459,48 +472,249 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
   const rankT = p => state.filter && state.band === 'uv' ? state.filterRank.get(p.id + ':' + getBeltWidthMm() / 2 + ':' + specKey()) : 1;
   function applyFilter3D() {
     const p = getPreset();
-    if(!p) return;
+    if (!p) return;
     // The plate belongs to the VIS illuminator even while inspecting NIR.
-    getSceneView?.()?.setExcitationFilter?.(state.filter, {tm:p.thermal_model,liftMm:p.geometry?.mount_lift_mm ?? 0});
-    const badge=$('lab-filter-badge'), spec=getFilterSpec();
-    badge.hidden=!state.filter || state.band!=='uv';
-    badge.textContent=spec.type==='bandpass' ? 'BP 365 / '+spec.fwhm+' nm' : FILTER_TYPES[spec.type];
+    getSceneView?.()?.setExcitationFilter?.(state.filter, {tm: p.thermal_model, liftMm: p.geometry?.mount_lift_mm ?? 0});
+    const badge = $('lab-filter-badge'), meta = getFilterMeta();
+    if (badge) {
+      badge.hidden = !state.filter || state.band !== 'uv';
+      badge.textContent = meta?.shortName || meta?.name || '';
+    }
   }
+
+  function setFilterWindowOpen(open) {
+    state.filterWinOpen = Boolean(open);
+    if (dom.filterWin) dom.filterWin.hidden = !state.filterWinOpen;
+    if (dom.filterBtn) {
+      dom.filterBtn.setAttribute('aria-expanded', String(state.filterWinOpen));
+      dom.filterBtn.textContent = state.filterWinOpen ? 'Hide filter data & plot' : 'Filter data & plot ↗';
+      dom.filterBtn.classList.toggle('is-active', state.filterWinOpen);
+    }
+    if (state.filterWinOpen) {
+      renderFilterPlot();
+      renderFilterFacts();
+    }
+  }
+
+  function renderFilterPlot() {
+    const canvas = dom.filterCanvas;
+    if (!canvas || !state.filterWinOpen) return;
+    const isNir = state.band === 'nir';
+    const meta = isNir ? NIR_LONGPASS : getFilterMeta();
+    const wlMin = isNir ? 400 : 300;
+    const wlMax = isNir ? 1100 : 750;
+    const isLog = state.filterPlotLog;
+
+    if (dom.filterWinTitle) dom.filterWinTitle.textContent = meta.name;
+    if (dom.filterWinSub) dom.filterWinSub.textContent = isNir ? 'NIR camera filter' : meta.vendor;
+    if ($('flt-leg-led-lbl')) $('flt-leg-led-lbl').textContent = isNir ? '980 nm LED' : '365 nm LED';
+    if ($('flt-leg-fluo-wrap')) $('flt-leg-fluo-wrap').hidden = isNir;
+    if (dom.filterScaleBtn) {
+      dom.filterScaleBtn.textContent = isLog ? 'Linear %' : 'Log OD';
+      dom.filterScaleBtn.classList.toggle('is-active', isLog);
+    }
+
+    const W = 760, H = 310;
+    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+    const ctx = canvas.getContext('2d');
+    const padL = 62, padR = 18, padT = 18, padB = 38;
+    const pw = W - padL - padR, ph = H - padT - padB;
+
+    const xOf = wl => padL + ((wl - wlMin) / (wlMax - wlMin)) * pw;
+    const yOfT = t => {
+      const tc = Math.max(1e-6, Math.min(1, t));
+      if (!isLog) return padT + ph * (1 - tc);
+      const od = Math.min(6, Math.max(0, -Math.log10(tc)));
+      return padT + ph * (od / 6);
+    };
+
+    // Background
+    ctx.fillStyle = '#0b0c10';
+    ctx.fillRect(0, 0, W, H);
+
+    // Shaded fluorescence band (400–650 nm, UV mode only)
+    if (!isNir) {
+      const fx0 = xOf(400), fx1 = xOf(650);
+      ctx.fillStyle = 'rgba(52, 211, 153, 0.08)';
+      ctx.fillRect(fx0, padT, fx1 - fx0, ph);
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(fx0, padT); ctx.lineTo(fx0, padT + ph);
+      ctx.moveTo(fx1, padT); ctx.lineTo(fx1, padT + ph);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(110, 231, 183, 0.72)';
+      ctx.font = '600 13px "Inter", "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Flour fluorescence (400–650 nm)', (fx0 + fx1) * 0.5, padT + 18);
+    }
+
+    // Horizontal grid & Y labels
+    ctx.font = '500 13px "JetBrains Mono", Consolas, monospace';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    const yTicks = isLog
+      ? [0, 1, 2, 3, 4, 5, 6].map(od => ({ y: padT + ph * (od / 6), lbl: od === 0 ? 'OD 0' : `OD ${od}` }))
+      : [0, 20, 40, 60, 80, 100].map(p => ({ y: padT + ph * (1 - p / 100), lbl: `${p}%` }));
+    for (const tk of yTicks) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(padL, tk.y); ctx.lineTo(padL + pw, tk.y); ctx.stroke();
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(tk.lbl, padL - 8, tk.y);
+    }
+
+    // Vertical grid & X wavelength ticks
+    const stepWl = isNir ? 100 : 50;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    for (let wl = wlMin; wl <= wlMax; wl += stepWl) {
+      const x = xOf(wl);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + ph); ctx.stroke();
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(String(wl), x, padT + ph + 8);
+    }
+    ctx.fillStyle = '#64748b';
+    ctx.font = '600 12px "Inter", "Segoe UI", sans-serif';
+    ctx.fillText('Wavelength (nm)', padL + pw * 0.5, padT + ph + 23);
+
+    // Shaded LED emission spectrum
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(xOf(wlMin), padT + ph);
+    for (let wl = wlMin; wl <= wlMax; wl += 1) {
+      const s = ledSpectrum(wl, isNir ? 'nir' : 'uv');
+      const y = padT + ph * (1 - s * 0.88);
+      ctx.lineTo(xOf(wl), y);
+    }
+    ctx.lineTo(xOf(wlMax), padT + ph);
+    ctx.closePath();
+    ctx.fillStyle = isNir ? 'rgba(249, 115, 22, 0.24)' : 'rgba(139, 92, 246, 0.28)';
+    ctx.fill();
+    ctx.strokeStyle = isNir ? 'rgba(251, 146, 60, 0.72)' : 'rgba(167, 139, 250, 0.78)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+
+    // Helper to stroke transmission curve at angle deg
+    const strokeCurve = (deg, color, dash) => {
+      const rad = deg * Math.PI / 180;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = dash.length ? 2.2 : 2.8;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      const samples = 450;
+      for (let i = 0; i <= samples; i++) {
+        const wl = wlMin + (i / samples) * (wlMax - wlMin);
+        const t = evalFilterCurve(wl, rad, meta.id);
+        const x = xOf(wl), y = yOfT(t);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // 45° oblique AOI curve (dashed amber) + 0° normal AOI curve (solid cyan)
+    strokeCurve(45, '#f59e0b', [8, 5]);
+    strokeCurve(0, '#38bdf8', []);
+
+    // Plot border
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(padL, padT, pw, ph);
+
+    // Interactive hover crosshair
+    if (state.filterHoverWl != null && state.filterHoverWl >= wlMin && state.filterHoverWl <= wlMax) {
+      const wl = state.filterHoverWl;
+      const x = xOf(wl);
+      const t0 = evalFilterCurve(wl, 0, meta.id);
+      const t45 = evalFilterCurve(wl, Math.PI / 4, meta.id);
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + ph); ctx.stroke();
+      for (const [t, col] of [[t45, '#f59e0b'], [t0, '#38bdf8']]) {
+        ctx.fillStyle = col;
+        ctx.beginPath(); ctx.arc(x, yOfT(t), 4.5, 0, Math.PI * 2); ctx.fill();
+      }
+      if (dom.filterHover) {
+        const fmtT = v => isLog ? `OD ${(-Math.log10(Math.max(1e-6, v))).toFixed(2)}`
+          : v >= 0.01 ? `${(100 * v).toFixed(1)}%` : `${(100 * v).toExponential(1)}%`;
+        dom.filterHover.textContent = `${wl.toFixed(0)} nm · 0° ${fmtT(t0)} · 45° ${fmtT(t45)}`;
+      }
+    } else if (dom.filterHover) {
+      dom.filterHover.textContent = isLog ? 'Log OD (0–6)' : 'Hover curve';
+    }
+  }
+
   function renderFilterFacts() {
     const el = $('filter-facts');
+    const isNir = state.band === 'nir';
+    if ($('filter-switch')) $('filter-switch').hidden = isNir;
+    if ($('filter-parameters')) $('filter-parameters').hidden = isNir;
+    if (state.filterWinOpen) renderFilterPlot();
     if (!el) return;
-    const f = state.filterT, preset = getPreset(), choice = getChoice();
-    const m = preset && computeEffectiveMetrics(preset, choice, 'uv', getBeltWidthMm());
-    $('filter-switch').hidden = $('filter-parameters').hidden = state.band === 'nir';
-    if (state.band === 'nir') {
-      el.innerHTML = `<p>NIR uses no LED excitation filter (${NIR_LONGPASS.edge} nm long-pass on NIR camera).</p>`;
+    if (isNir) {
+      const n = NIR_LONGPASS;
+      el.innerHTML = `
+        <span class="filter-facts__sub">NIR Camera Objective Filter</span>
+        <span>Part</span><strong>${escHtml(n.partNumber)}</strong>
+        <span>Type</span><strong>${escHtml(n.kind)}</strong>
+        <span>Substrate</span><strong>${escHtml(n.substrate)}</strong>
+        <span>Passband</span><strong>${escHtml(n.passband)}</strong>
+        <span>Blocking</span><strong>${escHtml(n.blocking)}</strong>
+        <p class="flt-note">${escHtml(n.note)}</p>`;
       return;
     }
-    if (!f || !m) { el.innerHTML = '<span>Calculating…</span><strong></strong>'; return; }
-    const P = m.P_target_W, s = f.spec || getFilterSpec();
-    const watts = t => (P * t).toFixed(2) + ' W';
-    const alt = (f.alt || []).map(a => `<span>${escHtml(FILTER_TYPES[a.type])}${a.type === s.type ? ' •' : ''}</span>`
-      + `<strong>${(100 * a.led).toFixed(0)}% · ${watts(a.led)}</strong>`).join('');
-    const tail = nm => (100 * glassTransmission(nm)).toPrecision(2) + '%';
+    const f = state.filterT, preset = getPreset(), choice = getChoice();
+    const m = preset && computeEffectiveMetrics(preset, choice, 'uv', getBeltWidthMm());
+    const meta = getFilterMeta();
+    const t365 = evalFilterCurve(365, 0, meta.id);
+    const t400 = evalFilterCurve(400, 0, meta.id);
+    const t420 = evalFilterCurve(420, 0, meta.id);
+    const fmtPct = v => v >= 0.01 ? (100 * v).toFixed(1) + '%' : v >= 1e-4 ? (100 * v).toFixed(3) + '%' : `<${(100 * Math.max(1e-5, v)).toFixed(3)}%`;
+    const watts = t => m ? (m.P_target_W * t).toFixed(2) + ' W' : '–';
+    const altHtml = f && m ? (f.alt || []).map(a => {
+      const am = getFilterMeta(a.type);
+      const active = a.type === meta.id;
+      return `<button type="button" class="flt-cmp-btn ${active ? 'is-active' : ''}" data-pick-filter="${escHtml(a.type)}">
+        <span>${escHtml(am.name)}</span>
+        <strong>${(100 * a.led).toFixed(0)}% · ${watts(a.led)}</strong>
+      </button>`;
+    }).join('') : '';
+
     el.innerHTML = `
-      ${choice?.uv_flux_W != null ? `<span class="filter-facts__sub">365 nm · LED head</span>
-      <span>Electrical input</span><strong>${choice.P_el_W.toFixed(1)} W</strong>
-      <span>UV before optics</span><strong>${choice.uv_flux_W.toFixed(2)} W</strong>` : ''}
-      <span class="filter-facts__sub">Estimated line power</span>
-      <span>Without filter</span><strong>${watts(1)}</strong>
-      <span>${state.filter ? 'LED cover' : 'If fitted on LEDs'}</span><strong>${(100 * f.led).toFixed(0)}% · ${watts(f.led)}</strong>
-      <span>At exit instead</span><strong>${(100 * f.exit).toFixed(0)}% · ${watts(f.exit)}</strong>
-      ${P > 0 && f.U != null ? `<span>Uniformity with cover</span><strong>${(100 * f.U).toFixed(0)}%</strong>` : ''}
-      <span title="Median incidence angle at the LED cover, for rays reaching the target without a filter">Median cover angle</span><strong>${f.medianAngle.toFixed(1)}°</strong>
-      <span title="Angle where mean LED transmission falls to half the on-axis value">T at 0° / half-angle</span><strong>${(100 * f.normal).toFixed(0)}% · ${acceptanceDeg().toFixed(1)}°</strong>
-      <span class="filter-facts__sub">LED cover comparison · retained on line</span>
-      ${alt}
-      ${s.type === 'glass' ? `
-        <span class="filter-facts__sub">UG11 · normal incidence</span>
-        <span>400 nm / 410 nm</span><strong>${tail(400)} / ${tail(410)}</strong>
-        <span>420–500 nm samples</span><strong>&lt;0.001%</strong>
-        <p>1 mm uncoated glass. Strong loss at 395 nm. Check red leakage and fluorescence on the bench.</p>`
-        : `<p>Oblique rays shift the passband toward shorter wavelengths. Verify visible blocking with the coating supplier.</p>`}`;
+      <span class="filter-facts__sub">Manufacturer Specification</span>
+      <span>Vendor / Part</span><strong>${escHtml(meta.vendor)} · ${escHtml(meta.partNumber)}</strong>
+      <span>Technology</span><strong>${escHtml(meta.kind)}</strong>
+      <span>Substrate</span><strong>${escHtml(meta.substrate)}</strong>
+      <span>Passband</span><strong>${escHtml(meta.passband)}</strong>
+      <span>Blocking</span><strong>${escHtml(meta.blocking)}</strong>
+      <span>0° T at 365 / 400 / 420 nm</span><strong>${fmtPct(t365)} / ${fmtPct(t400)} / ${fmtPct(t420)}</strong>
+      <span>Index / Red leak</span><strong>${meta.mechanism === 'glass' ? `n = ${meta.nGlass}` : `n_eff = ${meta.nEff}`} · ${escHtml(meta.redLeak)}</strong>
+      ${f && m ? `
+        <span class="filter-facts__sub">Ray-Traced Impact (${escHtml(preset.short)} · ${choice.P_el_W.toFixed(0)} W)</span>
+        <span>Unfiltered line power</span><strong>${watts(1)}</strong>
+        <span>${state.filter ? 'LED cover window (active)' : 'If fitted on LEDs'}</span><strong>${(100 * f.led).toFixed(0)}% · ${watts(f.led)}</strong>
+        <span>Exit window alternative</span><strong>${(100 * f.exit).toFixed(0)}% · ${watts(f.exit)}</strong>
+        ${m.P_target_W > 0 && f.U != null ? `<span>Filtered uniformity</span><strong>${(100 * f.U).toFixed(0)}%</strong>` : ''}
+        <span>Median cover AOI / ½-angle</span><strong>${f.medianAngle.toFixed(1)}° · ${acceptanceDeg().toFixed(1)}°</strong>
+        <span class="filter-facts__sub">Catalog Comparison (LED cover · click to switch)</span>
+        ${altHtml}` : `<span class="filter-facts__sub">Ray-Traced Impact</span><span>Calculating…</span><strong></strong>`}
+      <p class="flt-note">${escHtml(meta.note)}</p>`;
+
+    for (const btn of el.querySelectorAll('[data-pick-filter]')) {
+      btn.addEventListener('click', () => {
+        const sel = $('filter-type');
+        if (sel) {
+          sel.value = btn.dataset.pickFilter;
+          sel.dispatchEvent(new Event('change'));
+        }
+      });
+    }
   }
 
   function renderStudyTab({canvasOnly = false} = {}) {
@@ -621,24 +835,38 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
       renderStudyTab();
       rankWithFilter();
     });
-    const specInputs = () => {
-      const t = $('filter-type')?.value || 'bandpass';
-      for (const el of document.querySelectorAll('[data-filter-only]')) el.hidden = !el.dataset.filterOnly.split(' ').includes(t);
-    };
     const onSpec = () => {
-      setFilterSpec({type: $('filter-type').value, t0: Number($('filter-t0').value) / 100,
-        fwhm: Number($('filter-fwhm').value), spEdge: Number($('filter-edge').value)});
-      const s = getFilterSpec();
-      $('filter-t0').value = String(Math.round(100 * s.t0)); $('filter-fwhm').value = String(s.fwhm); $('filter-edge').value = String(s.spEdge);
-      specInputs();
+      setFilterSpec({ type: $('filter-type')?.value });
       state.filterT = null; state._weight = null; state.filterRank.clear();
       applyFilter3D();
       sync3DScene();
       renderStudyTab();
       rankWithFilter();
     };
-    for (const id of ['filter-type', 'filter-t0', 'filter-fwhm', 'filter-edge']) $(id)?.addEventListener('change', onSpec);
-    specInputs();
+    $('filter-type')?.addEventListener('change', onSpec);
+    dom.filterBtn?.addEventListener('click', () => setFilterWindowOpen(!state.filterWinOpen));
+    $('btn-flt-win-close')?.addEventListener('click', () => setFilterWindowOpen(false));
+    dom.filterScaleBtn?.addEventListener('click', () => {
+      state.filterPlotLog = !state.filterPlotLog;
+      renderFilterPlot();
+    });
+    if (dom.filterCanvas) {
+      dom.filterCanvas.addEventListener('mousemove', e => {
+        const rect = dom.filterCanvas.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const px = ((e.clientX - rect.left) / rect.width) * 760;
+        const padL = 62, padR = 18, pw = 760 - padL - padR;
+        const u = (px - padL) / pw;
+        const isNir = state.band === 'nir';
+        const wlMin = isNir ? 400 : 300, wlMax = isNir ? 1100 : 750;
+        state.filterHoverWl = (u >= 0 && u <= 1) ? wlMin + u * (wlMax - wlMin) : null;
+        renderFilterPlot();
+      });
+      dom.filterCanvas.addEventListener('mouseleave', () => {
+        state.filterHoverWl = null;
+        renderFilterPlot();
+      });
+    }
 
     const bindToggle = (el, key) => {
       if (!el) return;
