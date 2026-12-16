@@ -1478,6 +1478,11 @@ function setRayTracingDrawerOpen(open) {
 }
 
 async function checkCyclesHealth() {
+  // Published Pages and file:// copies have no local Blender bridge.
+  if (location.protocol === 'file:' || location.hostname.endsWith('.github.io')) {
+    setCyclesBackendState(false, null);
+    return;
+  }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 2500);
   try {
@@ -1502,7 +1507,7 @@ function setCyclesBackendState(available, version) {
   if (available) {
     if (dom.backendStatusBadge) {
       dom.backendStatusBadge.className = 'status-led is-cycles';
-      dom.backendStatusBadge.title = `WebGL2 60 fps · Blender ${version} Cycles Ready`;
+      dom.backendStatusBadge.title = `WebGL2 · Blender ${version} Cycles Ready`;
     }
     if (dom.backendStatusText) dom.backendStatusText.textContent = `Cycles ${version} Ready`;
     if (dom.rtModeCaption) dom.rtModeCaption.textContent = `Blender ${version} Cycles CPU connected`;
@@ -1511,7 +1516,7 @@ function setCyclesBackendState(available, version) {
   } else {
     if (dom.backendStatusBadge) {
       dom.backendStatusBadge.className = 'status-led is-static';
-      dom.backendStatusBadge.title = 'WebGL2 60 fps · Static Mode (live Cycles renders need the local server)';
+      dom.backendStatusBadge.title = 'WebGL2 · Static Mode (live Cycles renders need the local server)';
     }
     if (dom.backendStatusText) dom.backendStatusText.textContent = 'Static Mode';
     if (dom.rtModeCaption) dom.rtModeCaption.textContent = 'Live Cycles renders need the local server (launch.bat)';
