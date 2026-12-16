@@ -88,7 +88,7 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
     ]});
     const sp = d.station_spacing_mm;
     g.push({id: 'line', name: 'Line, belt & stations', view: [.55, -.25, 1], dims: [
-      {name: 'Imaging line length (slit on the flour)', tag: 'Line', value: m.fov_x_mm, a: [-m.fov_x_mm / 2, y0, .5], b: [m.fov_x_mm / 2, y0, .5], dir: [0, 1, 0], off: 24, color: COLORS[2]},
+      {name: 'Imaging line width on flour', tag: 'Line', value: m.fov_x_mm, a: [-m.fov_x_mm / 2, y0, .5], b: [m.fov_x_mm / 2, y0, .5], dir: [0, 1, 0], off: 24, color: COLORS[2]},
       {name: 'Belt width', tag: 'Belt', value: m.belt_width_mm, a: [-m.belt_width_mm / 2, y0 - 40, -fl], b: [m.belt_width_mm / 2, y0 - 40, -fl], dir: [0, -1, 0], off: 8, color: COLORS[2]},
       {name: 'Station spacing VIS → NIR (optical axes)', tag: 'Spacing', value: sp, a: [0, y0, H + A + k.height_mm * .5], b: [0, y0 + sp, H + A + k.height_mm * .5], dir: [1, 0, 0], off: k.depth_x_mm / 2 + 22, color: COLORS[2]},
     ]});
@@ -223,7 +223,7 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
         <button class="btn-outline btn-xs" type="button" data-dims-copy>Copy table</button>
         <button class="btn-outline btn-xs" type="button" data-dims-csv>CSV</button>
       </div>
-      <p class="dims-note">Design estimates in mm, world frame: X across the belt, Y downstream, Z up from the mean flour under the VIS station. Exact from the parametric build or measured on the visible 3D parts; confirm on the final CAD.</p>`;
+      <p class="dims-note">mm · origin on flour under VIS</p>`;
   }
 
   function push() {

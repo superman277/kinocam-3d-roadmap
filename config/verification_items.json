@@ -2,12 +2,12 @@
   "schema_version": "1.1",
   "project": "KinoCam Hyperspectral 3D Roadmap",
   "sheet_url": "https://docs.google.com/spreadsheets/d/1OKvaHnzRDPgl_QShqen0bXhV_-IW65CeumdWnQP373c/edit",
-  "updated": "2026-12-15",
+  "updated": "2026-12-16",
   "phases": {
     "phase1": {
       "label": "Phase 1",
       "target": "Mid-February",
-      "summary": "Dual inline KinoCam VIS (365 nm -> 400–720 nm) & NIR (~980 nm), client 16 mm f/4 front objectives, 2× T-Light (20 W max each), zero-airflow cooling, PC Indus. calibrated hypercube."
+      "summary": "Dual inline KinoCam VIS (365 nm -> 400–720 nm) & NIR (~980 nm), client 16 mm front objectives, 2× T-Light (20 W max each), zero-airflow cooling, PC Indus. calibrated hypercube."
     },
     "phase2": {
       "label": "Phase 2",
@@ -27,15 +27,15 @@
       "category": "Cameras",
       "item": "VIS & NIR Cameras (KinoCam)",
       "status": "Phase 1 (Mid-Feb)",
-      "specification": "We provide two inline cameras — one VIS and one NIR (KinoCam, USB 3.0, crop-dependent frame rate), without front objectives. Adjustable height 20–40 cm above belt.",
-      "notes": "Internal camera/optics setup will be finalized during our radiometric tests."
+      "specification": "We provide two inline hyperspectral cameras — one VIS and one NIR (KinoCam), without front objectives. Adjustable height 20–40 cm above belt.",
+      "notes": "Camera optical setup will be finalized during our radiometric tests."
     },
     {
       "id": "1.2",
       "category": "Optics",
       "item": "Front Objectives (16 mm, VIS & NIR)",
       "status": "Phase 1 (Mid-Feb)",
-      "specification": "Client provides the two 16 mm front objectives (one VIS, one NIR), operating at f/4 (limited by Ø5 mm grating) in front of the 3 mm × 50 µm slit.",
+      "specification": "Client provides the two 16 mm C-mount front objectives (one VIS, one NIR).",
       "notes": "References will be sent by email shortly."
     },
     {
@@ -83,7 +83,7 @@
       "category": "Geometry",
       "item": "Field of View (FOV) & Belt Width",
       "status": "Phase 1 (Mid-Feb)",
-      "specification": "Required FOV across the belt is 4 to 5 cm (with 16 mm lens and 3 mm slit: 4.0 cm at 23 cm height, 5.0 cm at 28.3 cm height).",
+      "specification": "Required field of view across the belt is 4 to 5 cm (full 4 cm coverage at 23.0 cm height, 5 cm coverage at 28.3 cm height with 16 mm objectives).",
       "notes": ""
     },
     {
@@ -99,7 +99,7 @@
       "category": "Imaging",
       "item": "Spatial Resolution (X & Y)",
       "status": "Current Plan",
-      "specification": "Originally targeted 4–5 cm / 8 (~5–6 mm from the 8-collimator concept). With the camera, one axis depends on pixels & magnification and the other on exposure time (at fixed slit size).",
+      "specification": "Originally targeted 4–5 cm / 8 (~5–6 mm from the 8-collimator concept). Spatial resolution across the belt is set by working height, and along the belt by conveyor speed and exposure time.",
       "notes": "Please confirm the spatial resolution you actually need along both axes."
     },
     {

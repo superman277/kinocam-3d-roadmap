@@ -71,9 +71,8 @@ export function createScanPreview(library, getMetrics) {
     byId('scan-dy').textContent=fmt(pitch);
     byId('scan-fovx').textContent=fmt(fov);
     byId('scan-fovy').textContent=fmt(height);
-    byId('scan-caption').textContent='960 columns · '+(1/m.period_s/(single?4:1)).toFixed(2)+' lines/s · '+fmt(m.dy_eff_mm)+
-      ' footprint. Y shows the displayed scan length. '+(gap>0?'Red marks unsampled areas. ':'')+
-      'Geometry only, without spectral response or lens aberrations.';
+    byId('scan-caption').textContent=(1/m.period_s/(single?4:1)).toFixed(1)+' lines/s · '+fmt(m.dy_eff_mm)+
+      ' footprint'+(gap>0?' · red = unsampled':'');
   }
   function update(){if(!panel.hidden && !frame)frame=requestAnimationFrame(paint);}
   function show(on) {

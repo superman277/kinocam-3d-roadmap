@@ -31,20 +31,20 @@ export function renderPcPanel(el, m, d, spatialPx) {
   const ramRec = Math.max(32, 2 * q.ramMinGB);
   el.innerHTML = `
     <div class="pcp-head">
-      <div><h3>Industrial PC</h3><p>2 × KinoCam (USB 3.0 · crop ${q.roi.join(' × ')} px, ${q.bits}-bit) · live hypercube · client feed</p></div>
-      <span class="pcp-live"><i></i>Live · ${q.fps.toFixed(2)} fps · ${(m.speed_mm_s / 10).toFixed(1)} cm/s</span>
+      <div><h3>Industrial PC</h3><p>2 × KinoCam (USB 3.0) · live hypercube · client feed</p></div>
+      <span class="pcp-live"><i></i>Live · ${q.fps.toFixed(1)} fps · ${(m.speed_mm_s / 10).toFixed(1)} cm/s</span>
     </div>
 
     <h4 class="pcp-sec">Current usage</h4>
     <div class="pcp-meters">
       ${meter('USB 3.0 · per camera', q.perCam, 'MB/s', CAP.usb3, 'one controller',
-        {note: `${q.perCamDesign.toFixed(0)} MB/s at ${q.design} fps crop limit`})}
-      ${meter('Both cameras into the PC', q.total, 'MB/s', 2 * CAP.usb3, 'two controllers', {note: `Packed ${q.bits}-bit · before binning`})}
-      ${meter('Cube engine (GPU)', q.gflops, 'GFLOP/s', CAP.gpu, 'an RTX A2000-class GPU', {note: 'dark, flat, smile / keystone remap, binning'})}
+        {note: `${q.perCamDesign.toFixed(0)} MB/s peak`})}
+      ${meter('Both cameras into the PC', q.total, 'MB/s', 2 * CAP.usb3, 'two controllers', {note: 'Dedicated USB 3.0 links'})}
+      ${meter('Cube engine (GPU)', q.gflops, 'GFLOP/s', CAP.gpu, 'RTX A2000-class GPU', {note: 'real-time calibration & cube build'})}
       ${meter('Recording to disk', q.storageMBs, 'MB/s', CAP.nvme, 'NVMe Gen4 sustained', {note: `2 TB full in ${q.recordMin.toFixed(0)} min`})}
       ${meter('Cube lines to the client', q.cube, 'MB/s', q.cube > CAP.up25 * .85 ? CAP.up10 : CAP.up25, q.cube > CAP.up25 * .85 ? '10 GbE' : '2.5 GbE',
-        {note: `${q.spatialPx} px × ${q.bands} bands, 16-bit`})}
-      ${meter('Memory in use', q.ramMinGB, 'GB', ramRec, ramRec + ' GB recommended', {note: `ring buffers + ${q.delay.toFixed(1)} s VIS → NIR line buffer`})}
+        {note: 'Calibrated hypercube stream'})}
+      ${meter('Memory in use', q.ramMinGB, 'GB', ramRec, ramRec + ' GB recommended', {note: `ring buffers + ${q.delay.toFixed(1)} s VIS → NIR buffer`})}
     </div>
 
     <h4 class="pcp-sec">Required specification</h4>
@@ -57,12 +57,5 @@ export function renderPcPanel(el, m, d, spatialPx) {
       <div><span>Client network</span><strong>${q.cube > CAP.up25 * .85 ? '10' : '2.5'} GbE</strong><em>cube stream ${q.cube.toFixed(0)} MB/s</em></div>
       <div><span>I/O</span><strong>Encoder in · 2 trigger out</strong><em>isolated DIO, 24 VDC</em></div>
       <div><span>Housing</span><strong>Fanless, sealed</strong><em>flour dust, 0–50 °C</em></div>
-    </div>
-
-    <h4 class="pcp-sec">Acquisition assumptions</h4>
-    <div class="pcp-answer">
-      <p>Each station sends ${q.spatialPx} spatial columns × ${q.roi[1]} spectral rows over USB 3.0. No dedicated frame grabber is required. Four-row software binning produces ${q.bands} spectral samples per column.</p>
-      <p>Crop ceiling ${q.design} fps · exposure ${m.exp_ms} ms · active rate ${q.fps.toFixed(2)} fps. Verify spectral coverage, row timing and two-stream throughput before sizing the host.</p>
-    </div>
-    <p class="pcp-muted">Estimates from the current speed, exposure and frame rate. Capacities are practical payload rates.</p>`;
+    </div>`;
 }

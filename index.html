@@ -89,7 +89,7 @@
             <button type="button" class="tb-menu__item" data-cam-preset="front">Front Optics</button>
             <button type="button" class="tb-menu__item" data-cam-preset="camera">KinoCam Detail</button>
             <button type="button" class="tb-menu__item" data-cam-preset="power">T-Light &amp; Sync</button>
-            <button type="button" class="tb-menu__item" data-cam-preset="belt">Belt Δy Cutaway</button>
+            <button type="button" class="tb-menu__item adv-only" data-cam-preset="belt">Belt Δy Cutaway</button>
             <button type="button" class="tb-menu__item" data-cam-preset="led">Illuminator Close-Up</button>
             <button type="button" class="tb-menu__item" data-cam-preset="top">Top Plan</button>
             <button type="button" class="tb-menu__item" data-cam-preset="screen">PC Screen (live image)</button>
@@ -102,8 +102,8 @@
           </div>
         </details>
 
-        <details id="menu-pc" class="tb-menu">
-          <summary class="tb-btn" title="Industrial PC: required specification, live usage, frame grabber">
+        <details id="menu-pc" class="tb-menu adv-only">
+          <summary class="tb-btn" title="Industrial PC specification and live load">
             <span>Computer</span>
             <svg class="tb-caret" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
               <path d="M3 4.5L6 7.5L9 4.5"/>
@@ -115,29 +115,29 @@
         </details>
 
         <details id="menu-report" class="tb-menu">
-          <summary class="tb-btn" title="Export every dimension, flux and heat estimate">
+          <summary class="tb-btn" title="Export PDF or Excel">
             <span>Report</span>
             <svg class="tb-caret" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
               <path d="M3 4.5L6 7.5L9 4.5"/>
             </svg>
           </summary>
           <div class="tb-menu__pop tb-menu__pop--report" role="menu">
-            <div class="tb-menu__group">Full export · every tab</div>
-            <button id="btn-report-pdf" type="button" class="tb-menu__item">Full report · PDF (dimensions, flux, heat, PC)</button>
-            <button id="btn-report-xlsx" type="button" class="tb-menu__item">Full report · Excel</button>
-            <div class="tb-menu__divider"></div>
-            <div class="tb-menu__group">Dimensions only · rough</div>
-            <button id="btn-dims-pdf" type="button" class="tb-menu__item">Camera, LED head, heatsink · PDF</button>
-            <button id="btn-dims-xlsx" type="button" class="tb-menu__item">Camera, LED head, heatsink · Excel</button>
-            <p class="tb-menu__note">All values are estimates from simulation and the parametric model, not final values.</p>
+            <div class="tb-menu__group adv-only">Full engineering export</div>
+            <button id="btn-report-pdf" type="button" class="tb-menu__item adv-only">Full report · PDF (dims, flux, heat, PC)</button>
+            <button id="btn-report-xlsx" type="button" class="tb-menu__item adv-only">Full report · Excel</button>
+            <div class="tb-menu__divider adv-only"></div>
+            <div class="tb-menu__group">Dimensions · rough envelope</div>
+            <button id="btn-dims-pdf" type="button" class="tb-menu__item">Dimensions · PDF</button>
+            <button id="btn-dims-xlsx" type="button" class="tb-menu__item">Dimensions · Excel</button>
+            <p class="tb-menu__note">Design estimates only.</p>
             <p id="report-status" class="tb-menu__note"></p>
           </div>
         </details>
 
         <span class="topbar__sep" aria-hidden="true"></span>
 
-        <!-- Global Advanced Mode Toggle (OFF by default — hides optical-engineering jargon!) -->
-        <label class="adv-toggle" title="Show optical-engineering controls (exposure, FPS, slit metrology, Cycles path-tracer)">
+        <!-- Global Advanced Mode Toggle (OFF by default — client view vs. engineering view) -->
+        <label class="adv-toggle" title="Show optical and thermal engineering controls">
           <input id="chk-advanced-mode" type="checkbox">
           <span class="adv-toggle__track" aria-hidden="true"></span>
           <span class="adv-toggle__label">Advanced</span>
@@ -259,7 +259,7 @@
                     <div class="ctrl__row">
                       <label class="ctrl__label" for="sp-height">Camera Height</label>
                       <div class="num-wrap">
-                        <input id="sp-height" class="num-input" type="number" min="20" max="40" step="0.1" value="23.0">
+                        <input id="sp-height" class="num-input" type="number" lang="en" min="20" max="40" step="0.1" value="23.0">
                         <span class="num-unit">cm</span>
                       </div>
                     </div>
@@ -272,13 +272,12 @@
                     </div>
                   </div>
                   <div class="ctrl__row frame-row">
-                    <span class="ctrl__label" title="Aluminium posts, rails, Z slide, camera arms and plates, LED hangers: a suggestion only. Hidden by default so the mounting can be designed freely around the cameras and LED heads.">Suggested mounting frame</span>
+                    <span class="ctrl__label" title="Optional example mounting frame around cameras and LED heads">Suggested mounting frame</span>
                     <label class="adv-toggle adv-toggle--compact">
-                      <input id="chk-frame" type="checkbox">
+                      <input id="chk-frame" type="checkbox" aria-label="Suggested mounting frame">
                       <span class="adv-toggle__track"></span>
                     </label>
                   </div>
-                  <p class="hs-note" id="frame-note">Hidden: the cameras and LED heads are shown at their working positions; the mounting is yours to design.</p>
                 </div>
               </details>
 
@@ -348,7 +347,7 @@
                     <div class="ctrl__row">
                       <label class="ctrl__label" for="sp-speed">Exact Speed</label>
                       <div class="num-wrap">
-                        <input id="sp-speed" class="num-input" type="number" min="0.01" max="50000" step="any" value="30.00">
+                        <input id="sp-speed" class="num-input" type="number" lang="en" min="0.01" max="50000" step="any" value="30.00">
                         <span class="num-unit">mm/s</span>
                       </div>
                     </div>
@@ -358,16 +357,16 @@
               <details class="fold" open>
                 <summary class="fold__head"><span>Line scan</span></summary>
                 <div class="fold__body">
-                  <div class="kv-row"><span>Travel during exposure</span><strong class="motion-dy" id="motion-dy"></strong></div>
-                  <div class="kv-row"><span>Δx on belt · 960 px</span><strong class="mono-val" id="motion-dx"></strong></div>
-                  <div class="kv-row"><span>Line pitch</span><strong class="mono-val" id="motion-pitch"></strong></div>
-                  <div class="kv-row"><span id="motion-gap"></span><strong class="mono-val" id="motion-fps"></strong></div>
+                  <div class="kv-row"><span>Travel per frame</span><strong class="motion-dy" id="motion-dy"></strong></div>
+                  <div class="kv-row adv-only"><span>Across-belt pitch (Δx)</span><strong class="mono-val" id="motion-dx"></strong></div>
+                  <div class="kv-row adv-only"><span>Line pitch</span><strong class="mono-val" id="motion-pitch"></strong></div>
+                  <div class="kv-row adv-only"><span id="motion-gap"></span><strong class="mono-val" id="motion-fps"></strong></div>
                   <div class="motion-views">
-                    <button class="btn-outline" type="button" id="motion-focus">Δy cutaway</button>
+                    <button class="btn-outline" type="button" id="motion-focus">Line close-up</button>
                     <button class="btn-outline" type="button" id="motion-reset">Full rig</button>
                   </div>
-                  <button type="button" class="btn-outline scan-toggle" id="scan-toggle" aria-controls="scan-preview" aria-expanded="false">Open scan preview ↗</button>
-                  <label class="motion-option" title="When the view is on the belt, the LED head, or zoomed in on the line: the line view refits to the new Δy. Elsewhere (PC screen, overview) the view stays."><input id="motion-auto" type="checkbox" checked> Follow Δy in the line view on speed change</label>
+                  <button type="button" class="btn-outline scan-toggle adv-only" id="scan-toggle" aria-controls="scan-preview" aria-expanded="false">Open scan preview ↗</button>
+                  <label class="motion-option adv-only" title="Refit the line view when belt speed changes"><input id="motion-auto" type="checkbox" checked> Follow Δy on speed change</label>
                   <div class="ctrl adv-only">
                     <label class="ctrl__row" for="flour-sigma" title="Total top-to-bottom height difference of the flour surface">Flour height (peak-to-valley) <output id="sigma-value">5.0 mm</output></label>
                     <input type="range" class="slider" id="flour-sigma" min="0" max="5" step="0.1" value="5">
@@ -382,7 +381,7 @@
                     <div class="ctrl__row">
                       <label class="ctrl__label" for="sp-exp">Exposure (t<sub>exp</sub>)</label>
                       <div class="num-wrap">
-                        <input id="sp-exp" class="num-input" type="number" min="0.05" max="500" step="any" value="10.000">
+                        <input id="sp-exp" class="num-input" type="number" lang="en" min="0.05" max="500" step="any" value="10.000">
                         <span class="num-unit">ms</span>
                       </div>
                     </div>
@@ -398,16 +397,15 @@
                     <div class="ctrl__row">
                       <label class="ctrl__label" for="sp-fps">FPS cap · 0 = auto</label>
                       <div class="num-wrap">
-                        <input id="sp-fps" class="num-input" type="number" min="0" max="10000" step="any" value="0">
+                        <input id="sp-fps" class="num-input" type="number" lang="en" min="0" max="10000" step="any" value="0">
                         <span class="num-unit">fps</span>
                       </div>
                     </div>
                     <div class="ctrl__row">
-                      <label class="ctrl__label" for="spectral-rows">Spectral crop</label>
-                      <select id="spectral-rows" class="sel sel--sm" aria-label="Spectral crop for both stations"></select>
+                      <label class="ctrl__label" for="spectral-rows">Spectral mode</label>
+                      <select id="spectral-rows" class="sel sel--sm" aria-label="Spectral mode for both stations"></select>
                     </div>
                     <div class="scan-info" id="crop-timing"></div>
-                    <small class="scan-hint">VIS + NIR · USB 3.0 · packed 12-bit. Rate estimates use calibrated crop points and ≈0.5 ms overhead. Check spectral coverage and timing on hardware.</small>
                   </div>
                 </div>
               </details>
@@ -455,7 +453,7 @@
                 <div class="fold__body">
                   <div class="metro-row">
                     <div class="metro-row__top"><span>Δx · across belt</span><strong id="data-dx" class="mono-val"></strong></div>
-                    <div class="metro-row__sub">960 samples · 3.125 µm at the slit</div>
+                    <div class="metro-row__sub">Across-belt pixel pitch</div>
                   </div>
                   <div id="tile-dy" class="metro-row" data-state="ok">
                     <div class="metro-row__top">
@@ -467,10 +465,10 @@
 
                   <div id="tile-slit" class="metro-row" data-state="warn">
                     <div class="metro-row__top">
-                      <span>16 mm Slit FOV<sub>X</sub></span>
+                      <span>Field of View (FOV<sub>X</sub>)</span>
                       <strong id="tile-slit-val" class="mono-val">34.5 mm</strong>
                     </div>
-                    <div id="tile-slit-sub" class="metro-row__sub">Δy_slit 0.575 mm</div>
+                    <div id="tile-slit-sub" class="metro-row__sub">Belt coverage</div>
                   </div>
 
                   <div id="tile-fps" class="metro-row" data-state="ok">
@@ -524,21 +522,19 @@
                     <input id="inp-target-image" type="file" accept="image/*" hidden>
                     <span id="target-image-name" class="mono-muted">built-in sample</span>
                   </div>
+                  <button id="btn-face-screen" class="btn-outline btn-xs btn-block" type="button">Face the PC screen</button>
                 </div>
               </details>
-              <details class="fold" open>
+              <details class="fold adv-only" open>
                 <summary class="fold__head"><span>Spatial sampling</span></summary>
                 <div class="fold__body">
                   <div class="res-facts">
-                    <span>Across the slit</span><strong>960 px</strong>
-                    <span>Δx at slit · fixed</span><strong>3.125 µm</strong>
-                    <span>Δx (pixel pitch on the belt)</span><strong id="res-dx">–</strong>
-                    <span>Δy (line pitch, belt travel per frame)</span><strong id="res-dy">–</strong>
-                    <span title="Two samples per period (Nyquist): the finest pattern that can be sampled, not a guaranteed resolved detail">Sampling limit (period = 2 × pitch)</span><strong id="res-bar">–</strong>
-                    <span title="Slit width on the belt plus the travel during the exposure: what blurs detail along the belt. A pattern near this size shows little contrast.">Footprint along the belt (slit + motion)</span><strong id="res-foot">–</strong>
-                    <span>Line length · frame rate</span><strong id="res-line">–</strong>
+                    <span>Across-belt pitch (Δx)</span><strong id="res-dx">–</strong>
+                    <span>Line pitch (Δy)</span><strong id="res-dy">–</strong>
+                    <span title="Nyquist sampling period (2 × pitch)">Sampling limit</span><strong id="res-bar">–</strong>
+                    <span title="Total optical + motion footprint along the belt">Along-belt footprint</span><strong id="res-foot">–</strong>
+                    <span>Line width · rate</span><strong id="res-line">–</strong>
                   </div>
-                  <button id="btn-face-screen" class="btn-outline btn-xs" type="button">Face the PC screen</button>
                 </div>
               </details>
             </div>
@@ -604,7 +600,7 @@
                     <div class="ctrl__row">
                       <span class="ctrl__label">Denoiser (OIDN)</span>
                       <label class="adv-toggle adv-toggle--compact">
-                        <input id="rt-denoise" type="checkbox" checked>
+                        <input id="rt-denoise" type="checkbox" checked aria-label="Denoiser OIDN">
                         <span class="adv-toggle__track"></span>
                       </label>
                     </div>
@@ -748,7 +744,7 @@
               </svg>
               <span>Rays</span>
             </button>
-            <button class="rail-btn" type="button" data-lab-drawer="dims" title="Illuminator dimensions" aria-pressed="false">
+            <button class="rail-btn adv-only" type="button" data-lab-drawer="dims" title="Illuminator dimensions" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
                 <path d="M3 6v8M17 6v8M3 10h14"/>
                 <path d="M5.5 8L3 10l2.5 2M14.5 8L17 10l-2.5 2"/>
@@ -792,23 +788,23 @@
                 <h3 id="study-design-title">Elliptical reflectors (UV aluminium sheet)</h3>
               </div>
               <section id="study-kpis" class="lab-kpis"></section>
-              <div class="lab-plane" id="lab-plane">Mean flour plane · Z = 0 mm</div>
-              <div id="lab-phase-note" class="lab-plane adv-only" hidden>UV estimates use the 365 nm line. Verify pulse overlap and filter transmission for each wavelength.</div>
+              <div class="lab-plane adv-only" id="lab-plane"></div>
+              <div id="lab-phase-note" class="lab-plane adv-only" hidden>Phase 2 · UV estimates use 365 nm.</div>
 
               <details class="fold" open>
-                <summary class="fold__head"><span>Optical design</span><span class="mono-muted" id="lab-rank-title">UV in target</span></summary>
+                <summary class="fold__head"><span>Optical design</span><span class="mono-muted" id="lab-rank-title">UV output</span></summary>
                 <div class="fold__body">
                   <div id="study-compare-bars" class="bar-list" role="listbox" aria-label="Optical design"></div>
                 </div>
               </details>
 
               <details class="fold adv-only" open>
-                <summary class="fold__head"><span>Excitation filter</span><span class="mono-muted">advanced</span></summary>
+                <summary class="fold__head"><span>Excitation filter</span></summary>
                 <div class="fold__body">
                   <div class="ctrl__row">
-                    <span class="ctrl__label" title="A cover window on each LED row: cuts the LED's visible tail that would add to the flour fluorescence">Excitation filter on the LEDs</span>
+                    <span class="ctrl__label" title="Cover window on each UV LED row cutting visible leakage">Excitation filter on the LEDs</span>
                     <label class="adv-toggle adv-toggle--compact">
-                      <input id="chk-exc-filter" type="checkbox" checked>
+                      <input id="chk-exc-filter" type="checkbox" checked aria-label="Excitation filter on the LEDs">
                       <span class="adv-toggle__track"></span>
                     </label>
                   </div>
@@ -833,24 +829,23 @@
                 <summary class="fold__head"><span>Show</span></summary>
                 <div class="fold__body">
                   <div class="chip-grid">
-                    <label class="chip-chk"><input id="chk-led-rays" type="checkbox" checked><span id="led-draw-label">Beam</span></label>
+                    <label class="chip-chk"><input id="chk-led-rays" type="checkbox" checked><span id="led-draw-label">Light</span></label>
                     <label class="chip-chk adv-only" title="Include rays landing outside the 4 mm line and rays lost in the housing"><input id="chk-led-miss" type="checkbox" checked><span>Spill</span></label>
                     <label class="chip-chk"><input id="chk-led-irr" type="checkbox" checked><span>Heatmap</span></label>
                     <label class="chip-chk adv-only"><input id="chk-led-ko" type="checkbox"><span>Keep-Out</span></label>
                     <label class="chip-chk"><input id="chk-led-hs" type="checkbox" checked><span>Heatsinks</span></label>
                   </div>
                   <div class="ctrl__row">
-                    <span class="ctrl__label" title="Continuous boundary of the traced light reaching the target. Turn off to inspect individual rays.">Beam envelope</span>
+                    <span class="ctrl__label" title="Smooth light-density display; turn off to inspect individual rays">Ray density</span>
                     <label class="adv-toggle adv-toggle--compact">
-                      <input id="chk-led-smooth" type="checkbox" checked>
+                      <input id="chk-led-smooth" type="checkbox" checked aria-label="Ray density">
                       <span class="adv-toggle__track"></span>
                     </label>
                   </div>
                 </div>
               </details>
-              <details class="fold" open>
+              <details class="fold adv-only" open>
                 <summary class="fold__head"><span>Ray sample</span><span id="ray-source" class="mono-muted"></span></summary>
-                <small class="scan-hint" id="envelope-hint">Turn off Envelope to inspect individual rays. The map uses the full trace.</small>
                 <div class="fold__body">
                   <div class="ctrl">
                     <div class="ctrl__row">
@@ -887,9 +882,8 @@
                 </div>
               </details>
               <details class="fold">
-                <summary class="fold__head"><span>Heatsink sizing study</span><span class="mono-muted">reference study</span></summary>
+                <summary class="fold__head"><span>Heatsink sizing study</span><span class="mono-muted">reference</span></summary>
                 <div class="fold__body">
-                  <p class="hs-note">Original uv_line_sim heatsink study (separate inputs: 40 W, lumped model). The current holders and cooling are solved in the Thermal tab.</p>
                   <div class="tbl-wrap">
                     <table class="leica-tbl">
                       <thead><tr><th>Cooling</th><th>Board</th><th class="num">R<sub>sa</sub></th><th class="num">T<sub>j</sub></th><th class="num">Flux</th><th class="num">Mass</th></tr></thead>
@@ -910,9 +904,8 @@
                 </div>
               </details>
               <details class="fold">
-                <summary class="fold__head"><span>16 mm f/4 clearance &amp; sensitivity</span><span class="mono-muted">reference study</span></summary>
+                <summary class="fold__head"><span>Camera clearance &amp; sensitivity</span><span class="mono-muted">reference</span></summary>
                 <div class="fold__body stack-sm">
-                  <p class="hs-note">Original uv_line_sim sensitivity study at its own source power, line width and clearance (not the current case). The current line power is in the Optics drawer.</p>
                   <div id="study-keepout-box" class="ko-box"></div>
                   <div class="tbl-wrap">
                     <table class="leica-tbl">
@@ -929,15 +922,16 @@
         <section class="lab-stage-col" aria-label="Ray-traced 3D lighting viewport">
           <div class="lab-toolbar">
             <div class="lab-toolbar__group">
-              <label class="chip-chk" title="Continuous light field instead of discrete rays"><input id="chk-led-smooth-quick" type="checkbox" checked><span>Envelope</span></label>
+              <label class="chip-chk" title="Show the relative density of the recorded 3D paths"><input id="chk-led-smooth-quick" type="checkbox" checked><span>Ray density</span></label>
               <button id="btn-open-thermal" class="chip-chk chip-link" type="button" title="Heat propagation and holder design: Thermal tab">Thermal ↗</button>
             </div>
             <div class="lab-toolbar__group">
               <button id="btn-lab-closeup" class="btn-outline btn-xs is-active" type="button">Close-Up</button>
+              <button id="btn-lab-end" class="btn-outline btn-xs adv-only" type="button" title="Look along the LED rows to inspect focusing and spill">End View</button>
               <button id="btn-lab-overview" class="btn-outline btn-xs" type="button">Full Rig</button>
               <button id="btn-led-upload" class="btn-outline btn-xs adv-only" type="button" title="Swap custom LED bar .glb">Load .glb</button>
               <input id="inp-led-glb" type="file" accept=".glb,.gltf" hidden>
-              <button id="btn-lab-cycles" class="btn-primary btn-xs adv-only" type="button" title="Render the hardware and irradiance map in Cycles. The beam envelope and filter plate are interactive overlays only.">Cycles RT</button>
+              <button id="btn-lab-cycles" class="btn-primary btn-xs adv-only" type="button" title="Render the hardware and irradiance map in Cycles">Cycles RT</button>
             </div>
           </div>
           <!-- The live Three.js host is re-parented here in the Lighting Lab. -->
@@ -995,14 +989,14 @@
               </svg>
               <span>Holder</span>
             </button>
-            <button class="rail-btn" type="button" data-th-drawer="compare" title="Compare all designs: junction temperature against size" aria-pressed="false">
+            <button class="rail-btn adv-only" type="button" data-th-drawer="compare" title="Compare all designs" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
                 <path d="M3 17V3M3 17h14"/>
                 <circle cx="7" cy="12" r="1.3"/><circle cx="11" cy="8" r="1.3"/><circle cx="15" cy="6" r="1.3"/>
               </svg>
               <span>Compare</span>
             </button>
-            <button class="rail-btn" type="button" data-th-drawer="dims" title="Holder dimensions" aria-pressed="false">
+            <button class="rail-btn adv-only" type="button" data-th-drawer="dims" title="Holder dimensions" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
                 <path d="M3 6v8M17 6v8M3 10h14"/>
                 <path d="M5.5 8L3 10l2.5 2M14.5 8L17 10l-2.5 2"/>
@@ -1044,9 +1038,9 @@
                     <button id="btn-th-play" class="btn-outline btn-xs" type="button">▶ Play</button>
                     <button id="btn-th-reset" class="btn-outline btn-xs" type="button" title="Back to switch-on (t = 0)">⟲ t = 0</button>
                     <div class="seg" role="group" aria-label="Playback speed">
-                      <button class="seg__btn" type="button" data-th-speed="15">×15</button>
-                      <button class="seg__btn is-active" type="button" data-th-speed="60">×60</button>
-                      <button class="seg__btn" type="button" data-th-speed="240">×240</button>
+                      <button class="seg__btn" type="button" data-th-speed="15" aria-pressed="false">×15</button>
+                      <button class="seg__btn is-active" type="button" data-th-speed="60" aria-pressed="true">×60</button>
+                      <button class="seg__btn" type="button" data-th-speed="240" aria-pressed="false">×240</button>
                     </div>
                   </div>
                 </div>
@@ -1056,27 +1050,27 @@
                 <div class="fold__body">
                   <input id="th-power" class="slider" type="range" min="0" max="40" step="1" value="20" aria-label="Electrical power per LED head">
                   <div class="scale-row"><span>0 W</span><span>20 W · 1 T-Light</span><span>40 W</span></div>
-                  <div class="kv-row"><span>Heat into the head</span><strong id="th-heat-val" class="mono-val">–</strong></div>
-                  <div class="ctrl__row">
+                  <div class="kv-row adv-only"><span>Heat into the head</span><strong id="th-heat-val" class="mono-val">–</strong></div>
+                  <div class="ctrl__row adv-only">
                     <label class="ctrl__label" for="th-ambient">Ambient</label>
                     <div class="num-wrap">
-                      <input id="th-ambient" class="num-input" type="number" min="5" max="50" step="1" value="25">
+                      <input id="th-ambient" class="num-input" type="number" lang="en" min="5" max="50" step="1" value="25">
                       <span class="num-unit">°C</span>
                     </div>
                   </div>
                 </div>
               </details>
-              <div class="ctrl__row heat-scale-row">
+              <div class="ctrl__row heat-scale-row adv-only">
                 <span class="ctrl__label" title="Gradient starts at the coolest solid and spans three times the current temperature spread.">Colour scale</span>
                 <div class="seg" role="group" aria-label="Colour scale">
-                  <button class="seg__btn is-active" type="button" data-th-scale="absolute">Absolute</button>
-                  <button class="seg__btn" type="button" data-th-scale="gradient">Gradient</button>
+                  <button class="seg__btn is-active" type="button" data-th-scale="absolute" aria-pressed="true">Absolute</button>
+                  <button class="seg__btn" type="button" data-th-scale="gradient" aria-pressed="false">Gradient</button>
                 </div>
               </div>
-              <div class="ctrl__row heat-scale-row">
-                <span class="ctrl__label" title="Solver cells of 0.25 mm instead of 0.5 mm: four times the cells, a few seconds longer">Fine mesh (0.25 mm)</span>
+              <div class="ctrl__row heat-scale-row adv-only">
+                <span class="ctrl__label" title="Solver cells of 0.25 mm instead of 0.5 mm">Fine mesh (0.25 mm)</span>
                 <label class="adv-toggle adv-toggle--compact">
-                  <input id="th-fine" type="checkbox">
+                  <input id="th-fine" type="checkbox" aria-label="Fine mesh 0.25 mm">
                   <span class="adv-toggle__track"></span>
                 </label>
               </div>
@@ -1087,31 +1081,29 @@
               <div class="th-cool-block">
                 <span class="ctrl__label">Cooling</span>
                 <div class="seg seg--wide seg--three" role="group" aria-label="Cooling">
-                  <button class="seg__btn is-active" type="button" data-th-cooling="passive" title="Natural convection and radiation: zero airflow at the belt">Passive</button>
-                  <button class="seg__btn" type="button" data-th-cooling="fan" title="30 mm extraction fans on the outer fin faces, exhaust louvred up and outward">Fans</button>
-                  <button class="seg__btn" type="button" data-th-cooling="water" title="Drilled cold plate in the holder, remote radiator and fan far from the flour">Water</button>
+                  <button class="seg__btn is-active" type="button" data-th-cooling="passive" aria-pressed="true" title="Natural convection and radiation: zero airflow at the belt">Passive</button>
+                  <button class="seg__btn" type="button" data-th-cooling="fan" aria-pressed="false" title="30 mm extraction fans on the outer fin faces, exhaust louvred up and outward">Fans</button>
+                  <button class="seg__btn" type="button" data-th-cooling="water" aria-pressed="false" title="Drilled cold plate in the holder, remote radiator and fan far from the flour">Water</button>
                 </div>
-                <p id="th-cool-note" class="hs-note"></p>
+                <label id="th-flow-row" class="motion-option" hidden><input type="checkbox" id="th-flow" checked> Animate airflow and coolant</label>
               </div>
               <details class="fold" open>
-                <summary class="fold__head"><span>Holder design</span><span class="mono-muted">steady T<sub>j</sub></span></summary>
+                <summary class="fold__head"><span>Holder design</span><span class="mono-muted">steady temp</span></summary>
                 <div class="fold__body">
                   <div id="th-form-list" class="bar-list" role="listbox" aria-label="Holder design"></div>
-                  <p id="th-form-note" class="hs-note"></p>
                 </div>
               </details>
-              <details class="fold" open>
+              <details class="fold adv-only" open>
                 <summary class="fold__head"><span>Cooling figures</span><span class="mono-muted">estimates</span></summary>
                 <div class="fold__body">
                   <div id="th-cool-facts" class="heat-facts"></div>
-                  <label class="motion-option"><input type="checkbox" id="th-flow" checked> Animate airflow and coolant</label>
                 </div>
               </details>
             </div>
 
             <!-- COMPARE -->
-            <div id="th-drawer-compare" class="drawer-pane" hidden>
-              <p class="hs-note th-compare-intro">Steady LED junction temperature of every design at the power and ambient of the Heat menu. Shorter bars are cooler. Lines: 85 °C rating, 130 °C maximum.</p>
+            <div id="th-drawer-compare" class="drawer-pane adv-only" hidden>
+              <p class="hs-note th-compare-intro">85 °C target · 130 °C limit</p>
               <canvas id="th-compare" class="th-compare" aria-label="Steady junction temperature of each design and cooling"></canvas>
               <div class="hs-legend"><span class="hs-key hs-key--passive"></span>passive <span class="hs-key hs-key--fan"></span>fans <span class="hs-key hs-key--water"></span>water</div>
               <div class="tbl-wrap">
@@ -1145,7 +1137,7 @@
               <header class="map-win__head">
                 <strong>Heat Propagation</strong>
                 <span id="th-map-sub" class="mono-muted"></span>
-                <button id="btn-th-map-min" class="icon-btn" type="button" aria-label="Minimise heat window" title="Minimise">–</button>
+                <button id="btn-th-map-min" class="icon-btn" type="button" aria-label="Minimise thermal window" title="Minimise">–</button>
               </header>
               <div class="map-win__body">
                 <div class="heat-readouts">
@@ -1228,7 +1220,7 @@
 
         <footer class="scope-foot">
           <span id="matrix-showing">0 items</span>
-          <span id="matrix-source-note" class="mono-muted">verification_items.json</span>
+          <span id="matrix-source-note" class="mono-muted adv-only">verification_items.json</span>
         </footer>
       </div>
     </main>

@@ -257,33 +257,34 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
       const field = $('ray-value'), slider = $('ray-count');
       field.max = String(maximum);
       field.value = String(displayed || count);
-      field.title = state.smooth ? 'Disable Envelope to show individual rays' : '';
-      $('envelope-hint').hidden = !state.smooth;
-      $('led-draw-label').textContent = state.smooth ? 'Beam' : 'Rays';
-      dom.chkMiss.disabled = state.smooth || !state.showRays;
+      field.title = state.smooth ? 'Turn off Ray density to show individual rays' : '';
+      if ($('envelope-hint')) $('envelope-hint').hidden = !state.smooth;
+      $('led-draw-label').textContent = state.smooth ? 'Light' : 'Rays';
+      dom.chkMiss.disabled = !state.showRays;
       slider.value = String(raysToSlider(count));
       slider.style.setProperty('--fill', (Number(slider.value) / 10) + '%');
       slider.title = 'Up to ' + maximum.toLocaleString('en-US') + ' recorded paths for this selection';
-      // The envelope uses all successful paths, independent of sample controls.
+      // The density field uses the recorded paths independently of the line count.
       for (const chip of document.querySelectorAll('[data-ray-count]')) {
         chip.classList.toggle('is-active', !state.smooth && Number(chip.dataset.rayCount) === count);
         chip.disabled = !state.showRays || state.smooth;
       }
       slider.disabled = $('ray-uniform').disabled = field.disabled = !state.showRays || state.smooth;
-      const pct = v => Math.round(100 * v / Math.max(1, uni?.length || 1)) + ' %';
-      $('ray-source').textContent = !full ? 'loading…' : uni
-        ? uni.length.toLocaleString('en-US') + ' emitted rays · ' + pct(inLine) + ' line · '
-          + pct(uni.length - inLine - (full.lost?.length || 0)) + ' outside · ' + pct(full.lost?.length || 0) + ' lost'
-          + (state.smooth ? ' · envelope' : '')
-        : (full.hit.length + full.miss.length).toLocaleString('en-US') + (state.smooth ? ' recorded · envelope' : ' recorded');
-      $('ray-source').title = uni ? 'An unbiased sample of the source, in emission order: N rays are the first N emitted, '
-        + 'whatever they do, so the picture follows the LEDs\' real angular emission. Counts are rays, not watts '
-        + '(each mirror bounce keeps only part of a ray\'s power).' : '';
+      const pct = v => Math.round(100 * v / Math.max(1, uni?.length || 1)) + '%';
+      const totalRays = uni ? uni.length : full ? (full.hit.length + full.miss.length) : 0;
+      $('ray-source').textContent = !full ? 'loading…' : totalRays.toLocaleString('en-US') + ' rays';
+      $('ray-source').title = !full ? '' : uni
+        ? `${totalRays.toLocaleString('en-US')} emitted rays · ${pct(inLine)} line · ${pct(uni.length - inLine - (full.lost?.length || 0))} outside · ${pct(full.lost?.length || 0)} lost`
+        : `${totalRays.toLocaleString('en-US')} recorded rays`;
       $('ray-key').hidden = !state.showRays && !(state.filter && band==='uv');
       $('lab-spill').hidden = state.smooth || !state.showMissRays || !state.showRays;
       $('lab-lost').hidden = state.smooth || !state.showMissRays || !uni || !state.showRays;
       $('lab-target').hidden = !state.showRays;
-      $('lab-target').textContent = band.toUpperCase() + (state.smooth?' · envelope':' · target');
+      const keyLabel=$('lab-target');
+      keyLabel.textContent = band.toUpperCase() + (state.smooth ? (state.showMissRays ? ' · Ray density' : ' · Target density') : ' · target');
+      keyLabel.classList.toggle('density-key',state.smooth);
+      keyLabel.title = state.smooth ? 'Dim to bright · relative path density within this optic. Read absolute irradiance on the belt map.' : '';
+      keyLabel.style.setProperty('--density-ramp',band==='uv'?'#39207a, #9155f7, #ecdfff':'#782236, #ff6640, #ffe2cc');
       $('lab-target').style.setProperty('--ray-color', band === 'uv' ? '#ad99ff' : '#ff7765');
       if (!full && pending) pending.then(r => { if (r && preset.id === state.presetId && band === state.band) sync3DScene(); });
       if (full && band === 'uv' && tm) updateFilterFacts(preset, full);
@@ -357,8 +358,7 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
       dom.studyLegendMax.title = 'Full-trace scale. Smoothing affects display only.';
     }
     const note = $('map-ray-note');
-    if (note) note.textContent = '2.08 M rays · smoothed' +
-      (state.filter && state.band === 'uv' ? ' · mean filter loss' : '');
+    if (note) note.textContent = state.filter && state.band === 'uv' ? 'filtered' : '';
   }
 
   function renderProfileSvg(svg, xs, ys, { targetMin, targetMax, xUnit = 'mm', yUnit = 'W/cm²', color = '#8b5cf6' }) {
@@ -418,11 +418,13 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
             : '';
       return `
         <button type="button" role="option" aria-selected="${active}" class="study-bar-row ${active ? 'is-active' : ''} ${blocked ? 'is-blocked' : ''}"
-                data-pick-preset="${escHtml(p.id)}" title="${escHtml((p.label || p.short) + (blocked ? ' — blocks the camera view' : lift ? ' — raised' + lift : ''))}"
+                data-pick-preset="${escHtml(p.id)}" title="${escHtml((p.label || p.short) + (blocked ? ' — blocks camera view' : lift ? ' — raised' + lift : ''))}"
                 ${blocked ? 'disabled' : ''}>
-          <span class="study-bar-name">${escHtml(p.short)} ${badge}</span>
+          <span class="study-bar-top">
+            <span class="study-bar-title"><span class="study-bar-name">${escHtml(p.short)}</span>${badge}</span>
+            <span class="study-bar-val">${blocked ? '—' : `<span class="simple-only">${Math.round(pct)}%</span><span class="adv-only">${pending ? '… ' : ''}${P.toFixed(2)} W <small>(${(eta * 100).toFixed(0)}%)</small></span>`}</span>
+          </span>
           <span class="study-bar-track"><span class="study-bar-fill" style="width:${pct.toFixed(1)}%"></span></span>
-          <span class="study-bar-val">${blocked ? '—' : (pending ? '… ' : '') + P.toFixed(2) + ' W <small>(' + (eta * 100).toFixed(0) + '%' + ')</small>'}</span>
         </button>`;
     }).join('');
     for (const btn of dom.studyCompare.querySelectorAll('[data-pick-preset]'))
@@ -546,29 +548,20 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     const f = state.filterT, preset = getPreset();
     const m = preset && computeEffectiveMetrics(preset, getChoice(), 'uv', getBeltWidthMm());
     if (state.band === 'nir') {
-      el.innerHTML = `<p>The NIR head needs no excitation filter. The NIR camera takes a ${NIR_LONGPASS.label}: it blocks the 365 nm light and the flour's visible fluorescence from the UV station.</p>`;
+      el.innerHTML = `<p>NIR uses no LED excitation filter (${NIR_LONGPASS.edge} nm long-pass on NIR camera).</p>`;
       return;
     }
-    if (!f || !m) { el.innerHTML = '<span>Waiting for the traced rays…</span><strong></strong>'; return; }
+    if (!f || !m) { el.innerHTML = '<span>Calculating…</span><strong></strong>'; return; }
     const P = m.P_target_W, s = f.spec || getFilterSpec();
-    const alt = (f.alt || []).map(a => `<span>${escHtml(FILTER_TYPES[a.type])}${a.type === s.type ? ' (selected)' : ''}</span>`
-      + `<strong>${(100 * a.led).toFixed(0)} % on the LEDs · ${(P * a.led).toFixed(2)} W</strong>`).join('');
-    const why = s.type === 'glass'
-      ? 'Coloured glass absorbs instead of interfering: no band shift with angle, only a slightly longer path in the glass for oblique rays.'
-      : 'An interference coating shifts its spectrum to shorter wavelengths when tilted. The ' + (s.type === 'shortpass'
-        ? 'short-pass edge only reaches the 365 nm LED at very large angles, so most of the wide-angle light still passes.'
-        : 'long-wavelength edge passes below 365 nm at oblique incidence. Half transmission occurs at approximately ' + acceptanceDeg().toFixed(0) + '°.');
+    const alt = (f.alt || []).map(a => `<span>${escHtml(FILTER_TYPES[a.type])}${a.type === s.type ? ' •' : ''}</span>`
+      + `<strong>${(100 * a.led).toFixed(0)}% · ${(P * a.led).toFixed(2)} W</strong>`).join('');
     el.innerHTML = `
-      <span>Filter</span><strong>${escHtml(filterLabel(s))}</strong>
-      <span>At normal incidence (assumed)</span><strong>${(100 * f.normal).toFixed(0)} %</strong>
-      <span>Half-transmission angle</span><strong>${acceptanceDeg().toFixed(0)}°</strong>
-      <span>On the LEDs (cover window)</span><strong class="${f.led < .6 ? 'is-bad' : ''}">${(100 * f.led).toFixed(0)} % · ${(P * f.led).toFixed(2)} W in the line (−${(P * (1 - f.led)).toFixed(2)} W)</strong>
-      <span>After the reflector (exit window)</span><strong>${(100 * f.exit).toFixed(0)} % · ${(P * f.exit).toFixed(2)} W in the line (−${(P * (1 - f.exit)).toFixed(2)} W)</strong>
-      ${f.U != null ? `<span>Uniformity with the filter</span><strong>${(100 * f.U).toFixed(0)} % (±3 % sampling)</strong>` : ''}
-      <span class="filter-facts__sub">Same optic, same ${(100 * s.t0).toFixed(0)} % at 0°</span><strong></strong>
-      ${alt}
-      <p>The ${(100 * s.t0).toFixed(0)} % assumed transmission holds at normal incidence only. Each traced ray is weighted at its own angle of incidence. ${why} The model uses n<sub>eff</sub> ${s.nEff}, LED 365 nm / 9 nm FWHM. Confirm with the supplier's curves versus angle.</p>
-      ${s.type==='bandpass' ? `<p>Phase 2 · The half-maximum band at normal incidence runs from ${365-s.fwhm/2} to ${365+s.fwhm/2} nm. ${s.fwhm<60?'395 nm is outside this band. ':''}The power estimates apply to 365 nm only.</p>` : ''}`;
+      <span>At 0° / half-angle</span><strong>${(100 * f.normal).toFixed(0)}% · ${acceptanceDeg().toFixed(0)}°</strong>
+      <span>On LEDs (cover)</span><strong class="${f.led < .6 ? 'is-bad' : ''}">${(100 * f.led).toFixed(0)}% · ${(P * f.led).toFixed(2)} W</strong>
+      <span>Exit window</span><strong>${(100 * f.exit).toFixed(0)}% · ${(P * f.exit).toFixed(2)} W</strong>
+      ${f.U != null ? `<span>Filtered uniformity</span><strong>${(100 * f.U).toFixed(0)}%</strong>` : ''}
+      <span class="filter-facts__sub">Filter types (${(100 * s.t0).toFixed(0)}% at 0°)</span><strong></strong>
+      ${alt}`;
   }
 
   function renderStudyTab({canvasOnly = false} = {}) {
@@ -583,17 +576,15 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
       renderProfiles(m,beltMm);
       return;
     }
-    const tr = state.data.trace || {};
     const g = preset.geometry;
-    const glassRule = tr.glass_clearance_mm ? ` · glass ≥ ${tr.glass_clearance_mm} mm` : '';
-    $('lab-plane').textContent = `Lowest part ${g.clearance_mm.toFixed(2)} mm above the mean flour · flour ±${((tr.flour_pv_mm ?? 5) / 2).toFixed(1)} mm` +
-      (g.mount_lift_mm > .01 ? ` · head raised ${g.mount_lift_mm.toFixed(2)} mm${glassRule}` : ` · mirrors trimmed at ${(g.mirror_trim_z_mm ?? 3.5).toFixed(1)} mm`) +
-      (tr.n_per_band ? ` · ${(tr.n_per_band / 1e6).toFixed(2)} M rays per band` : '') +
-      ` · ${getChoice()?.P_el_W ?? 20} W per head (set in Thermal)` +
-      (state.band === 'nir' ? ` · NIR source assumed: 26 × 980 nm LEDs in the same 3.5 mm package, 42 % wall-plug (no datasheet yet), ${(getChoice()?.nir_flux_W ?? 8.4).toFixed(1)} W optical` : '');
+    if ($('lab-plane')) {
+      $('lab-plane').textContent = `Clearance ${g.clearance_mm.toFixed(2)} mm` +
+        (g.mount_lift_mm > .01 ? ` · +${g.mount_lift_mm.toFixed(1)} mm lift` : '') +
+        ` · ${getChoice()?.P_el_W ?? 20} W/head`;
+    }
     if (dom.studyBeltBadge) dom.studyBeltBadge.textContent = `Belt ${beltMm} × 4 mm`;
     if (dom.studyTitle) dom.studyTitle.textContent = preset.label || preset.short;
-    $('lab-rank-title').textContent = state.band==='nir'?'NIR in target':state.filter?'UV after filter':'UV in target';
+    if ($('lab-rank-title')) $('lab-rank-title').textContent = state.band==='nir'?'NIR output':state.filter?'UV filtered':'UV output';
     if (dom.mapSub) dom.mapSub.textContent = `${preset.short} · ${state.band.toUpperCase()}`;
     renderKpis(preset, m);
     renderFilterFacts();
@@ -603,10 +594,10 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     if (dom.studyKeepoutBox && state.data.camera_keepout) {
       const ck = state.data.camera_keepout;
       dom.studyKeepoutBox.innerHTML = `
-        <strong>KinoCam 16 mm f/4 Keep-Out Verification:</strong> ${escHtml(ck.verdict)}
+        <strong>Camera Keep-Out Verification:</strong> ${escHtml(ck.verdict)}
         <div class="study-ko-meta">
           <span>Keep-out slot: <code>${escHtml(ck.claude_formula)}</code></span>
-          <span>16 mm f/4 cone: <code>${escHtml(ck.kinocam_16mm_f4_cone)}</code></span>
+          <span>Camera cone: <code>${escHtml(ck.kinocam_16mm_f4_cone)}</code></span>
           <span>Conveyor rail top: <code>Z = ${ck.conveyor_rail_top_z_mm} mm</code></span>
         </div>`;
     }
@@ -627,10 +618,10 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     const tag = t < 1 ? ` <small title="Mean transmission through the excitation filter">· T ${(100*t).toFixed(0)}%</small>` : '';
     const U = t < 1 && state.filterT?.U != null ? state.filterT.U : m.U_minmax;
     dom.studyKpis.innerHTML = `
-      <div class="lab-kpi"><span class="lab-kpi__lbl">Target Power</span><strong class="lab-kpi__val ${m.rejected ? 'is-bad' : ''}">${(m.P_target_W * t).toFixed(2)} W${tag}</strong></div>
-      <div class="lab-kpi"><span class="lab-kpi__lbl">Irradiance</span><strong class="lab-kpi__val">${(m.E_mean_W_cm2 * t).toFixed(2)} W/cm²</strong></div>
-      <div class="lab-kpi"><span class="lab-kpi__lbl">Uniformity</span><strong class="lab-kpi__val">${m.P_target_W > 0 ? (U * 100).toFixed(1)+'%' : '—'}${t < 1 ? ' <small>(filtered)</small>' : ''}</strong></div>
-      <div class="lab-kpi"><span class="lab-kpi__lbl">Cam Margin</span><strong class="lab-kpi__val ${ko.camera_clear ? 'is-ok' : 'is-bad'}">${ko.camera_clear ? '+' + ko.min_margin_to_16mm_f4_cone_mm.toFixed(1) + ' mm' : 'BLOCKED'}</strong></div>`;
+      <div class="lab-kpi adv-only"><span class="lab-kpi__lbl">Target Power</span><strong class="lab-kpi__val ${m.rejected ? 'is-bad' : ''}">${(m.P_target_W * t).toFixed(2)} W${tag}</strong></div>
+      <div class="lab-kpi adv-only"><span class="lab-kpi__lbl">Irradiance</span><strong class="lab-kpi__val">${(m.E_mean_W_cm2 * t).toFixed(2)} W/cm²</strong></div>
+      <div class="lab-kpi"><span class="lab-kpi__lbl">Uniformity</span><strong class="lab-kpi__val">${m.P_target_W > 0 ? (U * 100).toFixed(0)+'%' : '—'}</strong></div>
+      <div class="lab-kpi"><span class="lab-kpi__lbl">Camera View</span><strong class="lab-kpi__val ${ko.camera_clear ? 'is-ok' : 'is-bad'}">${ko.camera_clear ? 'Clear' + '<small class="adv-only"> (+' + ko.min_margin_to_16mm_f4_cone_mm.toFixed(1) + ' mm)</small>' : 'Blocked'}</strong></div>`;
   }
 
   function populateDropdowns() {
@@ -680,9 +671,11 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     $('btn-lab-drawer-close')?.addEventListener('click', () => setDrawerCollapsed(true));
     $('btn-lab-rail-collapse')?.addEventListener('click', () => setDrawerCollapsed(!state.drawerCollapsed));
     $('btn-map-win-min')?.addEventListener('click', () => {
+      const btn = $('btn-map-win-min');
       const min = dom.mapWin.classList.toggle('is-min');
-      $('btn-map-win-min').textContent = min ? '+' : '–';
-      $('btn-map-win-min').setAttribute('aria-label', min ? 'Restore map window' : 'Minimise map window');
+      btn.textContent = min ? '+' : '–';
+      btn.setAttribute('aria-label', min ? 'Restore map window' : 'Minimise map window');
+      btn.title = min ? 'Restore' : 'Minimise';
     });
 
     $('ray-value').addEventListener('change', e => {
@@ -756,9 +749,7 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
         sync3DScene();
         applyFilter3D();
         getSceneView?.()?.setFocusBand?.(state.band);
-        jumpCameraPreset?.('led');
-        $('btn-lab-closeup').classList.add('is-active');
-        $('btn-lab-overview').classList.remove('is-active');
+        jumpCameraPreset?.($('btn-lab-end').classList.contains('is-active') ? 'labEnd' : 'led');
       });
     }
   }
@@ -786,7 +777,7 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
 
   return {
     init,
-    leaveAdvanced() { if (state.drawer === 'data') openDrawer('optics'); },
+    leaveAdvanced() { if (state.drawer === 'data' || state.drawer === 'dims') openDrawer('optics'); },
     onSceneReady() {
       applyFilter3D();
       sync3DScene({ swapMesh: state.presetId !== state.loadedGlbId });

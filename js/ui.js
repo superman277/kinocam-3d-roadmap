@@ -74,15 +74,15 @@ const FALLBACK_VERIFICATION_DATA = {
       category: 'Cameras',
       item: 'VIS & NIR Cameras (KinoCam)',
       status: 'Phase 1 (Mid-Feb)',
-      specification: 'We provide two inline cameras — one VIS and one NIR (KinoCam, USB 3.0, crop-dependent frame rate), without front objectives. Adjustable height 20–40 cm above belt.',
-      notes: 'Internal camera/optics setup will be finalized during our radiometric tests.',
+      specification: 'We provide two inline hyperspectral cameras — one VIS and one NIR (KinoCam), without front objectives. Adjustable height 20–40 cm above belt.',
+      notes: 'Camera optical setup will be finalized during our radiometric tests.',
     },
     {
       id: '1.2',
       category: 'Optics',
       item: 'Front Objectives (16 mm, VIS & NIR)',
       status: 'Phase 1 (Mid-Feb)',
-      specification: 'Client provides the two 16 mm front objectives (one VIS, one NIR), operating at f/4 (limited by Ø5 mm grating) in front of the 3 mm × 50 µm slit.',
+      specification: 'Client provides the two 16 mm C-mount front objectives (one VIS, one NIR).',
       notes: 'References will be sent by email shortly.',
     },
     {
@@ -130,7 +130,7 @@ const FALLBACK_VERIFICATION_DATA = {
       category: 'Geometry',
       item: 'Field of View (FOV) & Belt Width',
       status: 'Phase 1 (Mid-Feb)',
-      specification: 'Required FOV across the belt is 4 to 5 cm (with 16 mm lens and 3 mm slit: 4.0 cm at 23 cm height, 5.0 cm at 28.3 cm height).',
+      specification: 'Required field of view across the belt is 4 to 5 cm (full 4 cm coverage at 23.0 cm height, 5 cm coverage at 28.3 cm height with 16 mm objectives).',
       notes: '',
     },
     {
@@ -146,7 +146,7 @@ const FALLBACK_VERIFICATION_DATA = {
       category: 'Imaging',
       item: 'Spatial Resolution (X & Y)',
       status: 'Current Plan',
-      specification: 'Originally targeted 4–5 cm / 8 (~5–6 mm from the 8-collimator concept). With the camera, one axis depends on pixels & magnification and the other on exposure time (at fixed slit size).',
+      specification: 'Originally targeted 4–5 cm / 8 (~5–6 mm from the 8-collimator concept). Spatial resolution across the belt is set by working height, and along the belt by conveyor speed and exposure time.',
       notes: 'Please confirm the spatial resolution you actually need along both axes.',
     },
     {
@@ -388,6 +388,7 @@ const dom = {
   viewportStage: $('viewport-stage'),
   labViewportStage: $('lab-viewport-stage'),
   btnLabCloseup: $('btn-lab-closeup'),
+  btnLabEnd: $('btn-lab-end'),
   btnLabOverview: $('btn-lab-overview'),
   btnLabCycles: $('btn-lab-cycles'),
   threeHost: $('three-canvas-host'),
@@ -459,7 +460,14 @@ function setAdvancedMode(enabled) {
   if (dom.chkAdvancedMode) dom.chkAdvancedMode.checked = appState.advancedMode;
   appState.sceneView?.setSimpleHud?.(!appState.advancedMode);
   paintSpeed(sim.metrics.speed_mm_s);
-  if (!appState.advancedMode) ledOpticsCtrl?.leaveAdvanced?.();
+  if (!appState.advancedMode) {
+    ledOpticsCtrl?.leaveAdvanced?.();
+    thermalCtrl?.leaveAdvanced?.();
+    if (appState.activeTab === 'optics' && appState.cameraPreset === 'labEnd') appState.sceneView?.setPreset('led');
+    if ($('menu-pc')) $('menu-pc').open = false;
+    const sp = $('scan-preview');
+    if (sp && !sp.hidden) $('scan-close')?.click();
+  }
   if (!appState.advancedMode && appState.activeDrawer === 'render') {
     openDrawer('rig');
   }
@@ -500,6 +508,7 @@ function setActiveCamPresetMenu(presetName) {
   appState.cameraPreset = presetName;
   $('btn-exit-detail').hidden=presetName==='isometric';
   dom.btnLabCloseup?.classList.toggle('is-active',presetName==='led');
+  dom.btnLabEnd?.classList.toggle('is-active',presetName==='labEnd');
   dom.btnLabOverview?.classList.toggle('is-active',presetName==='isometric');
   for (const btn of dom.camPresetMenuBtns) {
     btn.classList.toggle('is-active', btn.dataset.camPreset === presetName);
@@ -600,9 +609,6 @@ const pcScreen = createPcScreen({
 // Suggested aluminium mounting frame: off by default (the mechanical design is open).
 $('chk-frame')?.addEventListener('change', e => {
   appState.sceneView?.setFrameVisible?.(e.target.checked);
-  $('frame-note').textContent = e.target.checked
-    ? 'Shown: one possible frame (posts, rails, Z slide, camera plates, LED hangers), a suggestion only.'
-    : 'Hidden: the cameras and LED heads are shown at their working positions; the mounting is yours to design.';
   dimsCtrl?.refresh?.();
 });
 
@@ -651,8 +657,8 @@ function updateResolutionReadouts(metrics) {
   const um = v => v < .001 ? (v * 1000).toPrecision(2) + ' µm' : v < 1 ? (v * 1000).toFixed(1) + ' µm' : v.toFixed(2) + ' mm';
   $('res-dx').textContent = um(dx);
   $('res-dy').textContent = um(m.step_mm);
-  $('res-bar').textContent = `${um(2 * dx)} across · ${um(2 * m.step_mm)} along`;
-  if ($('res-foot')) $('res-foot').textContent = `${um(m.dy_eff_mm)} (slit ${um(m.dy_slit_mm ?? m.dy_eff_mm - m.dy_mm)} + motion ${um(m.dy_mm)})`;
+  $('res-bar').textContent = `${um(2 * dx)} × ${um(2 * m.step_mm)}`;
+  if ($('res-foot')) $('res-foot').textContent = `${um(m.dy_eff_mm)} · ${um(m.dy_mm)}`;
   $('res-line').textContent = `${m.fov_x_mm.toFixed(1)} mm · ${fps.toFixed(0)} fps`;
 }
 /** PDF / Excel estimate report of all tabs. */
@@ -682,9 +688,9 @@ async function exportReport(kind) {
       `Excitation filter model: ${filterLabel()}; dielectric coatings shift blue with angle (effective index 1.85), coloured glass does not; LED 365 nm / 9 nm FWHM; transmission integrated per traced ray at its angle of incidence.`,
       'Light and heat use the same drive power per head (set in the Thermal tab) and the same wall-plug efficiency; 0 W gives no light and no heat.',
       'Thermal model: 2D cross-section (uniform along the line), natural convection by channel correlations, generic 30 mm fan curve, generic 120 mm radiator (0.11 K/W).',
-      `Two dedicated USB 3.0 controllers. Crop ${pc.roi.join(' × ')} px, packed 12-bit, 4× software spectral binning. Confirm dispersion and timing in testing. Slit Δx 3.125 µm, belt Δx ${(1000*m.dx_mm).toFixed(2)} µm.`,
-      `Estimated line pitch ${m.step_mm.toFixed(4)} mm, including ${m.dy_mm.toFixed(4)} mm travel over ${m.exp_ms} ms. Projected slit plus motion spans ${m.dy_eff_mm.toFixed(4)} mm. Cycle spacing per UV band ${(m.cycle_pitch_mm ?? m.step_mm).toFixed(4)} mm.`,
-      'UV estimates refer to 365 nm. Confirm spectral crop, four-wavelength transmission, rolling exposure synchronisation and sustained USB rates on the assembled stations.',
+      `Two dedicated USB 3.0 controllers. Belt across-line pitch ${(1000*m.dx_mm).toFixed(2)} µm; confirm timing and sustained USB rates in testing.`,
+      `Estimated line pitch ${m.step_mm.toFixed(4)} mm, including ${m.dy_mm.toFixed(4)} mm travel over ${m.exp_ms} ms. Total along-belt footprint spans ${m.dy_eff_mm.toFixed(4)} mm. Cycle spacing per UV band ${(m.cycle_pitch_mm ?? m.step_mm).toFixed(4)} mm.`,
+      'UV estimates refer to 365 nm. Confirm four-wavelength transmission, exposure synchronisation and sustained USB rates on the assembled stations.',
       'T-Light box taken as 60 (X) × 80 (Y) × 40 (Z) mm; KinoCam body 50 × 50 × 140 mm without the objective.',
     ];
     // With the filter fitted, every optic's own transmission goes in the table (their rays load first).
@@ -834,7 +840,7 @@ function wireTargets() {
       setTarget('image');
     } catch (err) { $('target-image-name').textContent = 'could not read that image'; }
   });
-  for (const n of Object.keys(CROP_FPS)) $('spectral-rows').add(new Option(LINE_PX + ' × ' + n, n));
+  for (const n of Object.keys(CROP_FPS)) $('spectral-rows').add(new Option(`${Math.round(Number(n) / 4)} bands (${CROP_FPS[n].toFixed(0)} fps)`, n));
   $('spectral-rows').addEventListener('change', e => applyParams({spectral_rows:+e.target.value}));
   $('btn-face-screen')?.addEventListener('click', faceScreen);
 }
@@ -985,8 +991,8 @@ function updateReadouts(m) {
   scan.update();
   $('motion-dx').textContent = (m.dx_mm * 1000).toFixed(2) + ' µm';
   $('data-dx').textContent = $('motion-dx').textContent;
-  $('crop-timing').textContent = m.readout_fps.toFixed(2) + ' fps crop ceiling · ' +
-    (1 / m.period_s).toFixed(2) + ' fps active';
+  $('crop-timing').textContent = m.readout_fps.toFixed(1) + ' fps max · ' +
+    (1 / m.period_s).toFixed(1) + ' fps active';
   paintSpeed(m.speed_mm_s);
   $('motion-dy').textContent = 'Δy  ' + fmtMm(m.dy_mm);
   $('motion-pitch').textContent = fmtMm(m.step_mm);
@@ -1030,7 +1036,7 @@ function updateReadouts(m) {
 
   dom.tileSlit.dataset.state = slitState;
   dom.tileSlitVal.textContent = `${m.fov_x_mm.toFixed(1)} mm (${pct.toFixed(0)}%)`;
-  dom.tileSlitSub.textContent = `Δy_slit ${m.dy_slit_mm.toFixed(3)} mm`;
+  dom.tileSlitSub.textContent = `Belt ${Math.round(m.belt_width_mm)} mm · ${pct.toFixed(0)}% coverage`;
 
   dom.tileFps.dataset.state = 'ok';
   dom.tileFpsVal.textContent = fmtFps(m.req_fps);
@@ -1137,7 +1143,7 @@ async function mountScene3D() {
   } catch (err) {
     console.warn('KinoCam UI: Three.js viewport unavailable, using live schematic fallback.', err);
     dom.fallbackMsg.textContent =
-      `3D raster module fallback active (${err?.message || 'scene3d.js not loaded'}). Live slit projection & Δy simulation remain active.`;
+      `3D raster module fallback active (${err?.message || 'scene3d.js not loaded'}). Live FOV & Δy simulation remain active.`;
     startFallbackLoop();
   }
 }
@@ -1261,7 +1267,7 @@ function drawFallbackFrame(s) {
   ctx.fillStyle = '#9aabc4';
   ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText(`Front Optical Projection · H = ${(s.height_mm / 10).toFixed(1)} cm (16 mm f/4)`, pad + 12, topY + 20);
+  ctx.fillText(`Front Optical Projection · H = ${(s.height_mm / 10).toFixed(1)} cm (16 mm)`, pad + 12, topY + 20);
 
   // Collection fan from lens pupil to projected FOV_X on belt
   const halfFovPx = (s.fov_x_mm / 2) * pxPerMmX;
@@ -1885,7 +1891,7 @@ async function loadVerificationMatrix() {
 
   dom.headerSheetLink.href = appState.matrixSheetUrl;
   dom.matrixSheetLink.href = appState.matrixSheetUrl;
-  dom.matrixSourceNote.textContent = sourceLabel;
+  if (dom.matrixSourceNote) dom.matrixSourceNote.textContent = sourceLabel;
   dom.matrixCountPill.textContent = String(appState.matrixItems.length);
 
   populateCategoryDropdown();
@@ -2052,16 +2058,8 @@ function wireControls() {
   });
 
   // Window 2 Lighting Lab Toolbar Buttons
-  dom.btnLabCloseup?.addEventListener('click', () => {
-    appState.sceneView?.setPreset?.('led');
-    dom.btnLabCloseup.classList.add('is-active');
-    dom.btnLabOverview?.classList.remove('is-active');
-  });
-  dom.btnLabOverview?.addEventListener('click', () => {
-    appState.sceneView?.setPreset?.('isometric');
-    dom.btnLabOverview.classList.add('is-active');
-    dom.btnLabCloseup?.classList.remove('is-active');
-  });
+  for(const [button,preset] of [[dom.btnLabCloseup,'led'],[dom.btnLabEnd,'labEnd'],[dom.btnLabOverview,'isometric']])
+    button?.addEventListener('click',()=>appState.sceneView?.setPreset?.(preset));
   dom.btnLabCycles?.addEventListener('click', () => {
     if (appState.rtBackendAvailable) {
       triggerCyclesRender();

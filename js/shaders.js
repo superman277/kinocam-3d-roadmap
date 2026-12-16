@@ -386,9 +386,80 @@ export function parseRayFile(buffer, step = 0.005) {
 }
 
 /**
+ * Relative track-length density in the actual 3D trace, in millimetres.
+ * Integrate ds, not a count of vertices: refractions split a path without
+ * creating a bright dot at every glass interface. The supplemental hits in a
+ * KRAY file deliberately oversample the target and must not enter this field.
+ */
+export function rayDensityVolume(paths, weight) {
+  let sy=0, sz=0;
+  for (const p of paths) {
+    sy=Math.max(sy,Math.abs(p[1]));
+    sz=Math.max(sz,p[2]);
+  }
+  // Fine grid across a lens, coarser along the 52 mm array. A guard band
+  // around the head limits work on escaped rays and lets the tails fade.
+  const halfY=Math.max(11,Math.ceil(sy+6)), height=Math.ceil(sz+3);
+  const nx=64, ny=8*halfY, nz=4*height;
+  const stride=nx*ny, size=stride*nz;
+  const field=new Float32Array(size), tmp=new Float32Array(size);
+  const sx=nx/60;
+  for(const p of paths) {
+    const transmission=weight ? weight(p) : 1;
+    if(!(transmission>0))continue;
+    for(let i=3;i<p.length;i+=3) {
+      const x0=p[i-3],y0=p[i-2],z0=p[i-1];
+      const dx=p[i]-x0,dy=p[i+1]-y0,dz=p[i+2]-z0;
+      const n=Math.max(1,Math.ceil(Math.max(Math.abs(dx)*sx,4*Math.abs(dy),4*Math.abs(dz))));
+      const ds=transmission*Math.hypot(dx,dy,dz)/n;
+      for(let j=0;j<n;j++){
+        const t=(j+.5)/n;
+        const x=(x0+t*dx)*sx+nx*.5-.5, y=(y0+t*dy)*4+ny*.5-.5;
+        const z=Math.max(0,(z0+t*dz)*4-.5);
+        if(x<0 || x>=nx-1 || y<0 || y>=ny-1 || z>=nz-1)continue;
+        const ix=x|0, iy=y|0, iz=z|0, k=ix+nx*iy+stride*iz;
+        const u=x-ix, v=y-iy, w=z-iz;
+        const a=ds*(1-u),b=ds*u,c=(1-v)*(1-w),d=v*(1-w),e=(1-v)*w,f=v*w;
+        field[k]+=a*c; field[k+1]+=b*c;
+        field[k+nx]+=a*d; field[k+nx+1]+=b*d;
+        field[k+stride]+=a*e; field[k+stride+1]+=b*e;
+        field[k+stride+nx]+=a*f; field[k+stride+nx+1]+=b*f;
+      }
+    }
+  }
+  // Separable binomial kernel. Clamp each scan line separately so no
+  // contributions wrap from one row or layer into the next.
+  function blur(src,dst,step,len) {
+    const block=step*len;
+    for(let start=0;start<size;start+=block)for(let j=0;j<len;j++){
+      const lo=start+j*step,hi=lo+step;
+      const a=j<2?-j*step:-2*step, b=j===0?0:-step;
+      const c=j===len-1?0:step, d=j>=len-2?(len-j-1)*step:2*step;
+      for(let i=lo;i<hi;i++)
+        dst[i]=(src[i+a]+4*(src[i+b]+src[i+c])+6*src[i]+src[i+d])*.0625;
+    }
+  }
+  blur(field,tmp,1,nx);
+  blur(tmp,field,nx,ny);
+  blur(field,tmp,stride,nz);
+  let peak=0;
+  for(let i=0;i<size;i++) if(tmp[i]>peak)peak=tmp[i];
+  // Square-root encoding preserves the weak, dispersed paths in an R8 texture.
+  // Normalise per optic. The independent irradiance map is the absolute scale.
+  const data=new Uint8Array(size);
+  if(peak>0)for(let z=0,i=0;z<nz;z++)for(let y=0;y<ny;y++){
+    const fade=Math.min(y,ny-1-y,nz-1-z,5);
+    for(let x=0;x<nx;x++,i++){
+      if(tmp[i]>0)data[i]=Math.round(51*Math.sqrt(tmp[i]/peak)*Math.min(x,nx-1-x,fade));
+    }
+  }
+  return {data,nx,ny,nz,halfY,height,peak};
+}
+
+/**
  * Interactive 3D overlays from Claude's uv_line_sim Monte Carlo ray-trace:
  *  - Traced target & spill ray paths in KinoCam mm coordinates (lines or a
- *    continuous percentile envelope), their last point draped on the flour relief
+ *    relative path-density volume), with contact at the moving flour surface
  *  - 2D Inferno belt irradiance heatmap draped on the same moving flour as the
  *    instrument (bicubic, optional display smoothing) + 4 mm target frame
  *  - Translucent cyan camera keep-out wedge
@@ -482,87 +553,179 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     root.add(mesh);
     return mesh;
   }
-  // A continuous surface for each row, reconstructed from successful paths.
-  // Intersect the actual polyline segments with planes perpendicular to the
-  // row-to-target axis. The central 96% transverse interval rejects outliers.
-  // This is a geometric envelope, not a second radiometry calculation.
+  // Composite back-to-front slices through one continuous 3D field. Choose
+  // the most face-on axis on orbit. Normal depth testing then occludes the
+  // volume at the belt and opaque hardware, including at grazing angles.
   const beams=new T.Group();
-  beams.name='Beam_Envelopes';
+  beams.name='Beam_Density';
   root.add(beams);
+  const volume=uniform(null), extent=uniform(new T.Vector3()), axis=uniform(0);
+  const layers=uniform(1), direction=uniform(1), infrared=uniform(false);
   const beamMat=effect(`
-    uniform vec3 tint;
-    varying float progress;
-    varying float edge;
-    void main(){
-      vec3 ink=mix(tint,vec3(1.),.10+.16*edge+.09*progress);
-      gl_FragColor=vec4(ink,.29+.20*edge+.10*progress);
-      #include <colorspace_fragment>
-    }`,{...surface,tint},`
+    uniform highp sampler3D density;
+    uniform bool infrared;
+    varying vec3 coord;
+    varying float thickness;
+    void main() {
+      float raw=texture(density,coord).r;
+      if(raw<.028)discard;
+      float core=smoothstep(.12,.81,raw);
+      vec3 violet=mix(vec3(.32,.08,.84),vec3(.78,.44,1.),core);
+      vec3 amber=mix(vec3(.84,.09,.19),vec3(1.,.55,.29),core);
+      vec3 ink=mix(infrared?amber:violet,vec3(1.,.94,1.),smoothstep(.50,.96,raw)*.88);
+      float alpha=1.-exp(-.30*thickness*raw*raw);
+      gl_FragColor=vec4(ink*alpha,alpha);
+    }`,{...surface,density:volume,extent,axis,layers,direction,infrared},`
     ${bedGLSL}
-    varying float progress;
-    varying float edge;
+    attribute float layer;
+    uniform float axis, layers, direction;
+    uniform vec3 extent;
+    varying vec3 coord;
+    varying float thickness;
     void main(){
-      vec3 p=position;
-      progress=uv.x;
-      p.z+=smoothstep(.72,1.,progress)*relief(p.xy).x;
-      vec4 v=modelViewMatrix*vec4(p,1.);
-      edge=pow(1.-abs(dot(normalize(normalMatrix*normal),normalize(v.xyz))),2.);
-      gl_Position=projectionMatrix*v;
+      float t=.5+direction*((layer+.5)/layers-.5);
+      vec3 n;
+      if(axis<.5){coord=vec3(t,uv);n=vec3(1.,0.,0.);}
+      else if(axis<1.5){coord=vec3(uv.x,t,uv.y);n=vec3(0.,1.,0.);}
+      else {coord=vec3(uv,t);n=vec3(0.,0.,1.);}
+      vec3 p=(coord-vec3(.5,.5,0.))*extent;
+      if(p.z<5.)p.z+=(1.-smoothstep(0.,5.,p.z))*relief(p.xy).x;
+      vec4 mv=modelViewMatrix*vec4(p,1.);
+      float cosView=abs(dot(normalize(normalMatrix*n),normalize(mv.xyz)));
+      thickness=dot(n,extent)/(layers*max(.35,cosView));
+      gl_Position=projectionMatrix*mv;
     }`);
+  beamMat.premultipliedAlpha=true;
+  // Composite the soft field at its own resolution. A stack of translucent
+  // layers at full MSAA resolution is expensive on integrated graphics.
+  // Only the density uses this pass. The glass, belt and map stay at full DPI.
+  const buffer=new T.WebGLRenderTarget(1,1,{depthBuffer:true});
+  const composite=effect(`
+    varying vec2 vUV;
+    uniform sampler2D lightMap;
+    void main(){gl_FragColor=texture2D(lightMap,vUV);}
+  `,{lightMap:uniform(buffer.texture)},`
+    varying vec2 vUV;
+    void main(){vUV=uv;gl_Position=vec4(position.xy,0.,1.);}
+  `);
+  composite.premultipliedAlpha=true;
+  composite.depthTest=false;
+  composite.side=T.FrontSide;
+  const screen=new T.Mesh(new T.PlaneGeometry(2,2),composite);
+  screen.name='Ray_Density_Composite';
+  screen.renderOrder=7;
+  screen.visible=screen.frustumCulled=false;
+  root.add(screen);
+  const pass=new T.Scene(), blockers=new T.Group();
+  const depthOnly=new T.MeshBasicMaterial({colorWrite:false,side:T.DoubleSide});
+  const product=new T.Mesh(new T.PlaneGeometry(1,1,44,72),new T.ShaderMaterial({
+    uniforms:{...surface,beltWidth:uniform(40)},colorWrite:false,side:T.DoubleSide,
+    vertexShader:`${bedGLSL}
+      uniform float beltWidth;
+      void main(){
+        vec2 xy=position.xy*vec2(beltWidth,84.);
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(xy,relief(xy).x,1.);
+      }`,
+    fragmentShader:'void main(){gl_FragColor=vec4(0.);}'
+  }));
+  product.frustumCulled=false;
+  product.matrixAutoUpdate=false;
+  pass.add(product,blockers);
+  let sourceHead=null,proxy=null;
+  const savedColor=new T.Color();
+  function prepareDensity(renderer,camera,head){
+    screen.visible=false;
+    const mesh=beams.children[0];
+    beams.visible=Boolean(mesh && state.smooth && state.rays && state.powerScale>0);
+    if(!root.visible || !beams.visible)return;
+    // At rig scale use normal scene depth for all surrounding components.
+    const span=camera.position.distanceTo(root.position)*2000*Math.tan(camera.fov*Math.PI/360);
+    if(span>135)return;
+    if(head!==sourceHead){
+      blockers.clear();
+      sourceHead=head;
+      head.updateWorldMatrix(true,true);
+      head.traverseVisible(o=>{
+        if(!o.isMesh || o.material.transparent || !/LED_(Emitter|Housing)/.test(o.parent?.name+' '+o.name))return;
+        const stop=new T.Mesh(o.geometry,depthOnly);
+        stop.matrixAutoUpdate=false;
+        stop.matrix.copy(o.matrixWorld);
+        blockers.add(stop);
+      });
+    }
+    if(!proxy || proxy.geometry!==mesh.geometry){
+      proxy?.removeFromParent();
+      proxy=new T.Mesh(mesh.geometry,beamMat);
+      proxy.onBeforeRender=mesh.onBeforeRender;
+      proxy.frustumCulled=proxy.matrixAutoUpdate=false;
+      pass.add(proxy);
+    }
+    root.updateWorldMatrix(true,false);
+    proxy.matrix.copy(root.matrixWorld);
+    product.matrix.copy(root.matrixWorld);
+    product.material.uniforms.beltWidth.value=state.width;
+    const h=Math.round(Math.min(340,viewport.value.y,540/camera.aspect));
+    buffer.setSize(Math.max(1,Math.round(h*camera.aspect)),Math.max(1,h));
+    const previous=renderer.getRenderTarget(),alpha=renderer.getClearAlpha(),shadow=renderer.shadowMap.needsUpdate;
+    renderer.getClearColor(savedColor);
+    try {
+      renderer.setRenderTarget(buffer);
+      renderer.setClearColor(0,0);
+      renderer.shadowMap.needsUpdate=false;
+      renderer.render(pass,camera);
+    } finally {
+      renderer.setRenderTarget(previous);
+      renderer.setClearColor(savedColor,alpha);
+      renderer.shadowMap.needsUpdate=shadow;
+    }
+    beams.visible=false;
+    screen.visible=true;
+  }
   function clearBeams(){
+    proxy?.removeFromParent();
+    proxy=null;
+    screen.visible=false;
     for(const o of beams.children)o.geometry.dispose();
     beams.clear();
+    volume.value?.dispose();
+    volume.value=null;
   }
-  function envelope(paths,sign){
-    const row=paths.filter(p=>sign*p[1]>0);
-    if(!row.length)return;
-    const y=row.reduce((v,p)=>v+p[1],0)/row.length;
-    const z=row.reduce((v,p)=>v+p[2],0)/row.length;
-    const length=Math.hypot(y,z);
-    if(length<.01)return;
-    const uy=y/length, uz=z/length, sections=20, sides=32;
-    const bins=Array.from({length:sections+1},()=>[]);
-    for(const p of row){
-      for(let j=3;j<p.length;j+=3){
-        const u=p[j-2]*uy+p[j-1]*uz, v=p[j+1]*uy+p[j+2]*uz;
-        if(u-v<1e-6)continue;
-        const start=Math.max(1,Math.ceil(sections*(1-u/length)));
-        for(let i=start;i<sections && length*(1-i/sections)>=v;i++){
-          const f=(u-length*(1-i/sections))/(u-v);
-          bins[i].push((p[j-2]+f*(p[j+1]-p[j-2]))*uz-(p[j-1]+f*(p[j+2]-p[j-1]))*uy);
-        }
-      }
-    }
-    const rings=bins.map((b,i)=>{
-      if(i===0)return [-.72,.72];
-      if(i===sections)return [-2,2];
-      b.sort((a,b)=>a-b);
-      return b.length?[b[Math.floor(.02*b.length)],b[Math.floor(.98*b.length)]]:[-1,1];
-    });
-    const pos=[],uv=[],idx=[];
-    for(let i=0;i<=sections;i++){
-      const t=i/sections, axial=length*(1-t), span=25*(1-t)+state.width*.5*t;
-      const [lo,hi]=rings[i].map((v,k)=>i===0||i===sections?v:(rings[i-1][k]+2*v+rings[i+1][k])*.25);
-      for(let j=0;j<sides;j++){
-        const a=j*2*Math.PI/sides;
-        const square=v=>Math.sign(v)*Math.pow(Math.abs(v),.32);
-        const q=(lo+hi)*.5+Math.max(.15,(hi-lo)*.5)*square(Math.sin(a));
-        const end=T.MathUtils.smoothstep(t,.76,1);
-        pos.push(span*square(Math.cos(a)),axial*uy+q*(uz+(1-uz)*end),axial*uz-q*uy*(1-end));
-        uv.push(t,j/sides);
-        if(i>0){
-          const a0=(i-1)*sides+j,a1=(i-1)*sides+(j+1)%sides;
-          idx.push(a0,a1,a0+sides,a1,a1+sides,a0+sides);
-        }
-      }
-    }
-    const g=new T.BufferGeometry();
-    g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
-    g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
-    g.setIndex(idx);g.computeVertexNormals();
-    const mesh=new T.Mesh(g,beamMat);
-    mesh.name=sign>0?'Envelope_A':'Envelope_B';
-    mesh.renderOrder=7; mesh.frustumCulled=false; beams.add(mesh);
+  function buildDensity(rays,hits,spill){
+    // Use the unbiased population, including recorded spill and losses.
+    // The small legacy JSON fallback has only hit/spill paths.
+    const paths=state.missRays ? (rays?.uniform || hits.concat(spill)) : hits;
+    if(!paths.length)return;
+    const {data,nx,ny,nz,halfY,height,peak}=rayDensityVolume(paths,state.rayWeight);
+    if(!(peak>0))return;
+    const tex=new T.Data3DTexture(data,nx,ny,nz);
+    tex.format=T.RedFormat;
+    tex.minFilter=tex.magFilter=T.LinearFilter;
+    tex.unpackAlignment=1;
+    tex.needsUpdate=true;
+    volume.value=tex;
+    extent.value.set(60,halfY*2,height);
+    infrared.value=state.band==='nir';
+    const plane=new T.PlaneGeometry(1,1,32,14);
+    const geo=new T.InstancedBufferGeometry();
+    geo.setIndex(plane.index);
+    for(const key of ['position','uv'])geo.setAttribute(key,plane.attributes[key]);
+    geo.setAttribute('layer',new T.InstancedBufferAttribute(Float32Array.from({length:128},(_,i)=>i),1));
+    const mesh=new T.Mesh(geo,beamMat);
+    mesh.name='MC_Ray_Density';
+    mesh.userData.paths=paths.length;
+    mesh.frustumCulled=false;
+    mesh.renderOrder=7;
+    mesh.onBeforeRender=(_renderer,_scene,camera)=>{
+      const m=camera.matrixWorld.elements;
+      const a=Math.abs(m[8]),b=Math.abs(m[9]),c=Math.abs(m[10]);
+      const k=a>=b && a>=c ? 0 : b>=c ? 1 : 2;
+      axis.value=k;
+      direction.value=m[8+k]>0?1:-1;
+      // Along the LED arrays the density varies slowly. Increase resolution
+      // for oblique and cross-belt views without changing integrated opacity.
+      layers.value=geo.instanceCount=k===0 ? (a>.98 ? 16 : 32) : Math.min(48,k===1?ny:nz);
+    };
+    beams.add(mesh);
   }
   function styleRays() {
     const n=Math.max(1,root.userData.displayed);
@@ -595,20 +758,22 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     if (state.raySet) return state.raySet;
     return state.band === 'nir' ? presetData?.rays_nir_mm : presetData?.rays_kino_mm;
   }
-  function rebuild() {
+  function rebuild(updatePaths = true) {
     if (!presetData) return;
-    for (const lines of [hitLines, missLines, lostLines]) if (lines) { lines.removeFromParent(); lines.geometry.dispose(); }
     const rays = raySource();
     const fits = p => Math.abs(p[p.length - 3]) <= state.width / 2;
-    hitLines=missLines=lostLines=null;
-    clearBeams();
     const hits=(rays?.hit || []).filter(fits);
     const spill=(rays?.miss || []).filter(fits);
     rayField=computeRayField(hits,spill);
     uploadField();
+    // Changing the drive scales the heatmap but not the relative density.
+    if(!updatePaths)return;
+    for(const lines of [hitLines,missLines,lostLines])if(lines){lines.removeFromParent();lines.geometry.dispose();}
+    hitLines=missLines=lostLines=null;
+    clearBeams();
     root.userData.displayed=0;
     if(state.smooth) {
-      envelope(hits,1); envelope(hits,-1);
+      buildDensity(rays,hits,spill);
       return;
     }
     let hitSel, missSel, lostSel=[];
@@ -824,7 +989,7 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     showKeepout: 'keepout', uniformRays: 'uniform', rayCount: 'count', band: 'band', beltWidthMm: 'width',
     smooth: 'smooth', raySet: 'raySet', rayWeight: 'rayWeight', powerScale: 'powerScale'};
   return {
-    root,
+    root,prepareDensity,
     setPreset(p) { this.setOptions({preset: p}); },
     setViewport(w, h) { viewport.value.set(w, h); },
     isSmooth: () => state.smooth && state.rays,
@@ -833,17 +998,18 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     getViewport: () => viewport.value,
     setStation(yMm) { surface.station.value = yMm; root.position.y = yMm * MM; },
     setOptions(opts = {}) {
-      let reload = opts.preset && opts.preset !== presetData, redraw = false;
+      let reload = opts.preset && opts.preset !== presetData, redraw = false, powerChanged = false;
       for (const [name, key] of Object.entries(style)) {
         if (opts[name] === undefined || opts[name] === state[key]) continue;
         state[key] = opts[name];
         if (key === 'band') reload = true;
         if (key === 'width') updateTargetFrame(state.width);
+        if (key === 'powerScale') powerChanged = true;
         if (key === 'missRays' || key === 'count' || key === 'uniform' || key === 'width' || key === 'raySet' ||
-            key === 'rayWeight' || key === 'powerScale' || key === 'smooth') redraw = true;
+            key === 'rayWeight' || key === 'smooth') redraw = true;
       }
       if (reload) setPreset(opts.preset || presetData);
-      if (redraw || reload) rebuild();
+      if (redraw || reload || powerChanged) rebuild(Boolean(redraw || reload));
       const light = state.rays && state.powerScale>0;
       beams.visible=light && state.smooth;
       if (hitLines) hitLines.visible = light;
@@ -858,6 +1024,9 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     },
     dispose() {
       clearBeams(); beamMat.dispose();
+      blockers.clear(); depthOnly.dispose();
+      product.geometry.dispose(); product.material.dispose();
+      buffer.dispose(); screen.geometry.dispose(); composite.dispose();
       if (hitLines) hitLines.geometry.dispose();
       if (missLines) missLines.geometry.dispose();
       if (lostLines) lostLines.geometry.dispose();

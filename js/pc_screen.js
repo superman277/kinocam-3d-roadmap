@@ -169,7 +169,7 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
     ctx.fillStyle = '#c9d1dd'; ctx.font = '600 13px "Segoe UI", sans-serif';
     ctx.fillText(s.phase===2 ? 'VIS · 4 UV · interleaved' : 'VIS · 365 nm', px0, 54);
     ctx.fillStyle = '#8b95a5'; ctx.font = '12px Consolas, monospace';
-    ctx.fillText(`${N} px × ${count} lines  ·  Δx ${(fov / N * 1000).toFixed(0)} µm  ·  Δy ${(s.step_mm * 1000).toFixed(0)} µm`, px0 + 290, 54);
+    ctx.fillText(`${count} lines  ·  Δx ${(fov / N * 1000).toFixed(0)} µm  ·  Δy ${(s.step_mm * 1000).toFixed(0)} µm`, px0 + 310, 54);
     // 10 mm scale bar and pixel inset
     const bar = 10 * pw / fov;
     ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(px0 + 8, py0 + ph - 30, bar + 16, 22);
@@ -252,7 +252,7 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
     ctx.fillStyle = '#121620'; ctx.fillRect(0, H - 36, W, 36);
     for (let k = 0; k < 24; k++) { ctx.fillStyle = `hsl(${270 - k * 11}, 75%, ${45 + (k % 3) * 6}%)`; ctx.fillRect(18 + k * 9, H - 26, 7, 16); }
     ctx.fillStyle = '#9aa3b2'; ctx.font = '12px Consolas, monospace';
-    ctx.fillText(`${req ? req.bands : 270} bands · line ${s.frame_index.toLocaleString('en-US')} · belt ${(s.speed_mm_s / 10).toFixed(2)} cm/s`, 250, H - 18);
+    ctx.fillText(`VIS + NIR · line ${s.frame_index.toLocaleString('en-US')} · belt ${(s.speed_mm_s / 10).toFixed(2)} cm/s`, 250, H - 18);
     texture.needsUpdate = true;
     view?.invalidate?.();
   }
