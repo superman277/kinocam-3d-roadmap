@@ -1,0 +1,1129 @@
+/**
+ * KinoCam Z-up raster viewport. Use an import map or bundler providing "three"
+ * and "three/addons/" from the SAME package (tested with r180).
+ *
+ *   import {createScene3D} from './scene3d.js';
+ *   const view = await createScene3D(container, {params: {phase: 1}, onFrame});
+ *   view.setParams({height_mm: 283, belt_width_mm: 50});
+ *   view.setPreset('belt'); view.fitRulerToDy(); view.setAnimated(false);
+ *   await view.swapLEDBar('UV', 'led_bar_uv.glb'); // or URL, File, ArrayBuffer
+ *   const {position, target, fov} = view.getCameraState(); // metres, vertical degrees
+ *   view.dispose();
+ *
+ * getRenderState() also includes the displayed slider values and cam_* keys.
+ * Use the same aspect ratio in Cycles. onFrame receives the physics snapshot.
+ * Options: dimensions, dimensionsURL, modelBase, onFallback, onFrame, params,
+ * simulation, preset, maxPixelRatio, adaptiveResolution, autoStart.
+ */
+import * as T from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {ConveyorSimulation, projectSlit} from './physics_engine.js';
+import {createHeatsinkAssembly} from './heatsink3d.js';
+import {createOpticalPath, createBeltDetail, createLedOpticsOverlay, createSmoothRayFX, studioFloor, createStudioEnvironment} from './shaders.js';
+
+const mm = .001;
+const vec = (x,y,z) => new T.Vector3(x,y,z);
+const xyz = (x,y,z) => vec(x*mm,y*mm,z*mm);
+const clamp = T.MathUtils.clamp;
+const lerp = T.MathUtils.lerp;
+const modelRoot = new URL('../assets/models/',import.meta.url);
+// '../config' works for server.py (/js -> /config), the bundle and a sub-path
+// host such as GitHub Pages (/repo/js -> /repo/config); '../../config' is the
+// repository layout (web/js -> config).
+const configURLs = [new URL('../config/dimensions.json',import.meta.url),new URL('../../config/dimensions.json',import.meta.url)];
+const LIGHTS = ['UV','NIR'];
+export const CAMERA_PRESETS = Object.freeze({
+  isometric:'Isometric',front:'Front Optics',belt:'Belt Δy Cutaway',led:'LED Close-Up',top:'Top Plan',
+  power:'T-Light & Sync',camera:'KinoCam Detail',
+});
+
+// Snapshot for a static web/ bundle with no config route. Prefer supplied JSON
+// or the shared file. Pivots and morph endpoints come from the GLBs themselves.
+const defaults = {
+  station_spacing_mm: 160,
+  height_mm: 200,
+  belt_width_mm: 40,
+  kinocam: {"reference":"KinoCam","depth_x_mm":40,"width_y_mm":40,"height_mm":150,"max_fps":100},
+  objective: {"reference":"Thorlabs MVL16M23","focal_length_mm":16,"f_number":4,"grating_diameter_mm":5,"slit_length_mm":3,"slit_width_mm":0.05,"barrel_diameter_mm":33.5,"pupil_to_mount_mm":36.6},
+  led_bar: {"mount_mode":"belt_close","default_optics":"side_ellipse_sheet","nichia_part":"Nichia NVSU233B U365","length_x_mm":52,"width_y_mm":44,"height_mm":22,"cylindrical_lens_diameter_mm":4,"diodes":26,"mount_lift_mm":0,"flour_margin_mm":1,"min_clearance_mm":3.5,"led_window_height_mm":20.53,"clearance_mm":3.54,"row_tilt_deg":35,"offset_y_mm":-14.63,"drop_from_pupil_mm":179.47,"cooling_port_diameter_mm":8,"uv_nm":[365,375,385,395],"nir_nm":980},
+  t_light: {"reference":"GoyaLab T-Light (Electrical LED Driver)","depth_x_mm":74,"width_y_mm":84,"height_mm":28,"max_power_w":20,"units_per_bar":[1,1],"stack_gap_mm":6,"clearance_from_inlet_mm":94,"center_x_mm":46},
+  t_link: {"depth_x_mm":74,"width_y_mm":84,"height_mm":32},
+  pc_indus: {"depth_x_mm":158,"width_y_mm":215,"height_mm":115,"center_x_mm":-66,"clearance_from_outlet_mm":43,"monitor_width_mm":272,"monitor_height_mm":169,"monitor_depth_mm":17,"stand_height_mm":32,"monitor_yaw_deg":-13},
+  gantry: {"backset_mm":100,"post_width_mm":32,"beam_depth_mm":25,"beam_height_mm":40,"post_outset_mm":115,"slide_width_mm":22},
+  conveyor: {"end_allowance_mm":204,"roller_diameter_mm":42,"belt_thickness_mm":2,"flour_thickness_mm":16,"flour_pv_mm":5,"rail_width_mm":9,"rail_height_mm":31,"rail_gap_mm":2,"floor_z_mm":-83,"foot_span_mm":164},
+};
+const modules = [
+  ['gantry.glb','Gantry_Z_Carriage','Station1_VIS','Station2_NIR','KinoCam_VIS','KinoCam_NIR',
+   'LED_Mount_UV','LED_Mount_NIR','LED_Bar_UV','LED_Bar_NIR','LED_Emitter_UV','LED_Emitter_NIR',
+   'Cooling_Port_UV','Cooling_Port_NIR','Objective_16mm_VIS','Objective_16mm_NIR'],
+  ['conveyor.glb','Conveyor_Assembly','Conveyor_Frame','Belt_Surface','Flour_Bed','Roller_In','Roller_Out'],
+  ['t_lights.glb','TLight_1','TLight_2','SPI_Power_Cables'],
+  ['external_pc.glb','External_PC_Group','PC_Indus_Chassis','PC_Monitor_Hypercube','Cam_Cables_T1_T2','Speed_IO_Cable'],
+  ['phase2.glb','Phase2_Group','TLink_Box','TLink_24V_Cable','TLink_Trig_Cables'],
+];
+
+function release(root) {
+  const resources = new Set();
+  root.traverse(o => {
+    if (o.geometry) resources.add(o.geometry);
+    for (const mat of [o.material].flat()) if (mat) {
+      resources.add(mat);
+      for (const v of Object.values(mat)) if (v?.isTexture) resources.add(v);
+      for (const u of Object.values(mat.uniforms || {})) if (u.value?.isTexture) resources.add(u.value);
+    }
+  });
+  for (const r of resources) r.dispose();
+}
+
+async function dimensions(options) {
+  if (options.dimensions) return options.dimensions;
+  for (const url of options.dimensionsURL ? [options.dimensionsURL] : configURLs) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) return await response.json();
+    } catch { /* The offline bundle can embed the config through options.dimensions. */ }
+  }
+  return defaults;
+}
+
+function group(parent,name,x=0,y=0,z=0) {
+  const g = new T.Group();
+  g.name = name;
+  g.position.set(x*mm,y*mm,z*mm);
+  parent.add(g);
+  return g;
+}
+
+/** One independently replaceable proxy tree per absent/invalid GLB. */
+function proxy(index,d) {
+  const root = new T.Group(), S = d.station_spacing_mm, H = d.height_mm, W = d.belt_width_mm;
+  const {kinocam:k, objective:o, led_bar:l, gantry:g, t_light:t, pc_indus:p, conveyor:c} = d;
+  const floor = c.floor_z_mm, E = c.end_allowance_mm, length = S+2*E;
+  const A = o.pupil_to_mount_mm, B = g.backset_mm, R = c.roller_diameter_mm/2;
+  const zx = -c.flour_thickness_mm-c.belt_thickness_mm-R;
+  const tx = t.center_x_mm, ty = -E-t.clearance_from_inlet_mm-Math.max(t.width_y_mm,d.t_link.width_y_mm)/2;
+  const tz=floor+2+t.height_mm/2, step=t.depth_x_mm+30;
+  const px = p.center_x_mm, py = S+E+p.clearance_from_outlet_mm+p.width_y_mm/2;
+  const metal = 0x9eafbf, shell = 0x293848, black = 0x101924, cyan = 0x4fe3ff;
+  const accents = [0x926bff,0xff624c];
+  function shape(parent,name,geo,pos,color,glow=false) {
+    const mat = new T.MeshStandardMaterial({color,roughness:.37,metalness:color===metal ? .76 : .27});
+    if (glow) { mat.emissive.set(color); mat.emissiveIntensity = 1.35; }
+    const mesh = new T.Mesh(geo,mat);
+    mesh.name = name;
+    mesh.position.copy(xyz(...pos));
+    parent.add(mesh);
+    return mesh;
+  }
+  function box(parent,name,pos,size,col,glow=false) {
+    return shape(parent,name,new T.BoxGeometry(...size.map(v=>v*mm)),pos,col,glow);
+  }
+  function tube(parent,name,pos,r,h,col,axis='z',glow=false) {
+    const geo = new T.CylinderGeometry(r*mm,r*mm,h*mm,24);
+    if (axis==='z') geo.rotateX(Math.PI/2);
+    if (axis==='x') geo.rotateZ(Math.PI/2);
+    return shape(parent,name,geo,pos,col,glow);
+  }
+  function cable(parent,name,path,col,moving=false) {
+    const curve = new T.CatmullRomCurve3(path.map(pt=>xyz(...pt)));
+    const geo = new T.TubeGeometry(curve,36,.0024,6);
+    if (moving) {
+      const attr = geo.attributes.position.clone();
+      for (let j=0;j<attr.count;j++)
+        attr.setZ(j,attr.getZ(j)+.2*clamp((attr.getZ(j)-.04)/.08,0,1));
+      attr.name = 'GantryTravel';
+      geo.morphAttributes.position = [attr];
+    }
+    return shape(parent,name,geo,[0,0,0],col);
+  }
+  if (index===0) {
+    const base=group(root,'Gantry_Base'), lift=group(root,'Gantry_Z_Carriage',0,0,H);
+    const top=A+k.height_mm/2, out=g.post_outset_mm;
+    for (const y of [-out,S+out]) {
+      box(base,'Foot',[-B,y,floor+8],[99,64,16],shell);
+      box(base,'Upright',[-B,y,(floor+H+top)/2],[g.post_width_mm,g.post_width_mm,H+top-floor],metal);
+      box(lift,'Slide',[-B,y,top-130],[g.slide_width_mm,g.slide_width_mm,260],shell);
+    }
+    box(lift,'Z_Slide',[-B,S/2,top],[g.beam_depth_mm,S+2*out+g.post_width_mm,g.beam_height_mm],shell);
+    LIGHTS.forEach((key,i)=>{
+      const suffix=i?'NIR':'VIS', accent=accents[i];
+      const station=group(lift,'Station'+(i+1)+'_'+suffix,0,S*i);
+      box(station,'Arm',[-B/2,0,top],[B,30,26],metal);
+      const cam=group(station,'KinoCam_'+suffix,0,0,A);
+      box(cam,'Case',[0,0,k.height_mm/2],[k.depth_x_mm,k.width_y_mm,k.height_mm],shell);
+      box(cam,'ID',[0,0,6],[k.depth_x_mm+1,k.width_y_mm+1,3],accent);
+      box(cam,'Face',[k.depth_x_mm/2,0,k.height_mm*.54],[1,k.width_y_mm*.76,k.height_mm*.48],black);
+      box(cam,'Mark',[k.depth_x_mm/2+1,0,k.height_mm*.65],[1,k.width_y_mm*.53,2],accent,true);
+      const lens=group(station,'Objective_16mm_'+suffix);
+      tube(lens,'Barrel',[0,0,A/2],o.barrel_diameter_mm/2,A,black);
+      for (const u of [.1,.65,.95]) tube(lens,'Ring',[0,0,A*u],o.barrel_diameter_mm/2+1,2,metal);
+      const mount=group(base,'LED_Mount_'+key,0,S*i,l.mount_lift_mm);
+      mount.userData.mount_mode='belt_close';
+      const bar=group(mount,'LED_Bar_'+key);
+      for(const sign of [-1,1]){
+        const row=group(bar,'LED_Row',0,sign*14.63,20.53);
+        row.rotation.x=-sign*35*Math.PI/180;
+        box(row,'Housing',[0,0,2],[57,8,3],shell);
+        tube(row,'LED_Emitter_'+key,[0,0,-1],1.7,52,accent,'x',true);
+        for(let j=0;j<15;j++)box(row,'Heatsink',[(j-7)*4,0,18],[1.2,7,30],metal);
+      }
+      tube(bar,'Cooling_Port_'+key,[-30,14,20],4,9,cyan,'x');
+      box(mount,'Hanger',[-(B+30)/2,0,20],[B-26,12,10],metal);
+    });
+  } else if (index===1) {
+    const frame=group(root,'Conveyor_Assembly'), rails=group(frame,'Conveyor_Frame');
+    const railX=W/2+c.rail_gap_mm+c.rail_width_mm/2;
+    box(frame,'Belt_Surface',[0,S/2,-c.flour_thickness_mm-c.belt_thickness_mm/2],[W,length,c.belt_thickness_mm],black).userData.span=true;
+    box(frame,'Flour_Bed',[0,S/2,-c.flour_thickness_mm/2],[W,length-8,c.flour_thickness_mm],0xf6e6c6).userData.span=true;
+    for (const sign of [-1,1]) {
+      const y=S/2+sign*length/2;
+      const rail=box(rails,'Rail',[sign*railX,S/2,zx],[c.rail_width_mm,length+28,c.rail_height_mm],metal);
+      rail.userData.rail=sign;
+      const roll=group(frame,sign>0?'Roller_Out':'Roller_In',0,y,zx);
+      tube(roll,'Drum',[0,0,0],R,W+2,black,'x');
+      tube(roll,'Axle',[0,0,0],8,railX*2+20,metal,'x');
+      box(roll,'Spoke',[railX+10.2,0,3.8],[.8,1.3,7],cyan,true);
+      roll.userData.span=true;
+      box(rails,'Stand',[0,y-sign*55,(floor+zx)/2],[c.foot_span_mm,31,zx-floor],shell);
+    }
+  } else if (index===2) {
+    const cables=group(root,'SPI_Power_Cables');
+    for (const i of [0,1]) {
+      const x=tx-i*step,unit=group(root,'TLight_'+(i+1),x,ty,tz);
+      box(unit,'Driver',[0,0,0],[t.depth_x_mm,t.width_y_mm,t.height_mm],shell);
+      box(unit,'Status',[0,0,t.height_mm/2],[33,55,1],0xf97523);
+      box(unit,'AC_DC',[0,107,-6],[56,25,20],shell);
+      cable(cables,'Supply',[[x,ty+42,tz],[x,ty+97,tz-6]],black);
+      cable(cables,'LED_Power',[[x,ty-42,tz],[x,ty-90,tz],[-220,ty-90,tz],[-220,ty,tz],
+        [-140,S*i,l.led_window_height_mm],[-30,S*i,l.led_window_height_mm]],black);
+    }
+  } else if (index===3) {
+    const pc=group(root,'External_PC_Group'), z=floor+8+p.height_mm;
+    box(pc,'PC_Indus_Chassis',[px,py,z-p.height_mm/2],[p.depth_x_mm,p.width_y_mm,p.height_mm],shell);
+    box(pc,'Frame_Grabber',[px+p.depth_x_mm/2,py-25,z-p.height_mm*.6],[4,100,35],black);
+    box(pc,'Pedestal',[px,py,z+p.stand_height_mm/2],[24,56,p.stand_height_mm],metal);
+    const display=group(pc,'PC_Monitor_Hypercube',px,py,z+p.stand_height_mm+p.monitor_height_mm/2);
+    display.rotation.z=p.monitor_yaw_deg*Math.PI/180;
+    box(display,'Monitor',[0,0,0],[p.monitor_depth_mm,p.monitor_width_mm,p.monitor_height_mm],black);
+    for (let n=0;n<12;n++)
+      box(display,'Spectrum',[p.monitor_depth_mm/2+1,n*8-44,n*2-11],[2,7,92],new T.Color().setHSL(.74-n*.065,.85,.53),true);
+    const cam=group(pc,'Cam_Cables_T1_T2');
+    for (const i of [0,1]) cable(cam,'T'+(i+1),[[0,i*S,H+A+k.height_mm],[0,i*S,H+A+k.height_mm+55],
+      [-148,i*S,H+A+k.height_mm],[-150,S+100,H],[-150,S+110,0],[px,py,0]],accents[i],true);
+    cable(pc,'Speed_IO_Cable',[[px,py,-30],[-131,S+E,-62],[-W/2,S+E-40,zx]],black);
+  } else {
+    const phase=group(root,'Phase2_Group'), link=d.t_link;
+    const z=floor+2+link.height_mm/2,x=tx-2*step;
+    box(phase,'TLink_Box',[x,ty,z],[link.depth_x_mm,link.width_y_mm,link.height_mm],shell);
+    cable(phase,'TLink_24V_Cable',[[px,py,0],[-260,py,floor+6],[-260,ty,floor+6],[x,ty,z]],0xffa322);
+    const trig=group(phase,'TLink_Trig_Cables');
+    for(const i of [0,1])cable(trig,'Sync',[[x+14-i*28,ty+42,z],[x,ty+87-i*12,z],
+      [tx-i*step,ty+82,tz]],0xffa322);
+  }
+  return root;
+}
+
+
+// Project true world locations into a non-interactive overlay. Only redraw when
+// the view, ruler or measurement changes. No per-frame texture uploads for text.
+function annotations(canvas, camera) {
+  const ctx=canvas.getContext('2d'), q=new T.Quaternion(), matrix=new T.Matrix4();
+  const point=vec(0,0,0);
+  let width, height, last='';
+  function project(x,y,z) {
+    point.set(x*mm,y*mm,z*mm).project(camera);
+    return [(1+point.x)*width/2,(1-point.y)*height/2,point.z];
+  }
+  function line(a,b,col,w=1) {
+    ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]);
+    ctx.strokeStyle=col; ctx.lineWidth=w; ctx.stroke();
+  }
+  function chip(x,y,text,fg,out,small=false) {
+    ctx.font=small?'600 11px "Inter","Segoe UI",sans-serif':'600 12px "Inter","Segoe UI",sans-serif';
+    const w=ctx.measureText(text).width+(small?13:20),h=small?19:24;
+    x=clamp(x,w/2+3,width-w/2-3);
+    y=clamp(y,h/2+3,height-h/2-3);
+    ctx.beginPath(); ctx.roundRect(x-w/2,y-h/2,w,h,4);
+    ctx.fillStyle='rgba(16,16,19,.92)'; ctx.fill();
+    ctx.strokeStyle=out; ctx.lineWidth=1; ctx.stroke();
+    ctx.fillStyle=fg; ctx.fillText(text,x,y);
+  }
+  function arrow(tip, angle, col) {
+    const a=tip[0], b=tip[1], dx=Math.cos(angle)*6, dy=Math.sin(angle)*6;
+    ctx.beginPath(); ctx.moveTo(a,b);
+    ctx.lineTo(a-dx+.5*dy,b-dy-.5*dx); ctx.lineTo(a-dx-.5*dy,b-dy+.5*dx);
+    ctx.closePath(); ctx.fillStyle=col; ctx.fill();
+  }
+  function drawTriad() {
+    q.copy(camera.quaternion).invert();
+    const cx=42,cy=height-42;
+    const axes=[[vec(1,0,0),'X','#e05252'],[vec(0,1,0),'Y','#4ade80'],[vec(0,0,1),'Z','#60a5fa']];
+    for (const [v] of axes) v.applyQuaternion(q);
+    ctx.save(); ctx.translate(cx,cy);
+    ctx.beginPath();ctx.arc(0,0,30,0,Math.PI*2);ctx.fillStyle='rgba(16,16,19,.55)';ctx.fill();
+    ctx.strokeStyle='rgba(255,255,255,.10)';ctx.lineWidth=1;ctx.stroke();
+    for(const [v,label,col] of axes.sort((a,b)=>a[0].z-b[0].z)) {
+      const tip=[v.x*19,-v.y*19];
+      line([0,0],tip,col,1.6);
+      if(Math.hypot(...tip)>6) arrow(tip,Math.atan2(tip[1],tip[0]),col);
+      ctx.font='600 10px "Inter","Segoe UI",sans-serif';ctx.fillStyle=col;
+      ctx.fillText(label,v.x*25,-v.y*25);
+    }
+    ctx.restore();
+  }
+  let simpleHud=true;
+  return {
+    setSimple(on){ simpleHud=Boolean(on); last=''; },
+    resize(w,h){
+      const dpr=clamp(window.devicePixelRatio || 1,1.5,2);
+      width=w; height=h;
+      canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);
+      ctx.setTransform(dpr,0,0,dpr,0,0);
+      last='';
+    },
+    draw(s,W,end,inlet){
+      const signature=[W,s.dy_mm,s.ruler_mm,camera.fov,width,height,simpleHud].join('|');
+      if(last===signature && matrix.equals(camera.matrixWorld)) return;
+      last=signature; matrix.copy(camera.matrixWorld);
+      ctx.clearRect(0,0,width,height);
+      ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineCap='round';
+      const side=camera.position.x<0?-1:1, x=side*W/2;
+      const origin=project(0,0,0), edge=project(x,0,0);
+      const zoom=Math.hypot(origin[0]-edge[0],origin[1]-edge[1]);
+      const yellow='#f5c451', ice='#d4d4d8', dark='#111114';
+      if (origin[2]<1 && origin[2]>-1 && camera.position.z>-.001 &&
+          origin[0]>-30 && origin[0]<width+30 && origin[1]>-30 && origin[1]<height+30) {
+        const yy=-Math.min(inlet-10,zoom>64 ? Math.max(W*.61,s.ruler_mm*.32) : inlet*.57);
+        const a=project(-x,yy,.4),b=project(x,yy,.4);
+        if (a[0]>0 && b[0]>0 && b[0]<width && a[0]<width) {
+          line(a,b,dark,3.2);line(a,b,ice,1.2);
+          for(const j of [-x,x]) {
+            const m=project(j,yy-(zoom>64 ? .8 : 5),.4),n=project(j,yy+(zoom>64 ? .8 : 5),.4);
+            line(m,n,dark,3.0);line(m,n,ice,1.2);
+          }
+          chip(b[0]-10,b[1]+17,Math.round(W)+' mm',ice,'rgba(255,255,255,.22)',true);
+        }
+        if (!simpleHud) {
+          ctx.font='600 10px "Inter","Segoe UI",sans-serif';
+          let prev, previousLabel;
+          for(const y of s.viewer.ticks_mm) {
+            if (y < -inlet || y > end) continue;
+            const p=project(x,y,.4),r=project(x+side*2.35,y,.4);
+            if(prev && Math.hypot(prev[0]-p[0],prev[1]-p[1])<3) continue;
+            line(p,r,dark,2.2);line(p,r,'#e4e4e7',1.1);
+            if(zoom>60 && (!previousLabel || Math.hypot(previousLabel[0]-p[0],previousLabel[1]-p[1])>29)) {
+              previousLabel=p;
+              const t=project(x+side*4.4,y,.4);
+              ctx.strokeStyle=dark;ctx.lineWidth=3;
+              const label=String(+y.toFixed(3));
+              ctx.strokeText(label,t[0],t[1]);ctx.fillStyle='#e4e4e7';ctx.fillText(label,t[0],t[1]);
+            }
+            prev=p;
+          }
+        }
+        const offset=zoom>64 ? 7 : 22;
+        const dy=Math.min(s.dy_mm,end);
+        const u=project(x+side*offset,0,.4),v=project(x+side*offset,dy,.4);
+        const direction=Math.atan2(v[1]-u[1],v[0]-u[0]), length=Math.hypot(u[0]-v[0],u[1]-v[1]);
+        const cos=Math.cos(direction),sin=Math.sin(direction);
+        ctx.setLineDash([2,3]); line(edge,u,yellow);line(project(x,dy,0),v,yellow);ctx.setLineDash([]);
+        const ext=length<23 ? 15 : 0;
+        const start=[u[0]-cos*ext,u[1]-sin*ext], stop=[v[0]+cos*ext,v[1]+sin*ext];
+        line(start,stop,dark,3.6);line(start,stop,yellow,1.6);
+        arrow(u,direction+(ext?0:Math.PI),yellow);
+        arrow(v,direction+(ext?Math.PI:0),yellow);
+        const value=s.dy_mm<.1 ? +(s.dy_mm*1000).toPrecision(4)+' µm' : +s.dy_mm.toPrecision(4)+' mm';
+        const mx=(u[0]+v[0])/2,my=(u[1]+v[1])/2;
+        const ly=my>height-36 ? my-24 : my+24;
+        line([mx,my],[mx,ly],yellow);
+        chip(mx,ly,'Δy  '+value,yellow,'rgba(245,196,81,.55)');
+      }
+      if (!simpleHud) drawTriad();
+    },
+  };
+}
+
+// Finish detail in object space. Mipmaps filter the grain below one pixel,
+// so a wide shot does not shimmer when the camera or gantry moves.
+function brushedFinish(){
+  const grain=new Uint8Array(256*256*4);
+  let seed=8731;
+  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  for(let y=0;y<256;y++){
+    const line=rand()*21;
+    for(let x=0;x<256;x++){
+      const n=(y*256+x)*4;
+      grain[n]=Math.floor(167+rand()*74);
+      grain[n+1]=Math.floor(177+line+55*rand());
+      grain[n+2]=240;grain[n+3]=255;
+    }
+  }
+  const tex=new T.DataTexture(grain,256,256);
+  tex.wrapS=tex.wrapT=T.RepeatWrapping;
+  tex.generateMipmaps=true;
+  tex.minFilter=T.LinearMipmapLinearFilter;tex.magFilter=T.LinearFilter;
+  tex.anisotropy=4;tex.needsUpdate=true;
+  return tex;
+}
+function prepare(root) {
+  let grain;
+  const converted=new Map();
+  root.traverse(o=>{
+    if(!o.isMesh)return;
+    const mat=o.material;
+    o.castShadow=!mat.transparent && !mat.transmission;
+    o.receiveShadow=o.castShadow;
+    for(const tex of [mat.map,mat.roughnessMap,mat.normalMap,mat.metalnessMap]){
+      if(!tex)continue;
+      tex.anisotropy=8;tex.generateMipmaps=true;tex.minFilter=T.LinearMipmapLinearFilter;
+      tex.needsUpdate=true;
+    }
+    if(mat.map && /T-Light|T-Link/i.test(mat.name)){
+      // Matte print on the horizontal lids needs less direct glare.
+      mat.roughness=.74;mat.metalness=.025;mat.envMapIntensity=.46;
+      mat.onBeforeCompile=shader=>{
+        shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',
+          '#include <map_fragment>\n diffuseColor.rgb=pow(diffuseColor.rgb,vec3(1.38))*.72;');
+      };
+    }
+    if(!mat.map && !mat.normalMap && !mat.transmission &&
+       /anodized|Lens black|aluminium|Ground steel|Graphite|knurled|jacket|PU \|/i.test(mat.name)){
+      const geo=o.geometry;
+      const {position:p,normal:n}=geo.attributes;
+      const uv=new Float32Array(p.count*2);
+      for(let j=0;j<p.count;j++){
+        const alongZ=Math.abs(n.getZ(j))>.7;
+        uv[2*j]=(Math.abs(n.getX(j))>.65?p.getY(j):p.getX(j))*32;
+        uv[2*j+1]=(alongZ?p.getY(j):p.getZ(j))*56;
+      }
+      geo.setAttribute('uv',new T.BufferAttribute(uv,2));
+      if(!mat.roughnessMap){
+        mat.roughnessMap=grain??=brushedFinish();
+        mat.roughness=Math.min(1,mat.roughness*1.22);
+        mat.bumpMap=grain;mat.bumpScale=.000028;
+      }
+    }
+    if(mat.transmission>0) {
+      if(!converted.has(mat)) {
+        const glass=new T.MeshStandardMaterial({name:mat.name, color:mat.color, metalness:.26,
+          roughness:.18, transparent:true, opacity:.48, depthWrite:false});
+        converted.set(mat,glass);
+      }
+      o.material=converted.get(mat);
+    }
+  });
+  for (const old of converted.keys()) old.dispose();
+}
+
+/**
+ * Merge rigid, static meshes that share a material into one draw call, in the
+ * frame of their rigid parent. Morph-target meshes, the LED heads, hangers
+ * and ports (swapped, hidden or recoloured at run time) are left untouched.
+ * Pixels are identical; only the number of draw calls and state changes drops.
+ */
+function batchStatic(root, skip=/^(LED_Mount_|Bar_Hanger_|Cooling_Port_)/) {
+  if(!root) return 0;
+  root.updateMatrixWorld(true);
+  const inv=new T.Matrix4().copy(root.matrixWorld).invert();
+  const groups=new Map();
+  (function walk(o){
+    for(const c of o.children){
+      if(skip.test(c.name)) continue;
+      if(c.isMesh && !c.isInstancedMesh && !c.isSkinnedMesh && !c.morphTargetInfluences &&
+         !Array.isArray(c.material) && c.visible && c.renderOrder===0){
+        const g=c.geometry, attrs=Object.keys(g.attributes).sort().join(',');
+        const key=[c.material.uuid,attrs,c.castShadow,c.receiveShadow,g.index?1:0].join('|');
+        if(!groups.has(key)) groups.set(key,[]);
+        groups.get(key).push(c);
+      }
+      walk(c);
+    }
+  })(root);
+  let removed=0;
+  const m=new T.Matrix4();
+  for(const meshes of groups.values()){
+    if(meshes.length<2) continue;
+    const geos=meshes.map(o=>{
+      const g=o.geometry.clone();
+      m.multiplyMatrices(inv,o.matrixWorld);
+      g.applyMatrix4(m);
+      if(m.determinant()<0 && g.index){       // mirrored part: keep front faces outward
+        const ix=g.index.array;
+        for(let i=0;i<ix.length;i+=3){const t=ix[i+1];ix[i+1]=ix[i+2];ix[i+2]=t;}
+      }
+      return g;
+    });
+    const merged=mergeGeometries(geos,false);
+    for(const g of geos) g.dispose();
+    if(!merged) continue;
+    const mesh=new T.Mesh(merged,meshes[0].material);
+    mesh.name=root.name+'_batch';
+    mesh.castShadow=meshes[0].castShadow;mesh.receiveShadow=meshes[0].receiveShadow;
+    root.add(mesh);
+    for(const o of meshes){o.removeFromParent();o.geometry.dispose();removed++;}
+    removed--;
+  }
+  return removed;
+}
+
+function indexRig(scene,d) {
+  const get=name=>scene.getObjectByName(name);
+  const carriage=get('Gantry_Z_Carriage');
+  const mounts=LIGHTS.map(k=>get('LED_Mount_'+k));
+  const rollers=[get('Roller_In'),get('Roller_Out')];
+  const phase=get('Phase2_Group'), materials=new Set();
+  phase.traverse(o=>{ if(o.isMesh) {
+    o.material.transparent=true;
+    o.material.forceSinglePass=true;
+    materials.add(o.material);
+  }});
+  const morphs=[],spans=[],rails=[];
+  scene.traverse(o=>{
+    for(const [control,i] of Object.entries(o.morphTargetDictionary||{})) {
+      if(!['GantryTravel','BeltWidth'].includes(control)) continue;
+      let parent=o;
+      while(parent.parent && !parent.userData.slider) parent=parent.parent;
+      const {from_mm,to_mm}=parent.userData;
+      const travel=control==='GantryTravel';
+      morphs.push({o,i,travel,from:from_mm??(travel?d.height_mm:d.belt_width_mm),to:to_mm??(travel?400:50)});
+    }
+    if(o.userData.span) spans.push(o);
+    if(o.userData.rail) rails.push([o,o.position.x]);
+  });
+  let emitters=[];
+  let heatsinksOn=true,glbHeatsinkHidden=false;
+  function refreshEmitters(){
+    emitters=[];
+    mounts.forEach((mount,i)=>mount.traverse(o=>{
+      if(!o.isMesh)return;
+      // Multi-material glTF primitives inherit the parent node's name.
+      // Avoid matching the UV suffix on reflector, PCB and cooling materials.
+      for(const mat of [o.material].flat()){
+        if(!mat.emissive || !/emitter|die|glow/i.test(mat.name+' '+o.name+' '+o.parent?.name))continue;
+        if(!i)emitters.push(mat);
+        else{mat.color.set('#ff5037');mat.emissive.set('#ff3923');mat.emissiveIntensity=2.2;}
+      }
+    }));
+    setHeatsinksVisible(heatsinksOn);
+  }
+  // The drawn (GLB) heatsink hides when another heatsink form is fitted.
+  // Procedural assemblies (Custom_*) manage their own visibility.
+  function setHeatsinksVisible(on){
+    heatsinksOn=Boolean(on);
+    for(const m of mounts) if(m) m.traverse(o=>{
+      if(/Heatsink/i.test(o.name) && !/^Custom_/.test(o.name)) o.visible=heatsinksOn && !glbHeatsinkHidden;
+    });
+  }
+  function setGlbHeatsinkHidden(hidden){glbHeatsinkHidden=Boolean(hidden);setHeatsinksVisible(heatsinksOn);}
+  refreshEmitters();
+  return {mounts,refreshEmitters,setHeatsinksVisible,setGlbHeatsinkHidden,update(h,w,fade,s) {
+    carriage.position.z=h*mm;
+    for(const mount of mounts) {
+      if(mount.userData.mount_mode==='gantry_high')
+        mount.rotation.x=Math.atan2(-mount.position.y,h*mm+mount.position.z);
+    }
+    for(const {o,i,travel,from,to} of morphs)
+      o.morphTargetInfluences[i]=clamp(((travel?h:w)-from)/(to-from),0,1);
+    for(const o of spans) o.scale.x=w/d.belt_width_mm;
+    for(const [o,x] of rails) o.position.x=x+o.userData.rail*(w-d.belt_width_mm)*mm/2;
+    for(const o of rollers)o.rotation.x=-s.belt_mm/(d.conveyor.roller_diameter_mm/2+d.conveyor.belt_thickness_mm);
+    phase.visible=fade>0;
+    for(const m of materials) m.opacity=fade;
+    const energy=s.phase===1?2.45:s.exposure_open?1.3+3.1*Math.exp(-4*s.sweep_mm/s.dy_mm):.055;
+    for(const mat of emitters) {
+      mat.emissive.set(s.active_uv_color);
+      mat.emissiveIntensity=energy;
+    }
+  }};
+}
+
+/** Rectangle on the plane z covered by the light's orthographic shadow frustum. */
+function shadowFootprint(light,z) {
+  light.updateMatrixWorld(true);light.target.updateMatrixWorld(true);
+  const cam=light.shadow.camera;
+  cam.position.copy(light.position);cam.lookAt(light.target.position);
+  cam.updateMatrixWorld(true);cam.updateProjectionMatrix();
+  const dir=light.target.position.clone().sub(light.position).normalize();
+  let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+  for(let k=0;k<8;k++){
+    const p=vec(k&1?1:-1,k&2?1:-1,k&4?1:-1).unproject(cam);
+    const t=(z-p.z)/dir.z;
+    p.addScaledVector(dir,t);
+    x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y);
+  }
+  const geo=new T.PlaneGeometry(x1-x0,y1-y0);
+  geo.translate((x0+x1)/2,(y0+y1)/2,0);
+  return geo;
+}
+
+function presetName(name) {
+  const id=Object.keys(CAMERA_PRESETS).find(k=>k===name || CAMERA_PRESETS[k]===name);
+  if(!id) throw new RangeError('Unknown camera preset '+name);
+  return id;
+}
+
+function viewPose(id, d, state, aspect) {
+  const S=d.station_spacing_mm, h=state.height_mm, g=d.gantry;
+  const top=h+d.objective.pupil_to_mount_mm+d.kinocam.height_mm+68;
+  const floor=d.conveyor.floor_z_mm, E=d.conveyor.end_allowance_mm;
+  let dir, aim, box, fov=22;
+  if(id==='power'||id==='camera'){
+    const driver=id==='power',t=d.t_light;
+    const units=state.phase===2?3:2;
+    const row=-E-t.clearance_from_inlet_mm-t.width_y_mm/2;
+    aim=driver?xyz(t.center_x_mm-(units-1)*(t.depth_x_mm+30)/2,row+12,floor+15):xyz(0,S/2,h+94);
+    dir=driver?vec(1,-.28,1.88):vec(1,-.25,-.06);
+    fov=29;
+    const size=driver?Math.max(units*129,312/aspect):Math.max(244,(S+90)/aspect);
+    return {aim,position:aim.clone().addScaledVector(dir.normalize(),size*mm/(2*Math.tan(fov*Math.PI/360))),fov};
+  }
+  if(id==='belt') {
+    // At small ruler spans keep both belt edges and the full slit in view.
+    fov=34;
+    const span=Math.max(state.fov_x_mm+15,state.belt_width_mm+33);
+    const along=Math.min(2*E,Math.max(92,state.ruler_mm*1.35));
+    const dist=Math.max(span,along/aspect)/(2*Math.tan(fov*Math.PI/360));
+    aim=xyz(4,6,0);
+    dir=vec(.64,-.13,1).normalize();
+    return {aim,position:aim.clone().addScaledVector(dir,dist*mm*1.09),fov};
+  }
+  if(id==='led') {
+    // Close-up looking along the 52 mm belt-coupled UV illuminator, reflectors/rods, and traced rays.
+    fov=30;
+    const yy=state.labBand==='nir'?S:0, k=state.ledScale||1;   // larger heatsink / fan assemblies
+    aim=xyz(0,yy,30+12*(k-1));
+    const dist=k*Math.max(94,130/aspect)/(2*Math.tan(fov*Math.PI/360));
+    return {aim,position:aim.clone().addScaledVector(vec(1,-.21,.325).normalize(),dist*mm),fov};
+  }
+  if(id==='front') {
+    dir=vec(1,-.075,.14);
+    box=[[-g.backset_mm-30,-g.post_outset_mm-20,floor],[54,S+g.post_outset_mm+20,top]];
+  } else {
+    // A 0.23 degree offset keeps Blender's single-precision Z-up tracking
+    // out of the pole singularity while preserving the plan orientation.
+    dir=id==='top'?vec(.004,0,1):vec(1,-.485,.575);
+    const t=d.t_light, p=d.pc_indus;
+    const minY=-E-t.clearance_from_inlet_mm-Math.max(t.width_y_mm,d.t_link.width_y_mm)-76;
+    const maxY=S+E+p.clearance_from_outlet_mm+(p.width_y_mm+p.monitor_width_mm)/2;
+    box=[[-g.backset_mm-70,minY,floor],[83,maxY,top]];
+  }
+  dir.normalize();
+  const right=vec(0,0,0).crossVectors(vec(0,0,1),dir).normalize();
+  const up=vec(0,0,0).crossVectors(dir,right);
+  aim=xyz(...box[0]).lerp(xyz(...box[1]),.5);
+  const tangent=Math.tan(fov*Math.PI/360);
+  let distance=0;
+  // Fit each occupied envelope separately; the tall camera assembly is central.
+  const areas=id==='front'?[box]:[
+    [[-160,-g.post_outset_mm-25,floor],[56,S+g.post_outset_mm+24,top]],
+    [[-268,box[0][1],floor],[72,-E,80]],
+    [[-160,S+E,floor],[65,box[1][1],floor+8+d.pc_indus.height_mm+d.pc_indus.stand_height_mm+d.pc_indus.monitor_height_mm]],
+  ];
+  const pts=[];
+  for(const area of areas) for(let j=0;j<8;j++)
+    pts.push(xyz(area[j&1][0],area[(j>>1)&1][1],area[(j>>2)&1][2]));
+  for(let n=0;n<4;n++) {
+    distance=0;
+    const local=pts.map(pt=>pt.clone().sub(aim));
+    for(const r of local) distance=Math.max(distance,r.dot(dir)+
+      Math.max(Math.abs(r.dot(up)),Math.abs(r.dot(right))/aspect)/(.89*tangent));
+    for(const axis of [right,up]) {
+      const coords=local.map(r=>r.dot(axis)/(distance-r.dot(dir)));
+      aim.addScaledVector(axis,distance*(Math.min(...coords)+Math.max(...coords))/2);
+    }
+  }
+  return {aim,position:aim.clone().addScaledVector(dir,distance),fov};
+}
+
+
+let current = null;
+
+/** Last mounted viewport, or use instance.getCameraState() for multiple views. */
+export function getCameraState() {
+  if(!current) throw new Error('Await createScene3D() before getting a camera state');
+  return current.getCameraState();
+}
+
+export async function createScene3D(element,options={}) {
+  const host=typeof element==='string'?document.querySelector(element):element;
+  if(!host) throw new TypeError('Expected a viewport container or canvas');
+  const supplied=host instanceof HTMLCanvasElement;
+  const container=supplied?host.parentElement:host;
+  const canvas=supplied?host:document.createElement('canvas');
+  const overlay=document.createElement('canvas');
+  const d=await dimensions(options);
+  const sim=options.simulation || new ConveyorSimulation(options.params);
+  const base=new URL(options.modelBase || modelRoot,document.baseURI);
+  if(!base.pathname.endsWith('/')) base.pathname+='/';
+  const loader=new GLTFLoader();
+  const fallbackModules=[];
+  const gl=canvas.getContext('webgl2',{alpha:false, antialias:true, powerPreference:'high-performance'});
+  if(!gl) throw new Error('The KinoCam viewport requires WebGL2');
+  const renderer=new T.WebGLRenderer({canvas,context:gl,antialias:true});
+  renderer.toneMapping=T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure=1.02;
+  renderer.outputColorSpace=T.SRGBColorSpace;
+  renderer.shadowMap.enabled=true;
+  renderer.shadowMap.type=T.PCFShadowMap;
+  renderer.shadowMap.autoUpdate=false;
+  renderer.shadowMap.needsUpdate=true;
+  const scene=new T.Scene();
+  scene.background=new T.Color(.006,.009,.016);
+  const env=createStudioEnvironment(renderer);
+  scene.environment=env.texture;
+  scene.environmentIntensity=.94;
+  const key=new T.DirectionalLight(0xffefd9,2.4);
+  const rim=new T.DirectionalLight(0xbcdcff,2.05);
+  key.position.set(.66,-.48,1.42);
+  key.target.position.set(-.04,.08,.08);
+  key.castShadow=true;
+  Object.assign(key.shadow.camera,{left:-.69,right:.69,top:.64,bottom:-.64,near:.25,far:2.55});
+  key.shadow.camera.updateProjectionMatrix();
+  key.shadow.mapSize.set(2048,2048);
+  key.shadow.bias=-.0002;key.shadow.normalBias=.00053;key.shadow.radius=3;
+  rim.position.set(-1.1,.55,.95);
+  scene.add(key,key.target,rim,new T.HemisphereLight(0xe4eeff,0x75849a,.36));
+  const assets=await Promise.all(modules.map(async ([name,...required],i)=>{
+    const file=d.assets?.modules?.[i] || name;
+    let root;
+    try {
+      root=(await loader.loadAsync(new URL(file,base).href)).scene;
+      for(const node of required) if(!root.getObjectByName(node))
+        throw new Error('Missing required GLB node '+node);
+      prepare(root);
+    } catch(error) {
+      if(root) release(root);
+      root=proxy(i,d);
+      fallbackModules.push(file);
+      if(options.onFallback) options.onFallback(file,error);
+      else console.warn('KinoCam: using procedural geometry for '+file,error);
+    }
+    root.name=file;
+    return root;
+  }));
+  scene.add(...assets);
+  // Static batching (draw calls), before any run-time lookups by mesh.
+  let batched=0;
+  for(const name of ['Gantry_Base','Gantry_Z_Carriage','External_PC_Group','TLight_1','TLight_2','Phase2_Group'])
+    batched+=batchStatic(scene.getObjectByName(name));
+  scene.userData.batchedDrawCalls=batched;
+
+  const rig=indexRig(scene,d);
+  const spacing=scene.getObjectByName('Station2_NIR').position.y/mm;
+  const inlet=-scene.getObjectByName('Roller_In').position.y/mm;
+  const end=scene.getObjectByName('Roller_Out').position.y/mm;
+  const dims={...d,station_spacing_mm:spacing};
+  const floor=studioFloor(dims,spacing);
+  // The shadow catcher only needs the key light's shadow frustum footprint on
+  // the floor. A full-size plane ran the shadow lookup on every background pixel.
+  const shadowFloor=new T.Mesh(shadowFootprint(key,floor.position.z),new T.ShadowMaterial({opacity:.16,depthWrite:false}));
+  shadowFloor.position.z=floor.position.z+.000028;
+  shadowFloor.receiveShadow=true;
+  const belt=createBeltDetail((end-inlet)/2,end+inlet-8,d.conveyor.flour_thickness_mm);
+  scene.getObjectByName('Flour_Bed').visible=false;
+  scene.add(floor,shadowFloor,belt.mesh);
+  const paths=LIGHTS.map((k,i)=>{
+    const m=rig.mounts[i];
+    const isClose=(m.userData.mount_mode || d.led_bar?.mount_mode || 'belt_close')==='belt_close';
+    const optical=createOpticalPath(k,spacing*i,end-4,{
+      ...d.led_bar,
+      mount_mode: isClose ? 'belt_close' : 'gantry_high',
+      offset_y_mm: isClose ? (d.led_bar?.offset_y_mm ?? -14.63) : m.position.y/mm,
+      drop_from_pupil_mm: isClose ? (d.led_bar?.drop_from_pupil_mm ?? 179.47) : -m.position.z/mm,
+    },belt.bed);
+    scene.add(optical.root);
+    return optical;
+  });
+  // The lab draws its heatmap and rays on the very same moving flour bed.
+  const ledOverlay=createLedOpticsOverlay(0,{bed:belt.bed});
+  scene.add(ledOverlay.root);
+  const smoothFX=createSmoothRayFX(renderer);
+  // Peak-to-valley flour height (mm). Old configs stored an RMS sigma instead.
+  const c0=d.conveyor;
+  let pv=c0.flour_pv_mm ?? (c0.flour_sigma_mm!=null ? c0.flour_sigma_mm/0.9117634013*4.2959620498 : 5);
+  let labBand='uv',cutaway=false;
+  let lightingMode='simple',labHeatsinks=true;
+  const bufferSize=new T.Vector2();
+  const hangers=LIGHTS.map(k=>scene.getObjectByName('Bar_Hanger_'+k));
+  const previousPosition=container.style.position;
+  if(getComputedStyle(container).position==='static') container.style.position='relative';
+  const oldStyle=canvas.getAttribute('style');
+  const oldSize=['width','height'].map(k=>canvas.getAttribute(k));
+  if(supplied && canvas.clientWidth===canvas.width && canvas.clientHeight===canvas.height &&
+      !canvas.style.width && !canvas.style.height) {
+    // Prevent intrinsic buffer size changes feeding back into a bare canvas.
+    canvas.style.width='100%';
+    canvas.style.height='100%';
+  }
+  if(!supplied) {
+    Object.assign(canvas.style,{position:'absolute',inset:'0',width:'100%',height:'100%',display:'block'});
+    canvas.setAttribute('aria-label','KinoCam inline VIS and NIR inspection system');
+    container.append(canvas);
+  }
+  Object.assign(overlay.style,{position:'absolute',pointerEvents:'none',display:'block'});
+  overlay.setAttribute('aria-hidden','true');
+  canvas.after(overlay);
+  const camera=new T.PerspectiveCamera(22,1,.005,35);
+  camera.up.set(0,0,1);
+  camera.position.set(1.5,-.7,.8);
+  const controls=new OrbitControls(camera,canvas);
+  controls.enableDamping=true;
+  controls.dampingFactor=.115;
+  controls.minDistance=.022;
+  controls.maxDistance=20;
+  controls.minPolarAngle=.0035;
+  controls.maxPolarAngle=Math.PI*.522;
+  controls.zoomSpeed=.96;
+  controls.screenSpacePanning=true;
+  const hud=annotations(overlay,camera);
+
+  let dirty=true,width=1,height=1,raf=0,previous=0,disposed=false,suspended=false;
+  const customHS=[null,null];   // procedural heatsink (+ fan) assemblies per LED bar
+  let hsSpec=null;
+  let state=sim.snapshot(),h=state.height_mm,blend=state.phase-1;
+  let preset=null,goal=null,frameTime=0,sampleCount=0;
+  let cap=1,dpr=1,minimum=1,stable=0;
+  // Budget the raster surface independently of the high-DPI measuring layer.
+  // Start supersampled and reduce to native resolution under sustained load.
+  const adaptive=options.adaptiveResolution!==false;
+  function setPose(pose) {
+    controls.target.copy(pose.aim);
+    camera.position.copy(pose.position);
+    camera.fov=pose.fov;
+    camera.updateProjectionMatrix();
+  }
+  function reframe(immediate=false) {
+    if(!preset) return;
+    const band=lightingMode==='raytraced'?labBand:'uv';
+    const ledScale=Math.min(1.9,Math.max(1,(customHS[band==='nir'?1:0]?.span||0)/72));
+    goal=viewPose(preset,dims,{...sim.metrics,labBand:band,ledScale},camera.aspect);
+    if(immediate) { setPose(goal); goal=null; }
+  }
+  function setPreset(name,immediate=false) {
+    if(preset===name && name==='belt' && cutaway && !immediate && lightingMode==='simple'){
+      reframe();
+      return;
+    }
+    preset=presetName(name);
+    cutaway=preset==='belt' && lightingMode==='simple';
+    applyLightingMode();
+    options.onPreset?.(preset);
+    // Flush damping so a previous drag cannot displace the new pose.
+    controls.enableDamping=false;
+    controls.update();
+    controls.enableDamping=true;
+    reframe(immediate);
+    if(immediate) render(0);
+  }
+  // Orbiting away from the Δy cutaway restores the near (VIS) LED head.
+  // Otherwise it stayed hidden until another preset was picked.
+  function manual(){
+    preset=null;goal=null;
+    if(cutaway){cutaway=false;applyLightingMode();}
+    options.onPreset?.('manual');
+  }
+  controls.addEventListener('start',manual);
+  function resetView(){setPreset('isometric');}
+  canvas.addEventListener('dblclick',resetView);
+
+  function resize() {
+    const rect=canvas.getBoundingClientRect();
+    const parent=container.getBoundingClientRect();
+    suspended=rect.width<1 || rect.height<1;
+    width=Math.max(1,Math.round(rect.width)); height=Math.max(1,Math.round(rect.height));
+    Object.assign(overlay.style,{
+      width:width+'px',height:height+'px',
+      left:(rect.left-parent.left-container.clientLeft+container.scrollLeft)+'px',
+      top:(rect.top-parent.top-container.clientTop+container.scrollTop)+'px',
+    });
+    const native=Math.min(Math.max(1.45,window.devicePixelRatio||1),options.maxPixelRatio||2);
+    const pixels=width*height;
+    cap=adaptive?Math.min(native,Math.max(1,Math.sqrt(2950000/pixels))):native;
+    minimum=Math.min(cap,1.0);
+    dpr=cap;
+    stable=sampleCount=frameTime=0;
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(width,height,false);
+    camera.aspect=width/height;
+    camera.updateProjectionMatrix();
+    hud.resize(width,height);
+    dirty=true;
+    reframe(true);
+  }
+  const observer=new ResizeObserver(()=>{
+    if(disposed) return;
+    resize();
+    if(!raf) render(0);
+  });
+  observer.observe(canvas);
+  resize();
+
+  function adapt(dt) {
+    if (!adaptive || dt<=0 || dt>.15) return;
+    frameTime+=Math.min(.05,dt);
+    if(++sampleCount<72) return;
+    const avg=frameTime/sampleCount;
+    stable=avg<.0171 ? stable+1 : 0;
+    const factor=avg>.0185 ? .87 : stable>=5 ? 1.045 : 1;
+    const next=clamp(dpr*factor,minimum,cap);
+    if(Math.abs(next-dpr)>.02) {
+      renderer.setPixelRatio(dpr=next);
+      stable=0;
+    }
+    sampleCount=frameTime=0;
+  }
+  function render(dt) {
+    if(disposed) return;
+    const prevH=h,prevBlend=blend,prevW=state.belt_width_mm;
+    const s=dt>0?sim.step(dt,true):sim.snapshot();
+    const f=1-Math.exp(-10*dt);
+    h=lerp(h,s.height_mm,f);
+    if(Math.abs(h-s.height_mm)<.025) h=s.height_mm;
+    const w=s.belt_width_mm;
+    blend=clamp(blend+dt*(s.phase===2?3.5:-3.5),0,1);
+    const fade=blend*blend*(3-2*blend);
+    const projection=h===s.height_mm?s:projectSlit(h,w);
+    if (projection!==s) Object.assign(s,projection,{dy_eff_mm:s.dy_mm+projection.dy_slit_mm});
+    state=s;
+    rig.update(h,w,fade,s);
+    if(prevH!==h||prevBlend!==blend||prevW!==w)renderer.shadowMap.needsUpdate=true;
+    belt.update(w,s.belt_mm,pv);
+    for(const path of paths)if(path.root.visible)path.update(s,projection);
+    for(const a of customHS)if(a?.hasFans && a.root.visible)a.tick(Math.min(.1,dt));
+    if(ledOverlay.root.visible){
+      renderer.getDrawingBufferSize(bufferSize);
+      ledOverlay.setViewport(bufferSize.x,bufferSize.y);
+      ledOverlay.setColor(s.active_uv_color);
+    }
+    if(goal) {
+      controls.target.lerp(goal.aim,f);
+      camera.position.lerp(goal.position,f);
+      camera.fov=lerp(camera.fov,goal.fov,f);
+      if(camera.position.distanceToSquared(goal.position)<1e-10 &&
+         controls.target.distanceToSquared(goal.aim)<1e-10 && Math.abs(camera.fov-goal.fov)<.001) {
+        setPose(goal);
+        goal=null;
+      }
+    }
+    controls.update();
+    camera.near=clamp(camera.position.distanceTo(controls.target)*.035,.00025,.1);
+    camera.updateProjectionMatrix();
+    renderer.render(scene,camera);
+    if(ledOverlay.root.visible && ledOverlay.isSmooth()) smoothFX.render(scene,camera,ledOverlay);
+    hud.draw(state,w,end,inlet);
+    options.onFrame?.(state);
+  }
+  function loop(now) {
+    raf=requestAnimationFrame(loop);
+    const dt=previous?Math.max(0,(now-previous)/1000):0;
+    previous=now;
+    if(suspended || document.hidden) {previous=0;return;}
+    adapt(dt);
+    if(sim.animated || goal || h!==sim.metrics.height_mm || blend!==sim.metrics.phase-1 ||
+       dirty || controls.update(0) || customHS.some(a=>a?.hasFans && a.root.visible)) {
+      dirty=false;
+      render(dt);
+    }
+  }
+  const invalidate=()=>{dirty=true;};
+  controls.addEventListener('change',invalidate);
+  function start(){if(!raf && !disposed) {previous=0;dirty=true;raf=requestAnimationFrame(loop);}}
+  function stop(){cancelAnimationFrame(raf);raf=0;}
+  function setParams(patch) {
+    const old=sim.metrics;
+    const m=sim.setParams(patch);
+    if(m.phase!==old.phase && preset==='power')reframe();
+    if(m.height_mm!==old.height_mm || (preset==='belt' &&
+        (m.ruler_mm!==old.ruler_mm || m.belt_width_mm!==old.belt_width_mm))) reframe();
+    dirty=true;
+    return m;
+  }
+  function setAnimated(on){sim.setAnimated(on); previous=0; dirty=true;}
+  function fitRulerToDy() {
+    const value=sim.fitRulerToDy();
+    if(preset==='belt') reframe();
+    dirty=true;
+    return value;
+  }
+  function cameraState() {
+    return {position:camera.position.toArray(),target:controls.target.toArray(),fov:camera.getEffectiveFOV()};
+  }
+  function getRenderState() {
+    const {position,target,fov}=cameraState();
+    const {height_mm,belt_width_mm,phase,dy_mm,active_uv_nm}=state;
+    return {cam_pos:position,cam_target:target,cam_fov:fov,height_mm,belt_width_mm,phase,dy_mm,active_uv_nm};
+  }
+
+  const original=rig.mounts.map((o,i)=>o.getObjectByName('LED_Bar_'+LIGHTS[i]));
+  // The carrier's port belongs to the mount, independent of which optical
+  // insert is installed. Preserve its world transform when swapping heads.
+  scene.updateMatrixWorld(true);
+  const ports=rig.mounts.map((mount,i)=>{
+    const port=mount.getObjectByName('Cooling_Port_'+LIGHTS[i]);
+    if(port)mount.attach(port);
+    return port;
+  });
+  const installed=original.slice(),serial=[0,0];
+
+  // Both windows share the installed hardware. Only the diagnostic cutaway
+  // removes the near head and only the lab substitutes the mean-plane study.
+  function applyLightingMode(){
+    const lab=lightingMode==='raytraced';
+    rig.setHeatsinksVisible(!lab||labHeatsinks);
+    for(const a of customHS)if(a)a.root.visible=!lab||labHeatsinks;
+    for(let i=0;i<2;i++){
+      const hidden=cutaway && i===0;
+      rig.mounts[i].visible=!hidden;
+      if(hangers[i])hangers[i].visible=!hidden;
+      paths[i].root.visible=!lab;
+      for(const name of ['IlluminationFanA','IlluminationFanB','Aperture_f4','CollectionFan'])
+        paths[i].root.getObjectByName(name).visible=!hidden;
+    }
+    ledOverlay.root.visible=lab;
+    overlay.style.visibility=lab?'hidden':'visible';
+    renderer.shadowMap.needsUpdate=dirty=true;
+  }
+  function setLightingMode(mode) {
+    lightingMode=mode==='raytraced'?'raytraced':'simple';
+    cutaway=lightingMode==='simple' && preset==='belt';
+    applyLightingMode();
+  }
+  function setSimpleHud(on) {
+    hud.setSimple(on);
+    dirty=true;
+  }
+  applyLightingMode();
+
+  // liftMm: height of this optic's frame above the mounted default (mm). Heads
+  // with refractive optics sit slightly higher to clear the flour peaks.
+  async function swapLEDBar(channel,source=null,{liftMm=0}={}) {
+    const i=LIGHTS.indexOf(channel);
+    if(i<0) throw new RangeError('Expected UV or NIR');
+    const ticket=++serial[i];
+    let bar=original[i];
+    if(source!==null) {
+      const file=source instanceof Blob?await source.arrayBuffer():source;
+      const gltf=file instanceof ArrayBuffer ? await loader.parseAsync(file,base.href):
+        await loader.loadAsync(new URL(file,/^(?:\.\/)?assets\//.test(file)?document.baseURI:base).href);
+      if(disposed || serial[i]!==ticket) {release(gltf.scene);return false;}
+      bar=gltf.scene;
+      if(channel==='NIR')bar.traverse(o=>{
+        if(/^LED_/.test(o.name))o.name=o.name.replace(/_UV(?=_|$)/,'_NIR');
+      });
+      if(!bar.getObjectByName('LED_Bar_'+channel))bar.name='LED_Bar_'+channel;
+      prepare(bar);
+    }
+    if(ports[i])ports[i].visible=!bar.getObjectByName('Cooling_Port_'+channel);
+    if(bar!==original[i])bar.position.z=liftMm*mm;
+    installed[i].removeFromParent();
+    if(installed[i]!==original[i]) release(installed[i]);
+    rig.mounts[i].add(bar);
+    installed[i]=bar;
+    customHS[i]=null;          // its old bar (and the assembly in it) was just released
+    buildCustomHeatsink(i);
+    rig.refreshEmitters();
+    applyLightingMode();
+    return true;
+  }
+  function hsSignature(i){
+    return hsSpec ? [hsSpec.design.id,hsSpec.cooling,hsSpec.tm.F1.join(','),hsSpec.tm.a.join(','),hsSpec.liftMm||0,installed[i].uuid].join('|') : '';
+  }
+  function buildCustomHeatsink(i){
+    customHS[i]?.dispose();
+    customHS[i]=null;
+    if(!hsSpec) return;
+    const fan=hsSpec.cooling==='fan';
+    if(hsSpec.design.glb && !fan) return;
+    const a=createHeatsinkAssembly({design:hsSpec.design,tm:hsSpec.tm,fan,liftMm:hsSpec.liftMm||0});
+    a.signature=hsSignature(i);
+    // Size of the hardware (not the exhaust particles) for the close-up framing.
+    const box=new T.Box3();
+    a.root.updateMatrixWorld(true);
+    a.root.traverse(o=>{if(o.isMesh)box.expandByObject(o);});
+    const size=box.getSize(new T.Vector3());
+    a.span=Math.max(size.y,size.z)/mm;
+    installed[i].add(a.root);
+    customHS[i]=a;
+  }
+  /**
+   * Fit a heatsink form (heatsinks.js) and optional ducted fans to both LED
+   * heads: {design, tm: preset.thermal_model, cooling: 'passive'|'fan', liftMm}.
+   * Pass null to go back to the drawn heatsink.
+   */
+  function setHeatsinkDesign(spec){
+    hsSpec=spec||null;
+    rig.setGlbHeatsinkHidden(Boolean(hsSpec && !hsSpec.design.glb));
+    for(let i=0;i<2;i++){
+      const want=hsSpec && !(hsSpec.design.glb && hsSpec.cooling!=='fan');
+      if(!want){ if(customHS[i]){customHS[i].dispose();customHS[i]=null;} continue; }
+      if(customHS[i]?.signature!==hsSignature(i)) buildCustomHeatsink(i);
+    }
+    applyLightingMode();
+  }
+  function setLedOpticsOverlay(opts) {
+    if(opts.band && opts.band!==labBand){
+      labBand=opts.band;
+      ledOverlay.setStation(labBand==='nir'?spacing:0);
+      if(preset==='led')reframe();
+    }
+    dirty=true;
+    return ledOverlay.setOptions(opts);
+  }
+  function setHeatsinksVisible(on){
+    if(labHeatsinks===Boolean(on))return;
+    labHeatsinks=Boolean(on);
+    applyLightingMode();
+  }
+  function setLedOpticalGeometry(zMm, yMm, isClose = true) {
+    for(const path of paths) path.setLedGeometry(zMm, yMm, isClose);
+    dirty=true;
+  }
+  function dispose() {
+    if(disposed) return;
+    disposed=true; stop(); observer.disconnect();
+    controls.removeEventListener('change',invalidate);
+    controls.removeEventListener('start',manual);
+    canvas.removeEventListener('dblclick',resetView);
+    controls.dispose();
+    ledOverlay.dispose();smoothFX.dispose();
+    for(const a of customHS)a?.dispose();
+    for(let i=0;i<2;i++) {
+      if(installed[i]!==original[i]) release(original[i]);
+    }
+    release(scene);key.shadow.dispose();env.dispose();renderer.dispose();
+    overlay.remove();
+    if(!supplied) canvas.remove();
+    else ['style','width','height'].forEach((key,i)=>{
+      const old=[oldStyle,...oldSize][i];
+      if(old===null) canvas.removeAttribute(key); else canvas.setAttribute(key,old);
+    });
+    container.style.position=previousPosition;
+    if(current===api) current=null;
+  }
+  const api={
+    canvas,scene,camera,renderer,controls,simulation:sim,fallbackModules,
+    setParams,setState:setParams,setPreset,setCameraPreset:setPreset,fitRulerToDy,
+    resetView,setAnimated,swapLEDBar,setLedOpticsOverlay,setHeatsinksVisible,setLedOpticalGeometry,
+    setLightingMode,setSimpleHud,start,stop,resize,dispose,
+    setFlourPV(value){pv=clamp(value,0,5);dirty=true;},
+    setFlourSigma(value){pv=clamp(value,0,5);dirty=true;},
+    getFlourPV:()=>pv,
+    getLedHardware(channel='UV'){const i=LIGHTS.indexOf(channel);return {mount:rig.mounts[i],bar:installed[i],heatsink:customHS[i]};},
+    setHeatsinkDesign,
+    invalidate(){dirty=true;},
+    stats(){return {...renderer.info.render,pixelRatio:renderer.getPixelRatio()};},
+    isBeltCutaway(){return cutaway;},
+    getCameraState:cameraState,getRenderState,getState:()=>state,
+    renderFrame(seconds=0){render(seconds);return state;},
+  };
+  current=api;
+  setPreset(options.preset||'isometric',true);
+  if(options.autoStart!==false) start();
+  return api;
+}
+
+export {createScene3D as initScene3D};
+export default createScene3D;
+

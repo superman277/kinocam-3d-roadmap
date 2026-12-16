@@ -1,0 +1,68 @@
+{
+  "units": "mm",
+  "axes": "+X across belt, +Y downstream, +Z up. Origin on flour under VIS. Dimensions follow local X, Y, Z.",
+  "status": "KinoCam (150x40x40 mm), Thorlabs MVL16M23 (16 mm f/1.4 @ f/4), and GoyaLab T-Light (84x74x28 mm, electrical driver variant) hardware envelopes.",
+  "station_spacing_mm": 160,
+  "height_mm": 200,
+  "height_range_mm": [200, 400],
+  "default_view_height_mm": 230,
+  "belt_width_mm": 40,
+  "belt_width_options_mm": [40, 50],
+  "kinocam": {
+    "reference": "KinoCam",
+    "depth_x_mm": 40, "width_y_mm": 40, "height_mm": 150,
+    "max_fps": 100
+  },
+  "objective": {
+    "reference": "Thorlabs MVL16M23",
+    "focal_length_mm": 16, "f_number": 4, "grating_diameter_mm": 5,
+    "slit_length_mm": 3.0, "slit_width_mm": 0.05,
+    "barrel_diameter_mm": 33.5, "pupil_to_mount_mm": 36.6
+  },
+  "led_bar": {
+    "mount_mode": "belt_close",
+    "default_optics": "side_ellipse_sheet",
+    "nichia_part": "Nichia NVSU233B U365",
+    "length_x_mm": 52, "width_y_mm": 44, "height_mm": 22,
+    "cylindrical_lens_diameter_mm": 4, "diodes": 26,
+    "mount_lift_mm": 0, "flour_margin_mm": 1.0, "min_clearance_mm": 3.5,
+    "led_window_height_mm": 20.53, "clearance_mm": 3.38,
+    "row_tilt_deg": 35.0,
+    "offset_y_mm": -14.63, "drop_from_pupil_mm": 179.47,
+    "cooling_port_diameter_mm": 8,
+    "uv_nm": [365, 375, 385, 395], "nir_nm": 980
+  },
+  "t_light": {
+    "reference": "GoyaLab T-Light (Electrical LED Driver)",
+    "depth_x_mm": 74, "width_y_mm": 84, "height_mm": 28,
+    "max_power_w": 20, "units_per_bar": [1, 1],
+    "stack_gap_mm": 6, "clearance_from_inlet_mm": 94, "center_x_mm": 46
+  },
+  "t_link": {"depth_x_mm": 74, "width_y_mm": 84, "height_mm": 32},
+  "pc_indus": {
+    "depth_x_mm": 158, "width_y_mm": 215, "height_mm": 115,
+    "center_x_mm": -66, "clearance_from_outlet_mm": 43,
+    "monitor_width_mm": 272, "monitor_height_mm": 169, "monitor_depth_mm": 17,
+    "stand_height_mm": 32, "monitor_yaw_deg": -13
+  },
+  "gantry": {
+    "backset_mm": 100, "post_width_mm": 32, "beam_depth_mm": 25,
+    "beam_height_mm": 40, "post_outset_mm": 115, "slide_width_mm": 22
+  },
+  "conveyor": {
+    "end_allowance_mm": 204, "roller_diameter_mm": 42, "belt_thickness_mm": 2,
+    "flour_thickness_mm": 16, "flour_pv_mm": 5, "rail_width_mm": 9, "rail_height_mm": 31,
+    "rail_gap_mm": 2, "floor_z_mm": -83, "foot_span_mm": 164
+  },
+  "cabling": {"data_diameter_mm": 6, "spi_diameter_mm": 4.5, "io_diameter_mm": 4, "trigger_diameter_mm": 3.6},
+  "assets": {
+    "assembly": "kinocam_assembly.glb",
+    "modules": ["gantry.glb", "conveyor.glb", "t_lights.glb", "external_pc.glb", "phase2.glb"],
+    "led_variants": ["led_bar_uv.glb", "led_bar_nir.glb"],
+    "morph_targets": {
+      "GantryTravel": "Set cable weights to (height_mm - 200) / 200. Move the carriage to height_mm / 1000 m. Belt-mounted LED heads remain fixed at mount_lift_mm.",
+      "BeltWidth": "Set weights to (belt_width_mm - 40) / 10 throughout the assembly, including rollers, rails and I/O. Use either morphs or X scaling for the belt and flour."
+    },
+    "coordinates": "Z up, metres. Load assembly OR the five modules at identity. Set Phase2_Group.visible = phase === 2. LED variants use the local mount frame (-Z emission)."
+  }
+}

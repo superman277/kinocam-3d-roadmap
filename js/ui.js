@@ -1,0 +1,2079 @@
+/**
+ * KinoCam Hyperspectral 3D Roadmap — Frontend UI Controller (AI-4)
+ *
+ * Wires the 2-tab optical studio UI to:
+ *  - physics_engine.js (AI-2): exact Δy, 16 mm f/4 slit projection, FPS & Phase 2 4-UV math
+ *  - scene3d.js (AI-3): Three.js WebGL2 60 fps raster viewport (with graceful fallback)
+ *  - server.py / Blender 5.3.1 (AI-5 / AI-1): optional Cycles CPU ray-tracing bridge
+ *  - config/verification_items.json (AI-4 / AI-6): Phase 1 vs. Phase 2 verification matrix
+ */
+
+import {
+  ConveyorSimulation,
+  DEFAULTS,
+  RULER_PRESETS_MM,
+  SLIDERS,
+  SLOWMO,
+  UV_CHANNELS,
+  fromSlider,
+  heightForFullWidth,
+  toSlider,
+} from './physics_engine.js';
+import { createLedOpticsController } from './led_optics_ui.js';
+
+const DEFAULT_SHEET_URL =
+  'https://docs.google.com/spreadsheets/d/1OKvaHnzRDPgl_QShqen0bXhV_-IW65CeumdWnQP373c/edit';
+
+const SPEED_TARGET_MIN_MM_S = 10.0;
+const SPEED_TARGET_MAX_MM_S = 60.0;
+
+const RESOLUTION_MAP = Object.freeze({
+  '720p':  { width: 1280, height: 720,  label: '1280 × 720 px (Preview)' },
+  '1080p': { width: 1920, height: 1080, label: '1920 × 1080 px (Full HD)' },
+  '4k':    { width: 3840, height: 2160, label: '3840 × 2160 px (4K UHD)' },
+});
+
+const HERO_STILLS = Object.freeze({
+  1: {
+    url: 'assets/renders/phase1_hero.png',
+    filename: 'kinocam_phase1_cycles_4k.png',
+    meta: 'Phase 1 (Mid-Feb) · Pre-rendered 4K Cycles Still',
+  },
+  2: {
+    url: 'assets/renders/phase2_hero.png',
+    filename: 'kinocam_phase2_cycles_4k.png',
+    meta: 'Phase 2 (TBD · T-Link + 4-UV) · Pre-rendered 4K Cycles Still',
+  },
+});
+
+const BUILTIN_LED_PRESETS = {
+  baseline: {
+    label: 'Baseline Modular Bar (Placeholder)',
+    glb: null,
+    note: 'Anchors: LED_Mount_UV / LED_Mount_NIR — baseline modular bar placeholder (flat top reserved for heatsink/cooling).',
+  },
+  side_ellipse: {
+    label: 'UV Sim · Side Elliptical Reflectors (Machined)',
+    glb: null,
+    note: 'UV simulation profile: machined coated elliptical reflectors · 4.66 W/cm² mean, 91.5% uniformity along 50 mm (26× Nichia NVSU233B, 40 W).',
+  },
+  side_ellipse_sheet: {
+    label: 'UV Sim · Side Elliptical Reflectors (Sheet Al)',
+    glb: null,
+    note: 'UV simulation profile: formed UV aluminium sheet reflectors · 4.57 W/cm² mean, 91.5% uniformity along 50 mm (40 W budget).',
+  },
+  side_rod: {
+    label: 'UV Sim · Dual Rod Lens Bar',
+    glb: null,
+    note: 'UV simulation profile: bilateral fused-silica rod lens bar · compact cross-section keeping camera cone clear.',
+  },
+};
+
+// Embedded seed snapshot matching config/verification_items.json (used if opened via file:// without HTTP)
+const FALLBACK_VERIFICATION_DATA = {
+  sheet_url: DEFAULT_SHEET_URL,
+  items: [
+    {
+      id: '1.1',
+      category: 'Cameras',
+      item: 'VIS & NIR Cameras (KinoCam)',
+      status: 'Phase 1 (Mid-Feb)',
+      specification: 'We provide two inline cameras — one VIS and one NIR (KinoCam, up to 100 fps), without front objectives. Adjustable height 20–40 cm above belt.',
+      notes: 'Internal camera/optics setup will be finalized during our radiometric tests.',
+    },
+    {
+      id: '1.2',
+      category: 'Optics',
+      item: 'Front Objectives (16 mm, VIS & NIR)',
+      status: 'Phase 1 (Mid-Feb)',
+      specification: 'Client provides the two 16 mm front objectives (one VIS, one NIR), operating at f/4 (limited by Ø5 mm grating) in front of the 3 mm × 50 µm slit.',
+      notes: 'References will be sent by email shortly.',
+    },
+    {
+      id: '2.1',
+      category: 'Lighting',
+      item: 'Phase 1 LED Bars & T-Light Power',
+      status: 'Phase 1 (Mid-Feb)',
+      specification: 'We provide, dimension, and measure the radiance of two separate LED bars (365 nm UV and 980 nm NIR), powered by T-Light units (20 W max each; minimum 2 units).',
+      notes: 'Exact count (1 vs. 2 T-Light units per bar) to be confirmed after power sizing.',
+    },
+    {
+      id: '2.2',
+      category: 'Cooling',
+      item: 'Cooling System (No Airflow)',
+      status: 'Phase 1 (Mid-Feb)',
+      specification: 'Cooling included in Phase 1: either passive (heatsink) or active (isolated fan or water cooling) so no airflow lifts the flour.',
+      notes: '',
+    },
+    {
+      id: '2.3',
+      category: 'Lighting',
+      item: 'T-Link Sync & 4 Pulsed UV Wavelengths',
+      status: 'Phase 2 (TBD)',
+      specification: 'Adds T-Link module to pulse LEDs and synchronize with the camera, enabling 4 UV wavelengths (365 / 375 / 385 / 395 nm).',
+      notes: 'Please confirm the 4 wavelengths needed.',
+    },
+    {
+      id: '2.4',
+      category: 'Lighting',
+      item: 'NIR Source: LED vs. Halogen',
+      status: 'Phase 2 (TBD)',
+      specification: 'LEDs are planned for both VIS and NIR (980 nm) in Phase 1. Using halogen for NIR instead would require a new light-source design.',
+      notes: '',
+    },
+    {
+      id: '2.5',
+      category: 'Lighting',
+      item: 'Lighting Optics, Intensity Profile & Dimensions',
+      status: 'To Be Determined',
+      specification: 'Still to determine: best front optics for the LED bars (cylindrical lens, reflector, or LED array), intensity profile on the belt, and final size of the LED and cooling assembly.',
+      notes: '',
+    },
+    {
+      id: '3.1',
+      category: 'Geometry',
+      item: 'Field of View (FOV) & Belt Width',
+      status: 'Phase 1 (Mid-Feb)',
+      specification: 'Required FOV across the belt is 4 to 5 cm (with 16 mm lens and 3 mm slit: 4.0 cm at 23 cm height, 5.0 cm at 28.3 cm height).',
+      notes: '',
+    },
+    {
+      id: '3.2',
+      category: 'Conveyor',
+      item: 'Conveyor Speed',
+      status: 'Phase 1 (Mid-Feb)',
+      specification: 'Belt speed between 1 and 6 cm/s.',
+      notes: 'Is speed fixed during a run or variable (with a belt encoder)?',
+    },
+    {
+      id: '3.3',
+      category: 'Imaging',
+      item: 'Spatial Resolution (X & Y)',
+      status: 'Current Plan',
+      specification: 'Originally targeted 4–5 cm / 8 (~5–6 mm from the 8-collimator concept). With the camera, one axis depends on pixels & magnification and the other on exposure time (at fixed slit size).',
+      notes: 'Please confirm the spatial resolution you actually need along both axes.',
+    },
+    {
+      id: '4.1',
+      category: 'Measurement',
+      item: 'Fluorescence (400–720 nm)',
+      status: 'Phase 1 (Mid-Feb)',
+      specification: 'Fluorescence measurement between 400 and 720 nm (365 nm excitation in Phase 1).',
+      notes: '',
+    },
+    {
+      id: '4.2',
+      category: 'Measurement',
+      item: 'Moisture (~980 nm)',
+      status: 'Phase 1 (Mid-Feb)',
+      specification: 'Moisture measurement around 980 nm.',
+      notes: 'Please share target moisture range / accuracy if defined.',
+    },
+    {
+      id: '4.3',
+      category: 'Measurement',
+      item: 'Scattering / Grain Size (~100 µm, 5% accuracy)',
+      status: 'Phase 2 (TBD)',
+      specification: 'New study: link NIR scattering / measured optical signal to flour granulation (\'finer granulation = more scattering\', target 5% accuracy around 100 µm).',
+      notes: 'Requires a dedicated feasibility study with NIR spectroscopy. Please confirm exact metric.',
+    },
+    {
+      id: '4.4',
+      category: 'Output',
+      item: 'Hyperspectral Cube & External PC',
+      status: 'Current Plan',
+      specification: 'External industrial PC processes, calibrates, and delivers the hyperspectral cube (spectrum per pixel and image by wavelength).',
+      notes: 'Please confirm preferred file format and whether real-time or offline output is expected.',
+    },
+    {
+      id: '4.5',
+      category: 'Calibration',
+      item: 'White / Dark Reference',
+      status: 'To Be Determined',
+      specification: 'Periodic white-tile and dark-frame reference scans to normalize lighting and spectra.',
+      notes: 'Let us know if a reference tile can be scanned between runs.',
+    },
+    {
+      id: '4.6',
+      category: 'Mechanical',
+      item: 'Final Hardware Dimensions',
+      status: 'To Be Determined',
+      specification: 'Exact L × W × H envelopes for KinoCam, T-Light, and T-Link units to be updated in the 3D CAD model once confirmed.',
+      notes: '',
+    },
+  ],
+};
+
+/* ==========================================================================
+   FORMATTING HELPERS
+   ========================================================================== */
+function clamp(v, lo, hi) {
+  return Math.min(hi, Math.max(lo, v));
+}
+
+function fmtTrim(n, decimals = 2) {
+  if (!Number.isFinite(n)) return '–';
+  return Number(n.toFixed(decimals)).toString();
+}
+
+function fmtMm(mm) {
+  if (!Number.isFinite(mm)) return '–';
+  if (mm < 0.1) return `${(mm * 1000).toFixed(1)} µm`;
+  if (mm < 10) return `${mm.toFixed(2)} mm`;
+  if (mm < 100) return `${mm.toFixed(1)} mm`;
+  return `${mm.toFixed(0)} mm`;
+}
+
+function fmtFps(fps) {
+  if (!Number.isFinite(fps)) return '–';
+  return fps < 1000 ? `${fps.toFixed(1)} fps` : `${Math.round(fps)} fps`;
+}
+
+function fmtMs(ms) {
+  if (!Number.isFinite(ms)) return '–';
+  if (ms < 1) return `${ms.toFixed(2)} ms`;
+  if (ms < 10) return `${ms.toFixed(2)} ms`;
+  if (ms < 100) return `${ms.toFixed(1)} ms`;
+  return `${Math.round(ms)} ms`;
+}
+
+function csvCell(value) {
+  const s = String(value ?? '');
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function $(id) {
+  return document.getElementById(id);
+}
+
+/* ==========================================================================
+   MAIN CONTROLLER STATE
+   ========================================================================== */
+const sim = new ConveyorSimulation({ ...DEFAULTS });
+
+const appState = {
+  activeTab: 'studio',
+  advancedMode: false,
+  activeDrawer: 'rig',
+  drawerCollapsed: false,
+  ledPreset: 'baseline',
+  ledPresets: { ...BUILTIN_LED_PRESETS },
+  syncingControls: false,
+  lastDisplayedUvNm: null,
+  sceneView: null,
+  fallbackRaf: 0,
+  fallbackPrevTs: 0,
+
+  // Ray tracing state (OFF by default)
+  rtOpen: false,
+  rtBackendAvailable: false,
+  rtBackendVersion: null,
+  rtResolution: '1080p',
+  rtPollingTimer: 0,
+  rtElapsedTimer: 0,
+  rtJobId: null,
+  rtStartTs: 0,
+  rtOverlayVisible: false,
+  rtSplitMode: true,
+  rtSplitPct: 50,
+  rtActiveImageUrl: HERO_STILLS[1].url,
+  rtActiveFilename: HERO_STILLS[1].filename,
+  rtActiveMeta: HERO_STILLS[1].meta,
+
+  // Verification Matrix state
+  matrixItems: [],
+  matrixSheetUrl: DEFAULT_SHEET_URL,
+  matrixStatusFilter: 'all',
+  matrixCategoryFilter: 'all',
+  matrixQuery: '',
+
+  // External subscribers
+  stateListeners: new Set(),
+  frameListeners: new Set(),
+};
+
+/* ==========================================================================
+   DOM REFERENCES (LEICA MONOCHROME CONSOLE)
+   ========================================================================== */
+const DRAWER_TITLES = {
+  rig: 'Rig',
+  motion: 'Motion',
+  metrics: 'Data',
+  render: 'Cycles',
+};
+
+const dom = {
+  // Topbar & Window Switcher
+  tabButtons: Array.from(document.querySelectorAll('.win-tab')),
+  panelStudio: $('panel-studio'),
+  panelMatrix: $('panel-matrix'),
+  panelOptics: $('panel-optics'),
+  matrixCountPill: $('matrix-count-pill'),
+  backendStatusBadge: $('backend-status-badge'),
+  backendStatusText: $('backend-status-text'),
+  headerSheetLink: $('header-sheet-link'),
+  chkAdvancedMode: $('chk-advanced-mode'),
+  menuView: $('menu-view'),
+  camPresetMenuBtns: Array.from(document.querySelectorAll('[data-cam-preset]')),
+
+  // Leica Icon Rail & Slide-Out Drawer
+  studioLayout: $('studio-layout'),
+  railBtns: Array.from(document.querySelectorAll('.rail-btn[data-drawer]')),
+  drawerTitle: $('drawer-title'),
+  btnDrawerClose: $('btn-drawer-close'),
+  btnRailCollapse: $('btn-rail-collapse'),
+  btnRailLab: $('btn-rail-lab'),
+  btnStageOpenLab: $('btn-stage-open-lab'),
+  drawerPanes: {
+    rig: $('drawer-rig'),
+    motion: $('drawer-motion'),
+    metrics: $('drawer-metrics'),
+    render: $('drawer-render'),
+  },
+
+  // Phase switch & compact rows
+  phaseSelectTriggers: Array.from(document.querySelectorAll('[data-phase-select]')),
+  roadmapCardP1: $('roadmap-card-p1'),
+  roadmapCardP2: $('roadmap-card-p2'),
+  btnPhase1: $('btn-phase-1'),
+  btnPhase2: $('btn-phase-2'),
+
+  // Rig & Motion controls
+  slHeight: $('sl-height'),
+  spHeight: $('sp-height'),
+  heightPresetBtns: Array.from(document.querySelectorAll('[data-height-mm]')),
+  beltWidthBtns: Array.from(document.querySelectorAll('[data-belt-mm]')),
+  btnLedUpload: $('btn-led-upload'),
+  inpLedGlb: $('inp-led-glb'),
+
+  speedZoneBadge: $('speed-zone-badge'),
+  lblSpeedCms: $('lbl-speed-cms'),
+  slSpeed: $('sl-speed'),
+  spSpeed: $('sp-speed'),
+  slExp: $('sl-exp'),
+  spExp: $('sp-exp'),
+  spFps: $('sp-fps'),
+
+  // Simple & Advanced Readouts
+  simpleCoverageVal: $('simple-coverage-val'),
+  simpleStepVal: $('simple-step-val'),
+  simpleStatusVal: $('simple-status-val'),
+  telemetrySimple: $('telemetry-simple'),
+  tileDy: $('tile-dy'),
+  tileDyVal: $('tile-dy-val'),
+  tileDySub: $('tile-dy-sub'),
+  tileSlit: $('tile-slit'),
+  tileSlitVal: $('tile-slit-val'),
+  tileSlitSub: $('tile-slit-sub'),
+  tileFps: $('tile-fps'),
+  tileFpsVal: $('tile-fps-val'),
+  tileFpsSub: $('tile-fps-sub'),
+  tileCam: $('tile-cam'),
+  tileCamVal: $('tile-cam-val'),
+  tileCamSub: $('tile-cam-sub'),
+  tileP2Uv: $('tile-p2-uv'),
+  tileP2Val: $('tile-p2-val'),
+  tileP2Sub: $('tile-p2-sub'),
+  uvPills: Array.from(document.querySelectorAll('.uv-pill')),
+
+  // Viewport & Window 2 Stage
+  viewportHudStatus: $('viewport-hud-status'),
+  cmbRuler: $('cmb-ruler'),
+  btnFitDy: $('btn-fit-dy'),
+  btnPause: $('btn-pause'),
+  btnPauseLabel: $('btn-pause-label'),
+  btnReset3d: $('btn-reset-3d'),
+  viewportStage: $('viewport-stage'),
+  labViewportStage: $('lab-viewport-stage'),
+  btnLabCloseup: $('btn-lab-closeup'),
+  btnLabOverview: $('btn-lab-overview'),
+  btnLabCycles: $('btn-lab-cycles'),
+  threeHost: $('three-canvas-host'),
+  viewportFallback: $('viewport-fallback'),
+  fallbackCanvas: $('fallback-canvas'),
+  fallbackMsg: $('fallback-msg'),
+  btnFallbackHero: $('btn-fallback-hero'),
+
+  // Cycles Controls & Split-Compare Overlay
+  rtModeCaption: $('rt-mode-caption'),
+  rtServerBanner: $('rt-server-banner'),
+  rtBannerTitle: $('rt-banner-title'),
+  rtLiveFieldset: $('rt-live-fieldset'),
+  rtSamples: $('rt-samples'),
+  rtSamplesVal: $('rt-samples-val'),
+  rtSampleChips: Array.from(document.querySelectorAll('[data-rt-samples]')),
+  rtBounces: $('rt-bounces'),
+  rtBouncesVal: $('rt-bounces-val'),
+  rtTransBounces: $('rt-trans-bounces'),
+  rtTransBouncesVal: $('rt-trans-bounces-val'),
+  rtResBtns: Array.from(document.querySelectorAll('[data-rt-res]')),
+  rtResDims: $('rt-res-dims'),
+  rtDenoise: $('rt-denoise'),
+  rtEnv: $('rt-env'),
+  btnRenderCycles: $('btn-render-cycles'),
+  rtProgressBox: $('rt-progress-box'),
+  rtProgressLabel: $('rt-progress-label'),
+  rtProgressPct: $('rt-progress-pct'),
+  rtProgressFill: $('rt-progress-fill'),
+  rtProgressTime: $('rt-progress-time'),
+  btnCancelPoll: $('btn-cancel-poll'),
+  rtErrorBox: $('rt-error-box'),
+  stillCards: Array.from(document.querySelectorAll('[data-still-phase]')),
+  btnCompareCurrent: $('btn-compare-current'),
+  btnSaveLastPng: $('btn-save-last-png'),
+
+  rtOverlay: $('rt-overlay'),
+  rtCompareFrame: $('rt-compare-frame'),
+  rtOverlayImg: $('rt-overlay-img'),
+  rtSplitHandle: $('rt-split-handle'),
+  rtLabelLeft: $('rt-label-left'),
+  rtLabelRight: $('rt-label-right'),
+  rtOverlayMeta: $('rt-overlay-meta'),
+  btnOverlaySplit: $('btn-overlay-split'),
+  btnOverlayFull: $('btn-overlay-full'),
+  btnOverlaySave: $('btn-overlay-save'),
+  btnOverlayClose: $('btn-overlay-close'),
+
+  // Window 3 Scope / Verification Matrix
+  matrixSheetLink: $('matrix-sheet-link'),
+  btnExportCsv: $('btn-export-csv'),
+  kpiTotal: $('kpi-total'),
+  kpiP1: $('kpi-p1'),
+  kpiP2: $('kpi-p2'),
+  kpiPlan: $('kpi-plan'),
+  kpiTbd: $('kpi-tbd'),
+  statusFilterPills: Array.from(document.querySelectorAll('[data-status-filter]')),
+  filterCategory: $('filter-category'),
+  filterSearch: $('filter-search'),
+  matrixTbody: $('matrix-tbody'),
+  matrixShowing: $('matrix-showing'),
+  matrixSourceNote: $('matrix-source-note'),
+};
+
+/* ==========================================================================
+   SIMPLE VS. ADVANCED MODE & LEICA ICON RAIL DRAWER
+   ========================================================================== */
+function setAdvancedMode(enabled) {
+  appState.advancedMode = Boolean(enabled);
+  document.documentElement.dataset.mode = appState.advancedMode ? 'advanced' : 'simple';
+  if (dom.chkAdvancedMode) dom.chkAdvancedMode.checked = appState.advancedMode;
+  appState.sceneView?.setSimpleHud?.(!appState.advancedMode);
+  paintSpeed(sim.metrics.speed_mm_s);
+  if (!appState.advancedMode && appState.activeDrawer === 'render') {
+    openDrawer('rig');
+  }
+}
+
+function setDrawerCollapsed(collapsed) {
+  appState.drawerCollapsed = Boolean(collapsed);
+  dom.studioLayout?.classList.toggle('is-collapsed', appState.drawerCollapsed);
+  for (const btn of dom.railBtns) {
+    const active = !appState.drawerCollapsed && btn.dataset.drawer === appState.activeDrawer;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  setTimeout(() => {
+    appState.sceneView?.resize?.();
+    resizeFallbackCanvas();
+  }, 200);
+}
+
+function openDrawer(name) {
+  if (!dom.drawerPanes[name]) return;
+  if (name === 'render' && !appState.advancedMode) {
+    setAdvancedMode(true);
+  }
+  appState.activeDrawer = name;
+  appState.rtOpen = name === 'render';
+  if (dom.drawerTitle) dom.drawerTitle.textContent = DRAWER_TITLES[name] || name;
+  for (const [key, pane] of Object.entries(dom.drawerPanes)) {
+    if (!pane) continue;
+    const isAct = key === name;
+    pane.hidden = !isAct;
+    pane.classList.toggle('is-active', isAct);
+  }
+  setDrawerCollapsed(false);
+}
+
+function setActiveCamPresetMenu(presetName) {
+  $('btn-exit-detail').hidden=presetName==='isometric';
+  dom.btnLabCloseup?.classList.toggle('is-active',presetName==='led');
+  dom.btnLabOverview?.classList.toggle('is-active',presetName==='isometric');
+  for (const btn of dom.camPresetMenuBtns) {
+    btn.classList.toggle('is-active', btn.dataset.camPreset === presetName);
+  }
+}
+
+/* ==========================================================================
+   TWO-WINDOW LIGHTING SPLIT & TAB SWITCHING
+   Window 1 ('studio') = Main rig with mounted illuminators
+   Window 2 ('optics') = Dedicated Complex Ray-Traced Lighting Lab
+   Window 3 ('matrix') = Scope & Verification Checklist
+   ========================================================================== */
+function mountViewportInto(targetStage) {
+  if (!targetStage || !dom.threeHost) return;
+  if (dom.threeHost.parentElement !== targetStage) {
+    targetStage.prepend(dom.threeHost);
+  }
+  if (dom.rtOverlay && dom.rtOverlay.parentElement !== targetStage) {
+    targetStage.appendChild(dom.rtOverlay);
+  }
+}
+
+function switchTab(tabName) {
+  const prevTab = appState.activeTab;
+  appState.activeTab = tabName;
+  const isStudio = tabName === 'studio';
+  const isMatrix = tabName === 'matrix';
+  const isOptics = tabName === 'optics';
+
+  for (const btn of dom.tabButtons) {
+    const active = btn.dataset.tab === tabName;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', String(active));
+  }
+
+  dom.panelStudio.classList.toggle('is-active', isStudio);
+  dom.panelStudio.hidden = !isStudio;
+  dom.panelMatrix.classList.toggle('is-active', isMatrix);
+  dom.panelMatrix.hidden = !isMatrix;
+  if (dom.panelOptics) {
+    dom.panelOptics.classList.toggle('is-active', isOptics);
+    dom.panelOptics.hidden = !isOptics;
+  }
+
+  if (prevTab === 'optics' && !isOptics) ledOpticsCtrl?.onLeaveLab?.();
+  if (isStudio) {
+    mountViewportInto(dom.viewportStage);
+    appState.sceneView?.setLightingMode?.('simple');
+    if (prevTab === 'optics') {
+      appState.sceneView?.setPreset?.('isometric');
+      setActiveCamPresetMenu('isometric');
+    }
+    requestAnimationFrame(() => {
+      appState.sceneView?.resize?.();
+      resizeFallbackCanvas();
+    });
+  } else if (isOptics) {
+    mountViewportInto(dom.labViewportStage);
+    appState.sceneView?.setLightingMode?.('raytraced');
+    ledOpticsCtrl?.onEnterLab?.();
+    if (prevTab !== 'optics') {
+      appState.sceneView?.setPreset?.('led');
+      dom.btnLabCloseup?.classList.add('is-active');
+      dom.btnLabOverview?.classList.remove('is-active');
+    }
+    requestAnimationFrame(() => {
+      appState.sceneView?.resize?.();
+    });
+  }
+}
+
+let ledOpticsCtrl = null;
+
+/* ==========================================================================
+   SIMULATION & READOUT SYNC
+   ========================================================================== */
+function paintSpeed(v) {
+  const slider = dom.slSpeed;
+  const advanced = appState.advancedMode;
+  const value = advanced ? toSlider(v,...SLIDERS.speed_mm_s) : v;
+  slider.min = advanced ? 0 : SPEED_TARGET_MIN_MM_S;
+  slider.max = advanced ? 1000 : SPEED_TARGET_MAX_MM_S;
+  slider.step = advanced ? 1 : .1;
+  slider.value = String(value);
+  slider.setAttribute('aria-valuetext', (v / 10).toFixed(2)+' cm/s');
+  const fill = (Number(slider.value)-Number(slider.min))/(Number(slider.max)-Number(slider.min));
+  slider.style.setProperty('--fill', (100*fill)+'%');
+  const scale = $('speed-scale').children;
+  scale[0].textContent = advanced ? '0.05 cm/s' : '1 cm/s';
+  scale[1].textContent = advanced ? '200 cm/s' : '6 cm/s';
+  for(const btn of document.querySelectorAll('[data-speed]'))
+    btn.setAttribute('aria-pressed',String(Math.abs(v-Number(btn.dataset.speed))<.05));
+}
+
+function motionView(preset) {
+  appState.sceneView?.setPreset?.(preset);
+  setActiveCamPresetMenu(preset);
+}
+
+
+function applyParams(patch, { syncControls = false } = {}) {
+  const prevPhase = sim.metrics.phase, oldSpeed = sim.metrics.speed_mm_s;
+  const metrics = appState.sceneView?.setParams
+    ? appState.sceneView.setParams(patch)
+    : sim.setParams(patch);
+  if (oldSpeed !== metrics.speed_mm_s && appState.activeTab === 'studio' && $('motion-auto').checked)
+    motionView('belt');
+  if (syncControls) {
+    syncControlsFromMetrics(metrics);
+  }
+
+  updatePhaseUI(metrics.phase);
+  updateReadouts(metrics);
+  if (patch.belt_width_mm !== undefined) {
+    ledOpticsCtrl?.onBeltWidthChange();
+  }
+  emitStateChange(metrics, prevPhase !== metrics.phase);
+  return metrics;
+}
+
+function syncControlsFromMetrics(m) {
+  appState.syncingControls = true;
+  try {
+    // Camera Height (200-400 mm <-> 20.0-40.0 cm)
+    dom.slHeight.value = String(Math.round(m.height_mm));
+    dom.spHeight.value = (m.height_mm / 10).toFixed(1);
+    updateHeightPresetHighlights(m.height_mm);
+
+    // Belt Width (40 / 50 mm)
+    for (const btn of dom.beltWidthBtns) {
+      const active = Number(btn.dataset.beltMm) === Math.round(m.belt_width_mm);
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+
+    dom.spSpeed.value = m.speed_mm_s.toFixed(2);
+    paintSpeed(m.speed_mm_s);
+
+    // Exposure log slider + spinbox
+    dom.spExp.value = m.exp_ms < 10 ? m.exp_ms.toFixed(3) : m.exp_ms.toFixed(2);
+    dom.slExp.value = String(toSlider(m.exp_ms, SLIDERS.exp_ms[0], SLIDERS.exp_ms[1]));
+
+    // Camera max FPS
+    dom.spFps.value = String(Math.round(m.cam_max_fps));
+
+    // Ruler dropdown
+    ensureRulerOption(m.ruler_mm);
+  } finally {
+    appState.syncingControls = false;
+  }
+}
+
+function updateHeightPresetHighlights(heightMm) {
+  for (const btn of dom.heightPresetBtns) {
+    const target = Number(btn.dataset.heightMm);
+    btn.classList.toggle('is-active', Math.abs(heightMm - target) <= 1.2);
+  }
+}
+
+function updatePhaseUI(phase) {
+  const isP2 = phase === 2;
+  document.documentElement.dataset.phase = String(phase);
+
+  if (dom.roadmapCardP1) {
+    dom.roadmapCardP1.classList.toggle('is-active', !isP2);
+    dom.roadmapCardP1.setAttribute('aria-pressed', String(!isP2));
+  }
+  if (dom.roadmapCardP2) {
+    dom.roadmapCardP2.classList.toggle('is-active', isP2);
+    dom.roadmapCardP2.setAttribute('aria-pressed', String(isP2));
+  }
+
+  dom.btnPhase1.classList.toggle('is-active', !isP2);
+  dom.btnPhase1.setAttribute('aria-pressed', String(!isP2));
+  dom.btnPhase2.classList.toggle('is-active', isP2);
+  dom.btnPhase2.setAttribute('aria-pressed', String(isP2));
+
+  if (dom.tileP2Uv) dom.tileP2Uv.hidden = !isP2;
+  if (isP2) {
+    updateActiveUvPill(sim.active_uv_nm);
+  }
+}
+
+function updateActiveUvPill(uvNm) {
+  if (appState.lastDisplayedUvNm === uvNm) return;
+  appState.lastDisplayedUvNm = uvNm;
+  for (const pill of dom.uvPills) {
+    pill.classList.toggle('is-active', Number(pill.dataset.uvNm) === uvNm);
+  }
+}
+
+function updateReadouts(m) {
+  paintSpeed(m.speed_mm_s);
+  $('motion-dy').textContent = 'Δy  ' + fmtMm(m.dy_mm);
+  $('motion-pitch').textContent = fmtMm(m.step_mm);
+  $('motion-fps').textContent = (1/m.period_s).toFixed(1)+' fps';
+  $('motion-gap').textContent = m.limited ? fmtMm(m.gap_mm)+' gap' : 'Contiguous';
+  $('motion-gap').classList.toggle('has-gap',m.limited);
+  const inTarget = m.speed_mm_s >= SPEED_TARGET_MIN_MM_S && m.speed_mm_s <= SPEED_TARGET_MAX_MM_S;
+  dom.lblSpeedCms.textContent = `${(m.speed_mm_s / 10).toFixed(2)} cm/s`;
+  if (dom.speedZoneBadge) {
+    dom.speedZoneBadge.textContent = inTarget ? '1–6 cm/s' : 'Out of range';
+    dom.speedZoneBadge.classList.toggle('dot-tag--ok', inTarget);
+    dom.speedZoneBadge.classList.toggle('dot-tag--out', !inTarget);
+  }
+
+  updateHeightPresetHighlights(m.height_mm);
+
+  const pct = m.belt_coverage_pct;
+  const slitState = pct < 98.0 ? 'warn' : 'ok';
+
+  // Simple Mode Client Readouts (clean, zero formulas)
+  if (dom.simpleCoverageVal) {
+    dom.simpleCoverageVal.textContent = `${pct.toFixed(0)}%`;
+    dom.simpleCoverageVal.className = `kpi-line__val ${slitState === 'warn' ? 'is-warn' : 'is-ok'}`;
+  }
+  if (dom.simpleStepVal) {
+    dom.simpleStepVal.textContent = fmtMm(m.dy_mm);
+  }
+  if (dom.simpleStatusVal) {
+    dom.simpleStatusVal.textContent = m.limited ? 'Gaps detected' : 'Contiguous';
+    dom.simpleStatusVal.className = `kpi-line__val ${m.limited ? 'is-bad' : 'is-ok'}`;
+  }
+  if (dom.telemetrySimple) {
+    dom.telemetrySimple.textContent =
+      `${Math.round(m.belt_width_mm)} mm · ${(m.speed_mm_s / 10).toFixed(2)} cm/s · Δy ${fmtMm(m.dy_mm)}`;
+  }
+
+  // Advanced Optical Metrology Rows
+  dom.tileDy.dataset.state = 'ok';
+  dom.tileDyVal.textContent = fmtMm(m.dy_mm);
+  dom.tileDySub.textContent = `${(m.dy_mm * 1000).toFixed(0)} µm · Eff. ${fmtMm(m.dy_eff_mm)}`;
+
+  dom.tileSlit.dataset.state = slitState;
+  dom.tileSlitVal.textContent = `${m.fov_x_mm.toFixed(1)} mm (${pct.toFixed(0)}%)`;
+  dom.tileSlitSub.textContent = `Δy_slit ${m.dy_slit_mm.toFixed(3)} mm`;
+
+  dom.tileFps.dataset.state = 'ok';
+  dom.tileFpsVal.textContent = fmtFps(m.req_fps);
+  dom.tileFpsSub.textContent = `${fmtMs(m.exp_ms)} line period`;
+
+  if (m.cam_max_fps <= 0) {
+    dom.tileCam.dataset.state = '';
+    dom.tileCamVal.textContent = 'Uncapped';
+    dom.tileCamSub.textContent = 'No FPS limit';
+  } else if (!m.limited) {
+    dom.tileCam.dataset.state = 'ok';
+    dom.tileCamVal.textContent = `${fmtTrim(m.cam_max_fps, 0)} fps`;
+    dom.tileCamSub.textContent = 'Contiguous · 0 gaps';
+  } else {
+    dom.tileCam.dataset.state = 'bad';
+    dom.tileCamVal.textContent = `${fmtTrim(m.cam_max_fps, 0)} fps · Gap`;
+    dom.tileCamSub.textContent = `Gap ${fmtMm(m.gap_mm)} (need ${fmtFps(m.req_fps)})`;
+  }
+
+  if (m.phase === 2 && m.cycle_pitch_mm !== null) {
+    dom.tileP2Val.textContent = fmtMm(m.cycle_pitch_mm);
+    dom.tileP2Sub.textContent = `${fmtMm(m.inter_wavelength_shift_mm)} / channel`;
+  }
+
+  if (dom.viewportHudStatus) {
+    dom.viewportHudStatus.classList.toggle('is-warn', m.limited);
+    dom.viewportHudStatus.textContent =
+      `· FOV ${m.fov_x_mm.toFixed(1)} mm · ${fmtFps(m.req_fps)} · ` +
+      (m.limited ? `Gaps (${fmtTrim(m.cam_max_fps, 0)} fps max)` : 'Contiguous');
+  }
+}
+
+function ensureRulerOption(rulerMm) {
+  let matched = null;
+  for (const opt of dom.cmbRuler.options) {
+    if (Math.abs(Number(opt.value) - rulerMm) < 1e-6) {
+      matched = opt;
+      break;
+    }
+  }
+  if (!matched) {
+    const opt = document.createElement('option');
+    opt.value = String(rulerMm);
+    opt.textContent = `${fmtTrim(rulerMm, 2)} mm (Fit)`;
+    opt.dataset.customRuler = 'true';
+    dom.cmbRuler.appendChild(opt);
+    matched = opt;
+  }
+  dom.cmbRuler.value = matched.value;
+}
+
+function handleSimFrame(snapshot) {
+  if (snapshot.phase === 2) {
+    updateActiveUvPill(snapshot.active_uv_nm);
+  }
+  for (const fn of appState.frameListeners) {
+    try {
+      fn(snapshot);
+    } catch (err) {
+      console.error('KinoCam frame listener error:', err);
+    }
+  }
+}
+
+function emitStateChange(metrics, phaseChanged) {
+  const payload = getPublicState();
+  for (const fn of appState.stateListeners) {
+    try {
+      fn(payload);
+    } catch (err) {
+      console.error('KinoCam state listener error:', err);
+    }
+  }
+  window.dispatchEvent(new CustomEvent('kinocam:state-change', { detail: payload }));
+  if (phaseChanged) {
+    window.dispatchEvent(new CustomEvent('kinocam:phase-change', { detail: { phase: metrics.phase } }));
+  }
+}
+
+function getPublicState() {
+  return {
+    metrics: sim.metrics,
+    snapshot: sim.snapshot(),
+    led_preset: appState.ledPreset,
+    camera: getCurrentCameraState(),
+    ray_tracing_open: appState.rtOpen,
+    cycles_available: appState.rtBackendAvailable,
+  };
+}
+
+/* ==========================================================================
+   3D VIEWPORT MOUNTING (scene3d.js) + GRACEFUL 2D FALLBACK
+   ========================================================================== */
+async function mountScene3D() {
+  try {
+    const mod = await import('./scene3d.js');
+    const factory = mod.createScene3D || mod.initScene3D || mod.default;
+    if (typeof factory !== 'function') {
+      throw new Error('scene3d.js does not export createScene3D');
+    }
+    const view = await factory(dom.threeHost, {
+      simulation: sim,
+      params: { ...DEFAULTS },
+      preset: 'isometric',
+      onFrame: handleSimFrame,
+      onPreset: setActiveCamPresetMenu,
+      onFallback: (file) => {
+        console.info(`KinoCam 3D: procedural proxy used for ${file}`);
+      },
+    });
+    attachSceneView(view);
+  } catch (err) {
+    console.warn('KinoCam UI: Three.js viewport unavailable, using live schematic fallback.', err);
+    dom.fallbackMsg.textContent =
+      `3D raster module fallback active (${err?.message || 'scene3d.js not loaded'}). Live slit projection & Δy simulation remain active.`;
+    startFallbackLoop();
+  }
+}
+
+function attachSceneView(view) {
+  appState.sceneView = view;
+  stopFallbackLoop();
+  dom.viewportFallback.hidden = true;
+  view.setParams?.(sim.metrics);
+  view.setAnimated?.(sim.animated);
+  view.setSimpleHud?.(!appState.advancedMode);
+  view.setLightingMode?.(appState.activeTab === 'optics' ? 'raytraced' : 'simple');
+  (view.setFlourPV || view.setFlourSigma)?.call(view, Number($('flour-sigma').value));
+  if(appState.activeTab==='optics')view.setPreset?.('led',true);
+  view.resize?.();
+  ledOpticsCtrl?.onSceneReady();
+}
+
+function getCurrentCameraState() {
+  if (appState.sceneView?.getCameraState) {
+    try {
+      const c = appState.sceneView.getCameraState();
+      if (c && Array.isArray(c.position) && Array.isArray(c.target)) {
+        return { position: c.position, target: c.target, fov: Number(c.fov) || 22 };
+      }
+    } catch { /* fall through */ }
+  }
+  return {
+    position: [1.45, -0.62, 0.72],
+    target: [0.0, 0.08, 0.105],
+    fov: 22,
+  };
+}
+
+/* ==========================================================================
+   GRACEFUL 2D LIVE SCHEMATIC FALLBACK (ONLY WHEN scene3d.js IS ABSENT)
+   ========================================================================== */
+function resizeFallbackCanvas() {
+  if (appState.sceneView || dom.viewportFallback.hidden) return;
+  const rect = dom.viewportStage.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  dom.fallbackCanvas.width = Math.round(rect.width * dpr);
+  dom.fallbackCanvas.height = Math.round(rect.height * dpr);
+  drawFallbackFrame(sim.snapshot());
+}
+
+function startFallbackLoop() {
+  dom.viewportFallback.hidden = false;
+  resizeFallbackCanvas();
+  if (appState.fallbackRaf) return;
+  appState.fallbackPrevTs = 0;
+  const tick = (now) => {
+    appState.fallbackRaf = requestAnimationFrame(tick);
+    const dt = appState.fallbackPrevTs ? Math.min(0.1, (now - appState.fallbackPrevTs) / 1000) : 0;
+    appState.fallbackPrevTs = now;
+    const snap = dt > 0 ? sim.step(dt) : sim.snapshot();
+    handleSimFrame(snap);
+    drawFallbackFrame(snap);
+  };
+  appState.fallbackRaf = requestAnimationFrame(tick);
+}
+
+function stopFallbackLoop() {
+  if (appState.fallbackRaf) {
+    cancelAnimationFrame(appState.fallbackRaf);
+    appState.fallbackRaf = 0;
+  }
+}
+
+function drawFallbackFrame(s) {
+  const canvas = dom.fallbackCanvas;
+  const ctx = canvas.getContext('2d');
+  if (!ctx || canvas.width < 2 || canvas.height < 2) return;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = canvas.width / dpr;
+  const h = canvas.height / dpr;
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  // Dark optical studio backdrop
+  const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+  bg.addColorStop(0, '#162336');
+  bg.addColorStop(1, '#0b111b');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Split into Left: Front Optical Projection (FOV_X vs Belt) & Right: Top-Down Belt Δy Strip Stream
+  const pad = 28;
+  const topY = 66;
+  const availH = Math.max(180, h - topY - 40);
+  const leftW = Math.min(380, Math.max(240, w * 0.38));
+  const rightX = pad + leftW + 24;
+  const rightW = Math.max(220, w - rightX - pad);
+
+  // ---- Panel A: Optical Front Projection (16 mm f/4 cone & true FOV_X vs belt) ----
+  const cx = pad + leftW / 2;
+  const beltY = topY + availH - 36;
+  const pxPerMmZ = (availH - 110) / 420;
+  const pxPerMmX = (leftW - 60) / 84;
+  const lensY = beltY - s.height_mm * pxPerMmZ;
+
+  // Frame
+  ctx.fillStyle = 'rgba(13, 21, 34, 0.72)';
+  ctx.strokeStyle = 'rgba(148, 174, 214, 0.16)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(pad, topY, leftW, availH, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#9aabc4';
+  ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(`Front Optical Projection · H = ${(s.height_mm / 10).toFixed(1)} cm (16 mm f/4)`, pad + 12, topY + 20);
+
+  // Collection fan from lens pupil to projected FOV_X on belt
+  const halfFovPx = (s.fov_x_mm / 2) * pxPerMmX;
+  const halfBeltPx = (s.belt_width_mm / 2) * pxPerMmX;
+  const uvColor = s.phase === 2 ? s.active_uv_color : '#8b5cf6';
+
+  ctx.fillStyle = s.phase === 2 ? 'rgba(124, 58, 237, 0.24)' : 'rgba(139, 92, 246, 0.22)';
+  ctx.beginPath();
+  ctx.moveTo(cx - 5, lensY);
+  ctx.lineTo(cx + 5, lensY);
+  ctx.lineTo(cx + halfFovPx, beltY);
+  ctx.lineTo(cx - halfFovPx, beltY);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = uvColor;
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Camera + objective body
+  ctx.fillStyle = '#1f2d42';
+  ctx.strokeStyle = '#6c7f9c';
+  ctx.fillRect(cx - 24, lensY - 48, 48, 34);
+  ctx.strokeRect(cx - 24, lensY - 48, 48, 34);
+  ctx.fillStyle = '#111926';
+  ctx.fillRect(cx - 11, lensY - 14, 22, 14);
+  ctx.strokeRect(cx - 11, lensY - 14, 22, 14);
+
+  // Conveyor flour surface (belt width 40/50 mm)
+  ctx.fillStyle = '#e7d7b9';
+  ctx.fillRect(cx - halfBeltPx, beltY, halfBeltPx * 2, 7);
+  ctx.fillStyle = '#33465e';
+  ctx.fillRect(cx - halfBeltPx - 7, beltY - 2, 7, 13);
+  ctx.fillRect(cx + halfBeltPx, beltY - 2, 7, 13);
+
+  // True projected slit line on belt
+  ctx.strokeStyle = uvColor;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(cx - halfFovPx, beltY - 1);
+  ctx.lineTo(cx + halfFovPx, beltY - 1);
+  ctx.stroke();
+
+  // Labels
+  ctx.fillStyle = '#e8eef7';
+  ctx.font = '600 11px "Cascadia Mono", Consolas, monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(`FOV_X = ${s.fov_x_mm.toFixed(1)} mm`, cx, beltY + 24);
+  ctx.fillStyle = '#9aabc4';
+  ctx.fillText(`Belt ${s.belt_width_mm} mm (${s.belt_coverage_pct.toFixed(1)}%)`, cx, topY + availH - 6);
+
+  // ---- Panel B: Top-Down Moving Belt & Push-Broom Δy Slices ----
+  ctx.fillStyle = 'rgba(13, 21, 34, 0.72)';
+  ctx.strokeStyle = 'rgba(148, 174, 214, 0.16)';
+  ctx.beginPath();
+  ctx.roundRect(rightX, topY, rightW, availH, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#9aabc4';
+  ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(
+    `Push-Broom Belt Preview · Phase ${s.phase}${s.phase === 2 ? ` (${s.active_uv_nm} nm active)` : ' (365 nm CW)'}`,
+    rightX + 12,
+    topY + 20,
+  );
+
+  const beltRectX = rightX + 24;
+  const beltRectW = rightW - 48;
+  const beltRectH = Math.min(140, availH * 0.42);
+  const beltRectY = topY + (availH - beltRectH) / 2 + 8;
+
+  // Belt bed
+  ctx.fillStyle = '#212d3d';
+  ctx.fillRect(beltRectX, beltRectY - 10, beltRectW, beltRectH + 20);
+  ctx.fillStyle = '#d9cab0';
+  ctx.fillRect(beltRectX, beltRectY, beltRectW, beltRectH);
+
+  // Slit line at 22% from left, motion left -> right (+Y)
+  const slitX = beltRectX + beltRectW * 0.22;
+  const mmToPx = (beltRectW * 0.74) / Math.max(s.ruler_mm, 0.1);
+  const slitH = Math.min(beltRectH + 14, beltRectH * Math.min(1.15, s.belt_coverage_ratio));
+  const slitTop = beltRectY + (beltRectH - slitH) / 2;
+
+  // Finalized slices
+  for (const sl of s.slices) {
+    const x0 = slitX + sl.y0_mm * mmToPx;
+    const x1 = slitX + sl.y1_mm * mmToPx;
+    if (x0 > beltRectX + beltRectW) continue;
+    const wPx = Math.max(1.5, Math.min(beltRectX + beltRectW, x1) - x0);
+    ctx.fillStyle = s.phase === 2 ? sl.color : '#06b6d4';
+    ctx.globalAlpha = 0.62;
+    ctx.fillRect(x0, slitTop, wPx, slitH);
+  }
+  ctx.globalAlpha = 1;
+
+  // Unscanned red gaps when FPS-limited
+  if (s.limited) {
+    for (const gap of s.gaps) {
+      const x0 = slitX + gap.y0_mm * mmToPx;
+      const x1 = slitX + gap.y1_mm * mmToPx;
+      if (x0 > beltRectX + beltRectW) continue;
+      const wPx = Math.max(1.5, Math.min(beltRectX + beltRectW, x1) - x0);
+      ctx.fillStyle = 'rgba(255, 95, 95, 0.72)';
+      ctx.fillRect(x0, slitTop, wPx, slitH);
+    }
+  }
+
+  // Active exposure sweep
+  if (s.exposure_open && s.sweep_mm > 0) {
+    const swPx = Math.max(2, Math.min(beltRectX + beltRectW - slitX, s.sweep_mm * mmToPx));
+    ctx.fillStyle = s.phase === 2 ? s.active_uv_color : '#38bdf8';
+    ctx.globalAlpha = 0.9;
+    ctx.fillRect(slitX, slitTop, swPx, slitH);
+    ctx.globalAlpha = 1;
+  }
+
+  // Slit beam line
+  ctx.strokeStyle = uvColor;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(slitX, slitTop - 4);
+  ctx.lineTo(slitX, slitTop + slitH + 4);
+  ctx.stroke();
+
+  // Yellow Δy dimension bar
+  const dyPx = clamp(s.dy_mm * mmToPx, 4, beltRectW * 0.65);
+  const dimY = beltRectY + beltRectH + 28;
+  ctx.strokeStyle = '#ffda47';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(slitX, dimY);
+  ctx.lineTo(slitX + dyPx, dimY);
+  ctx.stroke();
+  ctx.fillStyle = '#ffda47';
+  ctx.font = '600 11px "Cascadia Mono", Consolas, monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(`Δy = ${fmtMm(s.dy_mm)}`, slitX, dimY + 16);
+
+  ctx.restore();
+}
+
+/* ==========================================================================
+   LED OPTICS MODULAR PRESET LOADER
+   ========================================================================== */
+async function loadOptionalLedProfiles() {
+  const candidates = ['./config/led_optics_profiles.json', '../config/led_optics_profiles.json'];
+  for (const url of candidates) {
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) continue;
+      const json = await res.json();
+      const list = Array.isArray(json) ? json : json.presets || json.profiles || [];
+      for (const entry of list) {
+        const id = entry.id || entry.name;
+        if (!id) continue;
+        appState.ledPresets[id] = {
+          label: entry.label || id,
+          glb: entry.glb || entry.model || null,
+          note: entry.note || entry.description || `External LED optics profile (${id})`,
+        };
+        if (dom.selLedPreset && !Array.from(dom.selLedPreset.options).some((o) => o.value === id)) {
+          const opt = document.createElement('option');
+          opt.value = id;
+          opt.textContent = appState.ledPresets[id].label;
+          dom.selLedPreset.appendChild(opt);
+        }
+      }
+      break;
+    } catch { /* Optional config file not present yet */ }
+  }
+}
+
+async function applyLedPreset(presetId) {
+  appState.ledPreset = presetId;
+  const preset = appState.ledPresets[presetId] || BUILTIN_LED_PRESETS.baseline;
+  if (dom.ledPresetNote) dom.ledPresetNote.textContent = preset.note;
+
+  if (appState.sceneView?.swapLEDBar) {
+    try {
+      if (preset.glb) {
+        await appState.sceneView.swapLEDBar('UV', preset.glb);
+      } else {
+        await appState.sceneView.swapLEDBar('UV', null);
+      }
+    } catch (err) {
+      if (dom.ledPresetNote) {
+        dom.ledPresetNote.textContent =
+          `${preset.note} (3D mesh swap skipped: ${err?.message || 'asset unavailable'})`;
+      }
+    }
+  }
+  window.dispatchEvent(new CustomEvent('kinocam:led-preset-change', { detail: { id: presetId, preset } }));
+}
+
+/* ==========================================================================
+   COLLAPSIBLE RAY TRACING MENU (OFF BY DEFAULT) & BLENDER CYCLES API
+   ========================================================================== */
+function setRayTracingDrawerOpen(open) {
+  appState.rtOpen = Boolean(open);
+  if (appState.rtOpen) {
+    if (appState.activeTab !== 'studio') switchTab('studio');
+    openDrawer('render');
+  } else if (appState.activeDrawer === 'render') {
+    setDrawerCollapsed(true);
+  }
+}
+
+async function checkCyclesHealth() {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 2500);
+  try {
+    const res = await fetch('/api/health', { signal: controller.signal, cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const available = Boolean(data.blender_available ?? data.cycles_available ?? data.ok);
+    const version = data.version || data.blender_version || '5.3.1';
+    setCyclesBackendState(available, version);
+  } catch {
+    setCyclesBackendState(false, null);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function setCyclesBackendState(available, version) {
+  appState.rtBackendAvailable = available;
+  appState.rtBackendVersion = version;
+  if (dom.rtLiveFieldset) dom.rtLiveFieldset.disabled = !available;
+
+  if (available) {
+    if (dom.backendStatusBadge) {
+      dom.backendStatusBadge.className = 'status-led is-cycles';
+      dom.backendStatusBadge.title = `WebGL2 60 fps · Blender ${version} Cycles Ready`;
+    }
+    if (dom.backendStatusText) dom.backendStatusText.textContent = `Cycles ${version} Ready`;
+    if (dom.rtModeCaption) dom.rtModeCaption.textContent = `Blender ${version} Cycles CPU connected`;
+    if (dom.rtServerBanner) dom.rtServerBanner.className = 'rt-status rt-status--live';
+    if (dom.rtBannerTitle) dom.rtBannerTitle.textContent = `Cycles ${version} Ready`;
+  } else {
+    if (dom.backendStatusBadge) {
+      dom.backendStatusBadge.className = 'status-led is-static';
+      dom.backendStatusBadge.title = 'WebGL2 60 fps · Static Mode (4K stills available)';
+    }
+    if (dom.backendStatusText) dom.backendStatusText.textContent = 'Static Mode';
+    if (dom.rtModeCaption) dom.rtModeCaption.textContent = 'Pre-rendered 4K stills active';
+    if (dom.rtServerBanner) dom.rtServerBanner.className = 'rt-status rt-status--static';
+    if (dom.rtBannerTitle) dom.rtBannerTitle.textContent = 'Static Mode';
+  }
+}
+
+function setRtResolution(resKey) {
+  const key = RESOLUTION_MAP[resKey] ? resKey : '1080p';
+  appState.rtResolution = key;
+  for (const btn of dom.rtResBtns) {
+    const active = btn.dataset.rtRes === key;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  dom.rtResDims.textContent = RESOLUTION_MAP[key].label;
+}
+
+function updateRtSamplesUI(val) {
+  const spp = clamp(Math.round(Number(val) || 64), 16, 512);
+  dom.rtSamples.value = String(spp);
+  dom.rtSamplesVal.textContent = `${spp} spp`;
+  for (const chip of dom.rtSampleChips) {
+    chip.classList.toggle('is-active', Number(chip.dataset.rtSamples) === spp);
+  }
+}
+
+function stopCyclesPolling() {
+  if (appState.rtPollingTimer) {
+    clearTimeout(appState.rtPollingTimer);
+    appState.rtPollingTimer = 0;
+  }
+  if (appState.rtElapsedTimer) {
+    clearInterval(appState.rtElapsedTimer);
+    appState.rtElapsedTimer = 0;
+  }
+  appState.rtJobId = null;
+  dom.btnRenderCycles.disabled = !appState.rtBackendAvailable;
+}
+
+function showRtError(msg) {
+  dom.rtErrorBox.textContent = msg;
+  dom.rtErrorBox.hidden = !msg;
+}
+
+async function triggerCyclesRender() {
+  if (!appState.rtBackendAvailable) return;
+  stopCyclesPolling();
+  showRtError('');
+
+  const m = sim.metrics;
+  const snap = sim.snapshot();
+  const renderState = appState.sceneView?.getRenderState
+    ? appState.sceneView.getRenderState()
+    : null;
+  const cam = renderState
+    ? { position: renderState.cam_pos, target: renderState.cam_target, fov: renderState.cam_fov }
+    : getCurrentCameraState();
+
+  const samples = clamp(Number(dom.rtSamples.value) || 64, 16, 512);
+  const maxBounces = clamp(Number(dom.rtBounces.value) || 6, 2, 12);
+  const transBounces = clamp(Number(dom.rtTransBounces.value) || 4, 2, 12);
+  const glossyBounces = clamp(Math.round(maxBounces * 0.5), 2, maxBounces);
+  const res = RESOLUTION_MAP[appState.rtResolution] || RESOLUTION_MAP['1080p'];
+  const useDenoising = Boolean(dom.rtDenoise.checked);
+  const studioPreset = dom.rtEnv.value || 'studio';
+
+  const ledExtras = ledOpticsCtrl?.getCyclesExtras ? ledOpticsCtrl.getCyclesExtras(appState.activeTab === 'optics') : {};
+  const payload = {
+    height_mm: m.height_mm,
+    belt_width_mm: m.belt_width_mm,
+    phase: m.phase,
+    belt_mm: snap.belt_mm,
+    flour_pv_mm: Number($('flour-sigma').value),
+    belt_cutaway: appState.sceneView?.isBeltCutaway?.() ?? false,
+    dy_mm: m.dy_mm,
+    active_uv_nm: snap.active_uv_nm,
+    ...ledExtras,
+    cam_pos: cam.position,
+    cam_target: cam.target,
+    cam_fov: cam.fov,
+    samples,
+    max_bounces: maxBounces,
+    glossy_bounces: glossyBounces,
+    transmission_bounces: transBounces,
+    resolution: appState.rtResolution,
+    width: res.width,
+    height: res.height,
+    use_denoising: useDenoising,
+    denoiser: useDenoising,
+    studio_preset: studioPreset,
+    exposure: 0,
+    sliders: {
+      height_mm: m.height_mm,
+      belt_width_mm: m.belt_width_mm,
+      speed_mm_s: m.speed_mm_s,
+      exp_ms: m.exp_ms,
+      cam_max_fps: m.cam_max_fps,
+      phase: m.phase,
+      dy_mm: m.dy_mm,
+      active_uv_nm: snap.active_uv_nm,
+    },
+    camera: cam,
+    cycles: {
+      samples,
+      max_bounces: maxBounces,
+      glossy_bounces: glossyBounces,
+      transmission_bounces: transBounces,
+      resolution: appState.rtResolution,
+      width: res.width,
+      height: res.height,
+      use_denoising: useDenoising,
+      studio_preset: studioPreset,
+    },
+  };
+
+  dom.btnRenderCycles.disabled = true;
+  dom.rtProgressBox.hidden = false;
+  dom.rtProgressLabel.textContent = 'Submitting Cycles render job…';
+  dom.rtProgressPct.textContent = '0%';
+  dom.rtProgressFill.style.width = '4%';
+  appState.rtStartTs = performance.now();
+  dom.rtProgressTime.textContent = 'Elapsed: 0.0 s';
+
+  appState.rtElapsedTimer = setInterval(() => {
+    const sec = (performance.now() - appState.rtStartTs) / 1000;
+    dom.rtProgressTime.textContent = `Elapsed: ${sec.toFixed(1)} s`;
+  }, 200);
+
+  try {
+    const resHttp = await fetch('/api/render-cycles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!resHttp.ok) {
+      const txt = await resHttp.text();
+      throw new Error(txt || `Render request failed (HTTP ${resHttp.status})`);
+    }
+    const data = await resHttp.json();
+
+    // Direct completed image URL or async job ID
+    const directUrl = data.image_url || data.output_url || data.url || data.png_url;
+    if (directUrl && !data.job_id && !data.id) {
+      onCyclesRenderComplete(directUrl, m.phase, samples, appState.rtResolution);
+      return;
+    }
+
+    const jobId = data.job_id || data.id;
+    if (!jobId) {
+      throw new Error('Server did not return a render job_id');
+    }
+    appState.rtJobId = jobId;
+    dom.rtProgressLabel.textContent = `Tracing ${samples} spp (${appState.rtResolution})…`;
+    pollCyclesStatus(jobId, m.phase, samples, appState.rtResolution);
+  } catch (err) {
+    stopCyclesPolling();
+    dom.rtProgressBox.hidden = true;
+    showRtError(err?.message || 'Unable to reach /api/render-cycles');
+  }
+}
+
+async function pollCyclesStatus(jobId, phase, samples, resKey) {
+  if (appState.rtJobId !== jobId) return;
+  try {
+    const res = await fetch(`/api/render-status/${encodeURIComponent(jobId)}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`Status check failed (HTTP ${res.status})`);
+    const data = await res.json();
+
+    const status = String(data.status || data.state || '').toLowerCase();
+    const rawPct = Number(data.progress ?? data.percent ?? 0);
+    const pct = rawPct <= 1 && rawPct > 0 ? Math.round(rawPct * 100) : Math.round(clamp(rawPct, 0, 100));
+
+    if (pct > 0) {
+      dom.rtProgressPct.textContent = `${pct}%`;
+      dom.rtProgressFill.style.width = `${Math.max(4, pct)}%`;
+    }
+    if (data.message || data.stage) {
+      dom.rtProgressLabel.textContent = data.message || data.stage;
+    }
+
+    if (['done', 'completed', 'complete', 'finished', 'success'].includes(status)) {
+      const imgUrl =
+        data.image_url ||
+        data.output_url ||
+        data.url ||
+        data.png_url ||
+        `/api/render-output/${encodeURIComponent(jobId)}`;
+      onCyclesRenderComplete(imgUrl, phase, samples, resKey);
+      return;
+    }
+
+    if (['error', 'failed', 'cancelled'].includes(status)) {
+      throw new Error(data.error || data.message || 'Blender Cycles render failed');
+    }
+
+    appState.rtPollingTimer = setTimeout(
+      () => pollCyclesStatus(jobId, phase, samples, resKey),
+      800,
+    );
+  } catch (err) {
+    stopCyclesPolling();
+    dom.rtProgressBox.hidden = true;
+    showRtError(err?.message || 'Error polling render status');
+  }
+}
+
+function onCyclesRenderComplete(imageUrl, phase, samples, resKey) {
+  stopCyclesPolling();
+  dom.rtProgressPct.textContent = '100%';
+  dom.rtProgressFill.style.width = '100%';
+  dom.rtProgressLabel.textContent = 'Render complete';
+
+  const bustedUrl = imageUrl.includes('?') ? `${imageUrl}&t=${Date.now()}` : `${imageUrl}?t=${Date.now()}`;
+  const filename = `kinocam_phase${phase}_cycles_${samples}spp_${resKey}.png`;
+  const meta = `Phase ${phase} · Cycles ${samples} spp · ${resKey.toUpperCase()}`;
+
+  openRayTraceOverlay(bustedUrl, filename, meta, true);
+  setTimeout(() => {
+    dom.rtProgressBox.hidden = true;
+  }, 1200);
+}
+
+/* ==========================================================================
+   SPLIT-COMPARE OVERLAY & PNG EXPORT
+   ========================================================================== */
+function openHeroStillOverlay(phase, splitMode = true) {
+  const still = HERO_STILLS[phase === 2 ? 2 : 1];
+  openRayTraceOverlay(still.url, still.filename, still.meta, splitMode);
+}
+
+function openRayTraceOverlay(url, filename, meta, splitMode = true) {
+  appState.rtActiveImageUrl = url;
+  appState.rtActiveFilename = filename;
+  appState.rtActiveMeta = meta;
+  appState.rtOverlayVisible = true;
+
+  dom.rtOverlayImg.src = url;
+  dom.rtOverlayMeta.textContent = meta;
+  dom.rtOverlay.hidden = false;
+  if (splitMode && appState.rtOpen && appState.rtSplitPct > 60) {
+    appState.rtSplitPct = 36;
+  }
+  setOverlaySplitMode(splitMode);
+}
+
+function closeRayTraceOverlay() {
+  appState.rtOverlayVisible = false;
+  dom.rtOverlay.hidden = true;
+}
+
+function setOverlaySplitMode(isSplit) {
+  appState.rtSplitMode = Boolean(isSplit);
+  dom.rtCompareFrame.classList.toggle('is-split', appState.rtSplitMode);
+  dom.rtSplitHandle.hidden = !appState.rtSplitMode;
+  dom.rtLabelLeft.hidden = !appState.rtSplitMode;
+  dom.btnOverlaySplit.classList.toggle('is-active', appState.rtSplitMode);
+  dom.btnOverlayFull.classList.toggle('is-active', !appState.rtSplitMode);
+  if (appState.rtSplitMode) {
+    setSplitPosition(appState.rtSplitPct);
+  }
+}
+
+function setSplitPosition(pct) {
+  const clamped = clamp(pct, 5, 95);
+  appState.rtSplitPct = clamped;
+  dom.rtCompareFrame.style.setProperty('--split-pct', `${clamped}%`);
+  dom.rtSplitHandle.style.left = `${clamped}%`;
+  dom.rtSplitHandle.setAttribute('aria-valuenow', String(Math.round(clamped)));
+}
+
+async function saveActivePng() {
+  const url = appState.rtActiveImageUrl || HERO_STILLS[sim.metrics.phase].url;
+  const filename = appState.rtActiveFilename || HERO_STILLS[sim.metrics.phase].filename;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Direct download fallback');
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+  } catch {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+}
+
+function wireSplitCompareDrag() {
+  let dragging = false;
+
+  const updateFromClientX = (clientX) => {
+    const rect = dom.rtOverlay.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const pct = ((clientX - rect.left) / rect.width) * 100;
+    setSplitPosition(pct);
+  };
+
+  dom.rtSplitHandle.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    dom.rtSplitHandle.setPointerCapture(e.pointerId);
+    updateFromClientX(e.clientX);
+  });
+
+  dom.rtSplitHandle.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    updateFromClientX(e.clientX);
+  });
+
+  const endDrag = () => {
+    dragging = false;
+  };
+  dom.rtSplitHandle.addEventListener('pointerup', endDrag);
+  dom.rtSplitHandle.addEventListener('pointercancel', endDrag);
+
+  dom.rtSplitHandle.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 10 : 2;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setSplitPosition(appState.rtSplitPct - step);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setSplitPosition(appState.rtSplitPct + step);
+    }
+  });
+}
+
+/* ==========================================================================
+   TAB 2 — VERIFICATION MATRIX (config/verification_items.json)
+   ========================================================================== */
+function normalizeMatrixItems(raw) {
+  const list = Array.isArray(raw) ? raw : raw?.items || raw?.rows || [];
+  return list.map((row, idx) => ({
+    id: String(row.id ?? `V${String(idx + 1).padStart(2, '0')}`),
+    category: String(row.category ?? row.group ?? 'General'),
+    item: String(row.item ?? row.topic ?? row.name ?? row.component ?? '—'),
+    status: String(row.status ?? row.phase ?? 'To Be Determined'),
+    specification: String(row.specification ?? row.details ?? row.scope ?? row.description ?? ''),
+    notes: String(row.notes ?? row.comments ?? row.remark ?? ''),
+  }));
+}
+
+function statusBadgeClass(status) {
+  const s = status.toLowerCase();
+  if (s.includes('phase 1')) return 'status-badge status-badge--p1';
+  if (s.includes('phase 2')) return 'status-badge status-badge--p2';
+  if (s.includes('current')) return 'status-badge status-badge--plan';
+  return 'status-badge status-badge--tbd';
+}
+
+async function loadVerificationMatrix() {
+  const candidates = ['./config/verification_items.json', '../config/verification_items.json'];
+  let loaded = null;
+  let sourceLabel = 'Embedded snapshot (config/verification_items.json)';
+
+  for (const url of candidates) {
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) continue;
+      loaded = await res.json();
+      sourceLabel = `Live file: ${url.replace(/^\.\.?\//, '')}`;
+      break;
+    } catch { /* try next candidate */ }
+  }
+
+  const data = loaded || FALLBACK_VERIFICATION_DATA;
+  appState.matrixItems = normalizeMatrixItems(data);
+  appState.matrixSheetUrl = data.sheet_url || DEFAULT_SHEET_URL;
+
+  dom.headerSheetLink.href = appState.matrixSheetUrl;
+  dom.matrixSheetLink.href = appState.matrixSheetUrl;
+  dom.matrixSourceNote.textContent = sourceLabel;
+  dom.matrixCountPill.textContent = String(appState.matrixItems.length);
+
+  populateCategoryDropdown();
+  updateMatrixKPIs();
+  renderMatrixTable();
+}
+
+function populateCategoryDropdown() {
+  const categories = Array.from(new Set(appState.matrixItems.map((r) => r.category))).sort();
+  dom.filterCategory.innerHTML = '';
+  const allOpt = document.createElement('option');
+  allOpt.value = 'all';
+  allOpt.textContent = 'All Categories';
+  dom.filterCategory.appendChild(allOpt);
+  for (const cat of categories) {
+    const opt = document.createElement('option');
+    opt.value = cat;
+    opt.textContent = cat;
+    dom.filterCategory.appendChild(opt);
+  }
+}
+
+function updateMatrixKPIs() {
+  const items = appState.matrixItems;
+  const countMatch = (needle) => items.filter((r) => r.status.toLowerCase().includes(needle)).length;
+  dom.kpiTotal.textContent = String(items.length);
+  dom.kpiP1.textContent = String(countMatch('phase 1'));
+  dom.kpiP2.textContent = String(countMatch('phase 2'));
+  dom.kpiPlan.textContent = String(countMatch('current'));
+  dom.kpiTbd.textContent = String(countMatch('to be determined'));
+}
+
+function getFilteredMatrixItems() {
+  const statusF = appState.matrixStatusFilter;
+  const catF = appState.matrixCategoryFilter;
+  const q = appState.matrixQuery.trim().toLowerCase();
+
+  return appState.matrixItems.filter((row) => {
+    if (statusF !== 'all' && row.status !== statusF) return false;
+    if (catF !== 'all' && row.category !== catF) return false;
+    if (q) {
+      const hay = `${row.id} ${row.category} ${row.item} ${row.status} ${row.specification} ${row.notes}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function renderMatrixTable() {
+  const rows = getFilteredMatrixItems();
+  dom.matrixTbody.innerHTML = '';
+
+  if (rows.length === 0) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 6;
+    td.className = 'table-empty';
+    td.textContent = 'No verification items match the active filters.';
+    tr.appendChild(td);
+    dom.matrixTbody.appendChild(tr);
+  } else {
+    const frag = document.createDocumentFragment();
+    for (const row of rows) {
+      const tr = document.createElement('tr');
+
+      const tdId = document.createElement('td');
+      tdId.className = 'cell-id';
+      tdId.textContent = row.id;
+
+      const tdCat = document.createElement('td');
+      tdCat.className = 'cell-cat';
+      tdCat.textContent = row.category;
+
+      const tdItem = document.createElement('td');
+      tdItem.className = 'cell-item';
+      tdItem.textContent = row.item;
+
+      const tdStatus = document.createElement('td');
+      const badge = document.createElement('span');
+      badge.className = statusBadgeClass(row.status);
+      badge.textContent = row.status;
+      tdStatus.appendChild(badge);
+
+      const tdSpec = document.createElement('td');
+      tdSpec.className = 'cell-spec';
+      tdSpec.textContent = row.specification;
+
+      const tdNotes = document.createElement('td');
+      tdNotes.className = 'cell-notes';
+      tdNotes.textContent = row.notes;
+
+      tr.append(tdId, tdCat, tdItem, tdStatus, tdSpec, tdNotes);
+      frag.appendChild(tr);
+    }
+    dom.matrixTbody.appendChild(frag);
+  }
+
+  dom.matrixShowing.textContent = `Showing ${rows.length} of ${appState.matrixItems.length} items`;
+}
+
+function exportMatrixCsv() {
+  const rows = getFilteredMatrixItems();
+  const header = ['ID', 'Category', 'Item', 'Status', 'Specification', 'Notes'];
+  const lines = [
+    header.map(csvCell).join(','),
+    ...rows.map((r) => [r.id, r.category, r.item, r.status, r.specification, r.notes].map(csvCell).join(',')),
+  ];
+  const csv = '\uFEFF' + lines.join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'kinocam_verification_matrix.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2500);
+}
+
+/* ==========================================================================
+   EVENT WIRING
+   ========================================================================== */
+function wireControls() {
+  // 3-Window Navigation (Instrument / Lighting Lab / Scope)
+  for (const btn of dom.tabButtons) {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  }
+
+  // Global Advanced Mode Toggle (unchecked by default!)
+  dom.chkAdvancedMode?.addEventListener('change', () => {
+    setAdvancedMode(dom.chkAdvancedMode.checked);
+  });
+
+  // Leica Icon Rail & Collapsible Single Context Drawer
+  for (const btn of dom.railBtns) {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.drawer;
+      if (!appState.drawerCollapsed && appState.activeDrawer === target) {
+        setDrawerCollapsed(true);
+      } else {
+        openDrawer(target);
+      }
+    });
+  }
+  dom.btnDrawerClose?.addEventListener('click', () => setDrawerCollapsed(true));
+  dom.btnRailCollapse?.addEventListener('click', () => setDrawerCollapsed(!appState.drawerCollapsed));
+  dom.btnRailLab?.addEventListener('click', () => switchTab('optics'));
+  dom.btnStageOpenLab?.addEventListener('click', () => switchTab('optics'));
+  $('btn-exit-detail').addEventListener('click',()=>motionView('isometric'));
+
+  // View Dropdown Menu (Camera presets + Reset + Stills)
+  for (const btn of dom.camPresetMenuBtns) {
+    btn.addEventListener('click', () => {
+      const p = btn.dataset.camPreset;
+      if(appState.activeTab==='matrix' || (p==='belt' && appState.activeTab==='optics'))switchTab('studio');
+      appState.sceneView?.setPreset?.(p);
+      setActiveCamPresetMenu(p);
+      if (dom.menuView) dom.menuView.open = false;
+    });
+  }
+  document.addEventListener('click', (e) => {
+    if (dom.menuView?.open && !dom.menuView.contains(e.target)) {
+      dom.menuView.open = false;
+    }
+  });
+
+  // Window 2 Lighting Lab Toolbar Buttons
+  dom.btnLabCloseup?.addEventListener('click', () => {
+    appState.sceneView?.setPreset?.('led');
+    dom.btnLabCloseup.classList.add('is-active');
+    dom.btnLabOverview?.classList.remove('is-active');
+  });
+  dom.btnLabOverview?.addEventListener('click', () => {
+    appState.sceneView?.setPreset?.('isometric');
+    dom.btnLabOverview.classList.add('is-active');
+    dom.btnLabCloseup?.classList.remove('is-active');
+  });
+  dom.btnLabCycles?.addEventListener('click', () => {
+    if (appState.rtBackendAvailable) {
+      triggerCyclesRender();
+    } else {
+      openHeroStillOverlay(sim.metrics.phase, true);
+    }
+  });
+
+  // Phase 1 / Phase 2 Switch & Compact Phase Rows
+  for (const el of dom.phaseSelectTriggers) {
+    const activate = () => {
+      const phase = Number(el.dataset.phaseSelect) === 2 ? 2 : 1;
+      applyParams({ phase });
+      if (appState.rtOverlayVisible && appState.rtActiveImageUrl.includes('_hero.png')) {
+        openHeroStillOverlay(phase, appState.rtSplitMode);
+      }
+    };
+    el.addEventListener('click', activate);
+  }
+
+  // Camera Height (20-40 cm <-> 200-400 mm)
+  dom.slHeight.addEventListener('input', () => {
+    if (appState.syncingControls) return;
+    const hMm = clamp(Number(dom.slHeight.value), 200, 400);
+    appState.syncingControls = true;
+    dom.spHeight.value = (hMm / 10).toFixed(1);
+    appState.syncingControls = false;
+    applyParams({ height_mm: hMm });
+  });
+
+  dom.spHeight.addEventListener('input', () => {
+    if (appState.syncingControls) return;
+    const rawCm = Number(dom.spHeight.value);
+    if (!Number.isFinite(rawCm)) return;
+    const hMm = clamp(rawCm * 10, 200, 400);
+    appState.syncingControls = true;
+    dom.slHeight.value = String(Math.round(hMm));
+    appState.syncingControls = false;
+    applyParams({ height_mm: hMm });
+  });
+
+  dom.spHeight.addEventListener('change', () => {
+    dom.spHeight.value = (sim.metrics.height_mm / 10).toFixed(1);
+  });
+
+  for (const btn of dom.heightPresetBtns) {
+    btn.addEventListener('click', () => {
+      const hMm = Number(btn.dataset.heightMm);
+      applyParams({ height_mm: hMm }, { syncControls: true });
+    });
+  }
+
+  // Belt Width (4 cm / 5 cm)
+  for (const btn of dom.beltWidthBtns) {
+    btn.addEventListener('click', () => {
+      const widthMm = Number(btn.dataset.beltMm);
+      const m = sim.metrics;
+      // If the camera sat at the full-coverage height of the old belt, move it
+      // to the full-coverage height of the new one so the whole line is seen.
+      const follow = Math.abs(m.height_mm - heightForFullWidth(m.belt_width_mm)) < 0.6;
+      const patch = { belt_width_mm: widthMm };
+      if (follow) patch.height_mm = heightForFullWidth(widthMm);
+      applyParams(patch, { syncControls: true });
+    });
+  }
+
+  // Custom LED .glb Swap (Window 2 Advanced)
+  dom.btnLedUpload?.addEventListener('click', () => dom.inpLedGlb?.click());
+  dom.inpLedGlb?.addEventListener('change', async () => {
+    const file = dom.inpLedGlb.files?.[0];
+    if (!file) return;
+    if (appState.sceneView?.swapLEDBar) {
+      try {
+        await appState.sceneView.swapLEDBar('UV', file);
+      } catch (err) {
+        console.warn(`Could not load ${file.name}:`, err);
+      }
+    }
+    dom.inpLedGlb.value = '';
+  });
+
+  // Direct units in the operating range, logarithmic travel for stress tests.
+  dom.slSpeed.addEventListener('input', () => {
+    if (appState.syncingControls) return;
+    const raw = dom.slSpeed.valueAsNumber;
+    const v = appState.advancedMode ? Number(fromSlider(raw,...SLIDERS.speed_mm_s).toFixed(2)) : raw;
+    dom.spSpeed.value = v.toFixed(2);
+    applyParams({ speed_mm_s: v });
+  });
+  dom.spSpeed.addEventListener('input', () => {
+    const v = dom.spSpeed.valueAsNumber;
+    if (!appState.syncingControls && Number.isFinite(v) && v > 0)
+      applyParams({speed_mm_s: clamp(v, .01, 50000)});
+  });
+  dom.spSpeed.addEventListener('blur', () => { dom.spSpeed.value = sim.metrics.speed_mm_s.toFixed(2); });
+  for (const btn of document.querySelectorAll('[data-speed]')) {
+    btn.addEventListener('click', () => applyParams({speed_mm_s:Number(btn.dataset.speed)}, {syncControls:true}));
+  }
+  $('motion-focus').addEventListener('click',()=>motionView('belt'));
+  $('motion-reset').addEventListener('click',()=>motionView('isometric'));
+  $('flour-sigma').addEventListener('input', e=>{
+    $('sigma-value').textContent=e.target.valueAsNumber.toFixed(1)+' mm';
+    const v=appState.sceneView;
+    (v?.setFlourPV || v?.setFlourSigma)?.call(v,e.target.valueAsNumber);
+  });
+
+  // Exposure Time (log slider 0.05-500 ms <-> spinbox)
+  dom.slExp.addEventListener('input', () => {
+    if (appState.syncingControls) return;
+    const exp = Number(fromSlider(Number(dom.slExp.value), SLIDERS.exp_ms[0], SLIDERS.exp_ms[1]).toFixed(3));
+    appState.syncingControls = true;
+    dom.spExp.value = exp < 10 ? exp.toFixed(3) : exp.toFixed(2);
+    appState.syncingControls = false;
+    applyParams({ exp_ms: exp });
+  });
+
+  dom.spExp.addEventListener('input', () => {
+    if (appState.syncingControls) return;
+    const raw = Number(dom.spExp.value);
+    if (!Number.isFinite(raw) || raw <= 0) return;
+    const exp = clamp(raw, 0.01, 5000);
+    appState.syncingControls = true;
+    dom.slExp.value = String(toSlider(exp, SLIDERS.exp_ms[0], SLIDERS.exp_ms[1]));
+    appState.syncingControls = false;
+    applyParams({ exp_ms: exp });
+  });
+
+  // Camera Max FPS (default 100 fps, editable)
+  dom.spFps.addEventListener('input', () => {
+    if (appState.syncingControls) return;
+    const raw = Number(dom.spFps.value);
+    if (!Number.isFinite(raw) || raw < 0) return;
+    applyParams({ cam_max_fps: clamp(raw, 0, 10000) });
+  });
+
+  // Belt Ruler Dropdown + Fit Δy + Pause/Play + Reset 3D
+  dom.cmbRuler.addEventListener('change', () => {
+    const r = Number(dom.cmbRuler.value);
+    if (Number.isFinite(r) && r > 0) applyParams({ ruler_mm: r });
+  });
+
+  dom.btnFitDy.addEventListener('click', () => {
+    const fitted = appState.sceneView?.fitRulerToDy
+      ? appState.sceneView.fitRulerToDy()
+      : sim.fitRulerToDy();
+    ensureRulerOption(fitted);
+    updateReadouts(sim.metrics);
+    emitStateChange(sim.metrics, false);
+  });
+
+  dom.btnPause.addEventListener('click', () => {
+    const nextAnimated = !sim.animated;
+    if (appState.sceneView?.setAnimated) {
+      appState.sceneView.setAnimated(nextAnimated);
+    } else {
+      sim.setAnimated(nextAnimated);
+    }
+    dom.btnPause.setAttribute('aria-pressed', String(!nextAnimated));
+    if (dom.btnPauseLabel) dom.btnPauseLabel.textContent = nextAnimated ? 'Pause' : 'Play';
+  });
+
+  dom.btnReset3d.addEventListener('click', () => {
+    appState.sceneView?.resetView?.();
+    setActiveCamPresetMenu('isometric');
+    if (dom.menuView) dom.menuView.open = false;
+    window.dispatchEvent(new CustomEvent('kinocam:reset-view'));
+  });
+
+  dom.btnFallbackHero.addEventListener('click', () => {
+    openHeroStillOverlay(sim.metrics.phase, false);
+  });
+
+  // Cycles Path-Tracer Controls
+  dom.rtSamples.addEventListener('input', () => updateRtSamplesUI(dom.rtSamples.value));
+  for (const chip of dom.rtSampleChips) {
+    chip.addEventListener('click', () => updateRtSamplesUI(chip.dataset.rtSamples));
+  }
+  dom.rtBounces.addEventListener('input', () => { dom.rtBouncesVal.textContent = dom.rtBounces.value; });
+  dom.rtTransBounces.addEventListener('input', () => { dom.rtTransBouncesVal.textContent = dom.rtTransBounces.value; });
+  for (const btn of dom.rtResBtns) {
+    btn.addEventListener('click', () => setRtResolution(btn.dataset.rtRes));
+  }
+  dom.btnRenderCycles.addEventListener('click', triggerCyclesRender);
+  dom.btnCancelPoll.addEventListener('click', () => {
+    stopCyclesPolling();
+    dom.rtProgressBox.hidden = true;
+  });
+
+  for (const card of dom.stillCards) {
+    card.addEventListener('click', () => {
+      const p = Number(card.dataset.stillPhase);
+      if (appState.activeTab === 'matrix') switchTab('studio');
+      openHeroStillOverlay(p, true);
+      if (dom.menuView) dom.menuView.open = false;
+    });
+  }
+  dom.btnCompareCurrent?.addEventListener('click', () => openHeroStillOverlay(sim.metrics.phase, true));
+  dom.btnSaveLastPng?.addEventListener('click', saveActivePng);
+
+  // Overlay Controls
+  dom.btnOverlaySplit.addEventListener('click', () => setOverlaySplitMode(true));
+  dom.btnOverlayFull.addEventListener('click', () => setOverlaySplitMode(false));
+  dom.btnOverlaySave.addEventListener('click', saveActivePng);
+  dom.btnOverlayClose.addEventListener('click', closeRayTraceOverlay);
+  wireSplitCompareDrag();
+
+  // Window 3 Scope Filters
+  for (const pill of dom.statusFilterPills) {
+    pill.addEventListener('click', () => {
+      appState.matrixStatusFilter = pill.dataset.statusFilter;
+      for (const p of dom.statusFilterPills) p.classList.toggle('is-active', p === pill);
+      renderMatrixTable();
+    });
+  }
+  dom.filterCategory.addEventListener('change', () => {
+    appState.matrixCategoryFilter = dom.filterCategory.value;
+    renderMatrixTable();
+  });
+  dom.filterSearch.addEventListener('input', () => {
+    appState.matrixQuery = dom.filterSearch.value;
+    renderMatrixTable();
+  });
+  dom.btnExportCsv.addEventListener('click', exportMatrixCsv);
+
+  // Escape closes overlay, menu, or drawer
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (dom.menuView?.open) {
+      dom.menuView.open = false;
+    } else if (appState.rtOverlayVisible) {
+      closeRayTraceOverlay();
+    } else if (!appState.drawerCollapsed && appState.activeTab === 'studio') {
+      setDrawerCollapsed(true);
+    }
+  });
+
+  window.addEventListener('resize', resizeFallbackCanvas);
+}
+
+/* ==========================================================================
+   PUBLIC MODULE & WINDOW BRIDGE
+   ========================================================================== */
+const publicApi = {
+  sim,
+  getState: getPublicState,
+  getMetrics: () => sim.metrics,
+  getCameraState: getCurrentCameraState,
+  setParams: (patch) => applyParams(patch, { syncControls: true }),
+  setPhase: (phase) => applyParams({ phase: phase === 2 ? 2 : 1 }, { syncControls: true }),
+  setAdvancedMode,
+  openDrawer,
+  switchTab,
+  setRayTracingOpen: setRayTracingDrawerOpen,
+  openHeroStill: openHeroStillOverlay,
+  registerScene: attachSceneView,
+  getSceneView: () => appState.sceneView,
+  onStateChange(fn) {
+    appState.stateListeners.add(fn);
+    return () => appState.stateListeners.delete(fn);
+  },
+  onFrame(fn) {
+    appState.frameListeners.add(fn);
+    return () => appState.frameListeners.delete(fn);
+  },
+};
+
+window.KinoCamApp = publicApi;
+window.KinoCamUI = publicApi;
+
+/* ==========================================================================
+   BOOTSTRAP
+   ========================================================================== */
+function init() {
+  // Start in Simple Mode (non-optical client view), Window 1 (Simplified Lighting), Rig drawer open
+  setAdvancedMode(false);
+  openDrawer('rig');
+  updateRtSamplesUI(64);
+  setRtResolution('1080p');
+
+  dom.cmbRuler.innerHTML = '';
+  for (const mm of RULER_PRESETS_MM) {
+    const opt = document.createElement('option');
+    opt.value = String(mm);
+    opt.textContent = `${mm} mm`;
+    dom.cmbRuler.appendChild(opt);
+  }
+
+  wireControls();
+  syncControlsFromMetrics(sim.metrics);
+  updatePhaseUI(sim.metrics.phase);
+  updateReadouts(sim.metrics);
+
+  ledOpticsCtrl = createLedOpticsController({
+    getSceneView: () => appState.sceneView,
+    getBeltWidthMm: () => sim.metrics.belt_width_mm,
+    switchTab,
+    jumpCameraPreset: (presetName) => {
+      appState.sceneView?.setPreset?.(presetName);
+      setActiveCamPresetMenu(presetName);
+    },
+  });
+  checkCyclesHealth();
+  ledOpticsCtrl.init();
+  loadVerificationMatrix();
+  mountScene3D();
+}
+
+init();
+
+export { publicApi as KinoCamUI, sim };
+export default publicApi;

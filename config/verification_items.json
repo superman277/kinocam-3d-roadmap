@@ -1,0 +1,154 @@
+{
+  "schema_version": "1.1",
+  "project": "KinoCam Hyperspectral 3D Roadmap",
+  "sheet_url": "https://docs.google.com/spreadsheets/d/1OKvaHnzRDPgl_QShqen0bXhV_-IW65CeumdWnQP373c/edit",
+  "updated": "2026-12-15",
+  "phases": {
+    "phase1": {
+      "label": "Phase 1",
+      "target": "Mid-February",
+      "summary": "Dual inline KinoCam VIS (365 nm -> 400–720 nm) & NIR (~980 nm), client 16 mm f/4 front objectives, 2× T-Light (20 W max each), zero-airflow cooling, PC Indus. calibrated hypercube."
+    },
+    "phase2": {
+      "label": "Phase 2",
+      "target": "TBD",
+      "summary": "T-Link trigger/sync module (24 V + Trig) pulsing 4 UV LEDs (365 / 375 / 385 / 395 nm), NIR scattering / granulation study (~100 µm, 5%), optional halogen NIR redesign."
+    }
+  },
+  "statuses": [
+    "Phase 1 (Mid-Feb)",
+    "Phase 2 (TBD)",
+    "Current Plan",
+    "To Be Determined"
+  ],
+  "items": [
+    {
+      "id": "1.1",
+      "category": "Cameras",
+      "item": "VIS & NIR Cameras (KinoCam)",
+      "status": "Phase 1 (Mid-Feb)",
+      "specification": "We provide two inline cameras — one VIS and one NIR (KinoCam, up to 100 fps), without front objectives. Adjustable height 20–40 cm above belt.",
+      "notes": "Internal camera/optics setup will be finalized during our radiometric tests."
+    },
+    {
+      "id": "1.2",
+      "category": "Optics",
+      "item": "Front Objectives (16 mm, VIS & NIR)",
+      "status": "Phase 1 (Mid-Feb)",
+      "specification": "Client provides the two 16 mm front objectives (one VIS, one NIR), operating at f/4 (limited by Ø5 mm grating) in front of the 3 mm × 50 µm slit.",
+      "notes": "References will be sent by email shortly."
+    },
+    {
+      "id": "2.1",
+      "category": "Lighting",
+      "item": "Phase 1 LED Bars & T-Light Power",
+      "status": "Phase 1 (Mid-Feb)",
+      "specification": "We provide, dimension, and measure the radiance of two separate LED bars (365 nm UV and 980 nm NIR), powered by T-Light units (20 W max each; minimum 2 units).",
+      "notes": "Exact count (1 vs. 2 T-Light units per bar) to be confirmed after power sizing."
+    },
+    {
+      "id": "2.2",
+      "category": "Cooling",
+      "item": "Cooling System (No Airflow)",
+      "status": "Phase 1 (Mid-Feb)",
+      "specification": "Cooling included in Phase 1: either passive (heatsink) or active (isolated fan or water cooling) so no airflow lifts the flour.",
+      "notes": ""
+    },
+    {
+      "id": "2.3",
+      "category": "Lighting",
+      "item": "T-Link Sync & 4 Pulsed UV Wavelengths",
+      "status": "Phase 2 (TBD)",
+      "specification": "Adds T-Link module to pulse LEDs and synchronize with the camera, enabling 4 UV wavelengths (365 / 375 / 385 / 395 nm).",
+      "notes": "Please confirm the 4 wavelengths needed."
+    },
+    {
+      "id": "2.4",
+      "category": "Lighting",
+      "item": "NIR Source: LED vs. Halogen",
+      "status": "Phase 2 (TBD)",
+      "specification": "LEDs are planned for both VIS and NIR (980 nm) in Phase 1. Using halogen for NIR instead would require a new light-source design.",
+      "notes": ""
+    },
+    {
+      "id": "2.5",
+      "category": "Lighting",
+      "item": "Lighting Optics, Intensity Profile & Dimensions",
+      "status": "To Be Determined",
+      "specification": "Still to determine: best front optics for the LED bars (cylindrical lens, reflector, or LED array), intensity profile on the belt, and final size of the LED and cooling assembly.",
+      "notes": ""
+    },
+    {
+      "id": "3.1",
+      "category": "Geometry",
+      "item": "Field of View (FOV) & Belt Width",
+      "status": "Phase 1 (Mid-Feb)",
+      "specification": "Required FOV across the belt is 4 to 5 cm (with 16 mm lens and 3 mm slit: 4.0 cm at 23 cm height, 5.0 cm at 28.3 cm height).",
+      "notes": ""
+    },
+    {
+      "id": "3.2",
+      "category": "Conveyor",
+      "item": "Conveyor Speed",
+      "status": "Phase 1 (Mid-Feb)",
+      "specification": "Belt speed between 1 and 6 cm/s.",
+      "notes": "Is speed fixed during a run or variable (with a belt encoder)?"
+    },
+    {
+      "id": "3.3",
+      "category": "Imaging",
+      "item": "Spatial Resolution (X & Y)",
+      "status": "Current Plan",
+      "specification": "Originally targeted 4–5 cm / 8 (~5–6 mm from the 8-collimator concept). With the camera, one axis depends on pixels & magnification and the other on exposure time (at fixed slit size).",
+      "notes": "Please confirm the spatial resolution you actually need along both axes."
+    },
+    {
+      "id": "4.1",
+      "category": "Measurement",
+      "item": "Fluorescence (400–720 nm)",
+      "status": "Phase 1 (Mid-Feb)",
+      "specification": "Fluorescence measurement between 400 and 720 nm (365 nm excitation in Phase 1).",
+      "notes": ""
+    },
+    {
+      "id": "4.2",
+      "category": "Measurement",
+      "item": "Moisture (~980 nm)",
+      "status": "Phase 1 (Mid-Feb)",
+      "specification": "Moisture measurement around 980 nm.",
+      "notes": "Please share target moisture range / accuracy if defined."
+    },
+    {
+      "id": "4.3",
+      "category": "Measurement",
+      "item": "Scattering / Grain Size (~100 µm, 5% accuracy)",
+      "status": "Phase 2 (TBD)",
+      "specification": "New study: link NIR scattering / measured optical signal to flour granulation ('finer granulation = more scattering', target 5% accuracy around 100 µm).",
+      "notes": "Requires a dedicated feasibility study with NIR spectroscopy. Please confirm exact metric."
+    },
+    {
+      "id": "4.4",
+      "category": "Output",
+      "item": "Hyperspectral Cube & External PC",
+      "status": "Current Plan",
+      "specification": "External industrial PC processes, calibrates, and delivers the hyperspectral cube (spectrum per pixel and image by wavelength).",
+      "notes": "Please confirm preferred file format and whether real-time or offline output is expected."
+    },
+    {
+      "id": "4.5",
+      "category": "Calibration",
+      "item": "White / Dark Reference",
+      "status": "To Be Determined",
+      "specification": "Periodic white-tile and dark-frame reference scans to normalize lighting and spectra.",
+      "notes": "Let us know if a reference tile can be scanned between runs."
+    },
+    {
+      "id": "4.6",
+      "category": "Mechanical",
+      "item": "Final Hardware Dimensions",
+      "status": "To Be Determined",
+      "specification": "Exact L × W × H envelopes for KinoCam, T-Light, and T-Link units to be updated in the 3D CAD model once confirmed.",
+      "notes": ""
+    }
+  ]
+}

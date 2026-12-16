@@ -1,0 +1,211 @@
+{
+  "schema_version": "1.1",
+  "project": "KinoCam Hyperspectral 3D Roadmap",
+  "description": "Locked optical, mechanical, sensor, and push-broom simulation specification for KinoCam VIS + NIR inline dual-station conveyor inspection (without motor voltage).",
+  "coordinate_system": {
+    "units": "mm",
+    "origin": "Center of top flour surface directly under Station 1 (VIS) slit",
+    "axes": {
+      "x": "Across conveyor belt (slit length axis, -W/2 .. +W/2)",
+      "y": "Along conveyor travel direction (push-broom motion / dy axis)",
+      "z": "Vertical up (Z = 0 flour surface, Z = H front objective entrance pupil)"
+    }
+  },
+  "slit": {
+    "length_mm": 3.0,
+    "width_mm": 0.05,
+    "width_um": 50.0
+  },
+  "objective": {
+    "focal_length_mm": 16.0,
+    "focal_length_fixed": true,
+    "f_number": 4.0,
+    "limiting_aperture": "Internal grating diameter 5.0 mm",
+    "grating_diameter_mm": 5.0,
+    "entrance_pupil_diameter_mm": 4.0,
+    "cone_half_angle_rad": 0.12435499454676144,
+    "cone_half_angle_deg": 7.125016348901798,
+    "tan_cone_half_angle": 0.125
+  },
+  "working_distance": {
+    "min_mm": 200.0,
+    "max_mm": 400.0,
+    "default_mm": 230.0,
+    "reference_heights_mm": {
+      "default_20cm": {
+        "height_mm": 200.0,
+        "demagnification": 11.5,
+        "fov_x_mm": 34.5,
+        "dy_slit_mm": 0.575
+      },
+      "match_4cm_belt_nominal": {
+        "height_mm": 230.0,
+        "demagnification": 13.375,
+        "fov_x_mm": 40.125,
+        "dy_slit_mm": 0.66875
+      },
+      "match_5cm_belt_nominal": {
+        "height_mm": 283.0,
+        "demagnification": 16.6875,
+        "fov_x_mm": 50.0625,
+        "dy_slit_mm": 0.834375
+      },
+      "max_40cm": {
+        "height_mm": 400.0,
+        "demagnification": 24.0,
+        "fov_x_mm": 72.0,
+        "dy_slit_mm": 1.2
+      }
+    }
+  },
+  "conveyor": {
+    "belt_widths_mm": [40.0, 50.0],
+    "default_belt_width_mm": 40.0,
+    "target_speed_mm_s": {
+      "min": 10.0,
+      "max": 60.0,
+      "default": 30.0,
+      "cm_s_range": [1.0, 6.0]
+    },
+    "speed_slider_mm_s": {
+      "min": 0.5,
+      "max": 2000.0,
+      "scale": "log",
+      "steps": 1000
+    },
+    "motor_voltage_enabled": false
+  },
+  "camera": {
+    "model": "KinoCam (SO T-Trace)",
+    "cam_max_fps_default": 100.0,
+    "fps_limit_tolerance": 1.02,
+    "exposure_ms": {
+      "min": 0.05,
+      "max": 500.0,
+      "default": 10.0,
+      "scale": "log",
+      "steps": 1000
+    },
+    "stations": {
+      "vis": {
+        "node_name": "Station1_VIS",
+        "camera_name": "KinoCam_VIS",
+        "spectral_range_nm": [400, 720],
+        "application": "Fluorescence",
+        "max_fps_default": 100.0
+      },
+      "nir": {
+        "node_name": "Station2_NIR",
+        "camera_name": "KinoCam_NIR",
+        "primary_wavelength_nm": 980,
+        "application": "Moisture (~980 nm) & Phase 2 Scattering",
+        "max_fps_default": 100.0
+      }
+    }
+  },
+  "simulation": {
+    "slowmo": 0.2,
+    "belt_world_length": 11.4,
+    "belt_active_length": 9.6,
+    "roller_radius_world": 0.34,
+    "rib_step_world": 0.95,
+    "chevron_step_world": 2.28,
+    "rib_antialias_factor": 0.42,
+    "rib_antialias_hz": 30.0,
+    "high_fps_cycles_per_real_s": 10.0,
+    "max_dt_real_s": 0.15,
+    "timer_dt_limit_s": 0.10,
+    "display": {
+      "high_fps_slice_count": 14,
+      "min_slice_width_world": 0.05,
+      "max_slice_fraction": 0.48,
+      "max_step_fraction": 0.65,
+      "min_phase_step_world": 0.06,
+      "min_sweep_world": 0.04,
+      "end_margin_world": 0.06,
+      "gap_color": "#FF5F5F"
+    },
+    "max_seed_slices": 12,
+    "seed_max_ruler_fraction": 0.62,
+    "max_retained_slices": 28,
+    "gap_min_world_units": 0.03,
+    "ruler_presets_mm": [2, 5, 20, 50, 200, 500],
+    "default_ruler_mm": 20.0
+  },
+  "illumination": {
+    "t_light_max_power_w": 20.0,
+    "t_light_min_units": 2,
+    "phase1": {
+      "phase": 1,
+      "label": "Phase 1 (Mid-February)",
+      "target_date": "Mid-February",
+      "leds_nm": [365, 980],
+      "uv_leds_nm": [365],
+      "nir_leds_nm": [980],
+      "uv_pulsed": false,
+      "t_link_enabled": false,
+      "uv_channels": [
+        {
+          "index": 0,
+          "wavelength_nm": 365,
+          "label": "365 nm",
+          "color": "#7C3AED",
+          "rgb": [124, 58, 237]
+        }
+      ],
+      "nir_channel": {
+        "wavelength_nm": 980,
+        "label": "980 nm",
+        "color": "#EF4444",
+        "rgb": [239, 68, 68]
+      }
+    },
+    "phase2": {
+      "phase": 2,
+      "label": "Phase 2 (TBD)",
+      "target_date": "TBD",
+      "leds_nm": [365, 375, 385, 395, 980],
+      "uv_leds_nm": [365, 375, 385, 395],
+      "nir_leds_nm": [980],
+      "uv_pulsed": true,
+      "t_link_enabled": true,
+      "cycle_states": 4,
+      "uv_channels": [
+        {
+          "index": 0,
+          "wavelength_nm": 365,
+          "label": "365 nm",
+          "color": "#7C3AED",
+          "rgb": [124, 58, 237]
+        },
+        {
+          "index": 1,
+          "wavelength_nm": 375,
+          "label": "375 nm",
+          "color": "#8B5CF6",
+          "rgb": [139, 92, 246]
+        },
+        {
+          "index": 2,
+          "wavelength_nm": 385,
+          "label": "385 nm",
+          "color": "#6366F1",
+          "rgb": [99, 102, 241]
+        },
+        {
+          "index": 3,
+          "wavelength_nm": 395,
+          "label": "395 nm",
+          "color": "#4F46E5",
+          "rgb": [79, 70, 229]
+        }
+      ],
+      "nir_channel": {
+        "wavelength_nm": 980,
+        "label": "980 nm",
+        "color": "#EF4444",
+        "rgb": [239, 68, 68]
+      }
+    }
+  }
+}

@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="en" data-phase="1" data-mode="simple">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KinoCam — Hyperspectral 3D Instrument Console</title>
+  <meta name="description" content="KinoCam dual-station VIS + NIR inline inspection 3D studio and optical lighting lab.">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+    "three/addons/": "./vendor/cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+  <div class="console-shell">
+    <!-- ================================================================
+         SLIM 46 px LEICA MONOCHROME TOP CONSOLE BAR
+         ================================================================ -->
+    <header class="topbar">
+      <div class="topbar__left">
+        <div class="wordmark">
+          <span class="leica-dot" aria-hidden="true"></span>
+          <span class="wordmark__title">KinoCam</span>
+        </div>
+
+        <span class="topbar__sep" aria-hidden="true"></span>
+
+        <nav class="win-nav" role="tablist" aria-label="Windows">
+          <button id="tab-btn-studio" class="win-tab is-active" type="button" role="tab"
+                  aria-selected="true" aria-controls="panel-studio" data-tab="studio">
+            Instrument
+          </button>
+          <button id="tab-btn-optics" class="win-tab" type="button" role="tab"
+                  aria-selected="false" aria-controls="panel-optics" data-tab="optics">
+            Lighting Lab
+            <span class="win-tab__tag">Ray-Traced</span>
+          </button>
+          <button id="tab-btn-matrix" class="win-tab" type="button" role="tab"
+                  aria-selected="false" aria-controls="panel-matrix" data-tab="matrix">
+            Scope
+            <span id="matrix-count-pill" class="win-tab__count">16</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="topbar__center">
+        <div class="phase-seg" role="group" aria-label="Delivery Phase">
+          <button id="btn-phase-1" class="phase-seg__btn is-active" type="button" data-phase-select="1" aria-pressed="true"
+                  title="Phase 1 (Mid-Feb): VIS 365 nm CW + NIR 980 nm">
+            Phase 1
+          </button>
+          <button id="btn-phase-2" class="phase-seg__btn" type="button" data-phase-select="2" aria-pressed="false"
+                  title="Phase 2 (TBD): T-Link pulsed 4-UV (365–395 nm) + NIR">
+            Phase 2
+          </button>
+        </div>
+      </div>
+
+      <div class="topbar__right">
+        <button id="btn-pause" class="tb-btn" type="button" aria-pressed="false" title="Pause or resume conveyor">
+          <svg class="tb-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <line x1="5.5" y1="3.5" x2="5.5" y2="12.5"/>
+            <line x1="10.5" y1="3.5" x2="10.5" y2="12.5"/>
+          </svg>
+          <span id="btn-pause-label">Pause</span>
+        </button>
+
+        <!-- Clean Folding View Dropdown Menu -->
+        <details id="menu-view" class="tb-menu">
+          <summary class="tb-btn" title="Camera presets and studio stills">
+            <span>View</span>
+            <svg class="tb-caret" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="M3 4.5L6 7.5L9 4.5"/>
+            </svg>
+          </summary>
+          <div class="tb-menu__pop" role="menu">
+            <div class="tb-menu__group">Camera</div>
+            <button type="button" class="tb-menu__item is-active" data-cam-preset="isometric">Isometric Overview</button>
+            <button type="button" class="tb-menu__item" data-cam-preset="front">Front Optics</button>
+            <button type="button" class="tb-menu__item" data-cam-preset="camera">KinoCam Detail</button>
+            <button type="button" class="tb-menu__item" data-cam-preset="power">T-Light &amp; Sync</button>
+            <button type="button" class="tb-menu__item" data-cam-preset="belt">Belt Δy Cutaway</button>
+            <button type="button" class="tb-menu__item" data-cam-preset="led">Illuminator Close-Up</button>
+            <button type="button" class="tb-menu__item" data-cam-preset="top">Top Plan</button>
+            <button id="btn-reset-3d" type="button" class="tb-menu__item">Reset Camera</button>
+            <div class="tb-menu__divider"></div>
+            <div class="tb-menu__group">Studio Stills &amp; Links</div>
+            <button id="btn-menu-still-p1" type="button" class="tb-menu__item" data-still-phase="1">4K Still · Phase 1</button>
+            <button id="btn-menu-still-p2" type="button" class="tb-menu__item" data-still-phase="2">4K Still · Phase 2</button>
+            <a id="header-sheet-link" class="tb-menu__item"
+               href="https://docs.google.com/spreadsheets/d/1OKvaHnzRDPgl_QShqen0bXhV_-IW65CeumdWnQP373c/edit"
+               target="_blank" rel="noopener noreferrer">Google Sheet ↗</a>
+          </div>
+        </details>
+
+        <span class="topbar__sep" aria-hidden="true"></span>
+
+        <!-- Global Advanced Mode Toggle (OFF by default — hides optical-engineering jargon!) -->
+        <label class="adv-toggle" title="Show optical-engineering controls (exposure, FPS, slit metrology, Cycles path-tracer)">
+          <input id="chk-advanced-mode" type="checkbox">
+          <span class="adv-toggle__track" aria-hidden="true"></span>
+          <span class="adv-toggle__label">Advanced</span>
+        </label>
+
+        <!-- Minimal status indicator dot (Cycles bridge health in tooltip) -->
+        <span id="backend-status-badge" class="status-led" title="Checking local Cycles bridge…">
+          <span class="status-led__dot" aria-hidden="true"></span>
+          <span id="backend-status-text" class="sr-only">Raster 60 fps</span>
+        </span>
+      </div>
+    </header>
+
+    <!-- ================================================================
+         WINDOW 1 — MAIN INSTRUMENT (SIMPLIFIED LIGHTING · LEICA ICON RAIL)
+         ================================================================ -->
+    <main id="panel-studio" class="win-panel is-active" role="tabpanel" aria-labelledby="tab-btn-studio">
+      <div id="studio-layout" class="studio-layout">
+
+        <!-- 52 px Monochrome Left Icon Rail -->
+        <aside class="leica-rail" aria-label="Tool rail">
+          <div class="leica-rail__top">
+            <button class="rail-btn is-active" type="button" data-drawer="rig" title="Rig & Phase Setup" aria-pressed="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <rect x="3" y="3" width="14" height="5" rx="1"/>
+                <line x1="6" y1="8" x2="6" y2="17"/>
+                <line x1="14" y1="8" x2="14" y2="17"/>
+                <line x1="3" y1="14" x2="17" y2="14"/>
+              </svg>
+              <span>Rig</span>
+            </button>
+
+            <button class="rail-btn" type="button" data-drawer="motion" title="Conveyor Speed & Timing" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <circle cx="5.5" cy="13.5" r="2.5"/>
+                <circle cx="14.5" cy="13.5" r="2.5"/>
+                <line x1="5.5" y1="11" x2="14.5" y2="11"/>
+                <line x1="5.5" y1="16" x2="14.5" y2="16"/>
+                <path d="M7 6h6m0 0l-2-2m2 2l-2 2"/>
+              </svg>
+              <span>Motion</span>
+            </button>
+
+            <button class="rail-btn" type="button" data-drawer="metrics" title="Live Scan Readouts" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <rect x="3" y="4" width="14" height="12" rx="1.5"/>
+                <path d="M6 12l2.5-3 2.5 2 3-4"/>
+              </svg>
+              <span>Data</span>
+            </button>
+
+            <button class="rail-btn adv-only" type="button" data-drawer="render" title="Blender Cycles Ray Tracing (Advanced)" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <circle cx="10" cy="10" r="3.2"/>
+                <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/>
+              </svg>
+              <span>Cycles</span>
+            </button>
+          </div>
+
+          <div class="leica-rail__bottom">
+            <button id="btn-rail-lab" class="rail-btn rail-btn--accent" type="button" title="Open Window 2: Complex Ray-Traced Lighting Lab">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M4 15L10 5l6 10H4z"/>
+                <line x1="10" y1="5" x2="10" y2="15"/>
+              </svg>
+              <span>Lab</span>
+            </button>
+            <button id="btn-rail-collapse" class="rail-btn" type="button" title="Toggle control drawer">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M12.5 5.5L8 10l4.5 4.5"/>
+              </svg>
+            </button>
+          </div>
+        </aside>
+
+        <!-- Single Slide-Out Contextual Drawer (collapses completely to 0 px!) -->
+        <aside id="leica-drawer" class="leica-drawer" aria-label="Instrument Controls">
+          <div class="drawer-head">
+            <h2 id="drawer-title">Rig</h2>
+            <button id="btn-drawer-close" class="icon-btn" type="button" aria-label="Hide panel" title="Hide panel (full-screen 3D)">✕</button>
+          </div>
+
+          <div class="drawer-scroll">
+            <!-- DRAWER 1: RIG -->
+            <div id="drawer-rig" class="drawer-pane is-active">
+              <details class="fold" open>
+                <summary class="fold__head"><span>Belt &amp; Camera</span></summary>
+                <div class="fold__body">
+                  <div class="ctrl">
+                    <div class="ctrl__row">
+                      <span class="ctrl__label">Belt Width</span>
+                      <div class="seg" role="group" aria-label="Belt width">
+                        <button id="btn-belt-40" class="seg__btn is-active" type="button" data-belt-mm="40" aria-pressed="true">4 cm</button>
+                        <button id="btn-belt-50" class="seg__btn" type="button" data-belt-mm="50" aria-pressed="false">5 cm</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="ctrl">
+                    <div class="ctrl__row">
+                      <label class="ctrl__label" for="sp-height">Camera Height</label>
+                      <div class="num-wrap">
+                        <input id="sp-height" class="num-input" type="number" min="20" max="40" step="0.1" value="23.0">
+                        <span class="num-unit">cm</span>
+                      </div>
+                    </div>
+                    <input id="sl-height" class="slider" type="range" min="200" max="400" step="1" value="230" aria-label="Camera height">
+                    <div class="chip-row" role="group" aria-label="Height presets">
+                      <button type="button" class="chip" data-height-mm="200">20</button>
+                      <button type="button" class="chip" data-height-mm="230" title="Full 4 cm belt coverage (default)">23.0</button>
+                      <button type="button" class="chip" data-height-mm="283" title="Full 5 cm belt coverage">28.3</button>
+                      <button type="button" class="chip" data-height-mm="400">40 cm</button>
+                    </div>
+                  </div>
+                </div>
+              </details>
+
+              <details class="fold" open>
+                <summary class="fold__head"><span>Delivery Phase</span></summary>
+                <div class="fold__body">
+                  <button id="roadmap-card-p1" class="phase-row is-active" type="button" data-phase-select="1" aria-pressed="true">
+                    <span class="phase-row__top">
+                      <strong>Phase 1</strong>
+                      <span class="mono-muted">Mid-Feb</span>
+                    </span>
+                    <span class="phase-row__meta">VIS 365 nm + NIR 980 nm · 2× T-Light</span>
+                  </button>
+
+                  <button id="roadmap-card-p2" class="phase-row" type="button" data-phase-select="2" aria-pressed="false">
+                    <span class="phase-row__top">
+                      <strong>Phase 2</strong>
+                      <span class="mono-muted">TBD</span>
+                    </span>
+                    <span class="phase-row__meta">+ T-Link sync · 4 pulsed UV (365–395 nm)</span>
+                  </button>
+                </div>
+              </details>
+
+              <details class="fold">
+                <summary class="fold__head"><span>Illumination</span></summary>
+                <div class="fold__body">
+                  <div class="kv-row">
+                    <span>LED drivers</span>
+                    <strong class="mono-val">2 × 20 W max</strong>
+                  </div>
+                  <button id="btn-open-study" class="btn-outline btn-block" type="button">
+                    Open Ray-Traced Lighting Lab →
+                  </button>
+                </div>
+              </details>
+            </div>
+
+            <!-- DRAWER 2: MOTION -->
+            <div id="drawer-motion" class="drawer-pane" hidden>
+              <details class="fold" open>
+                <summary class="fold__head">
+                  <span>Conveyor Speed</span>
+                  <span id="speed-zone-badge" class="dot-tag dot-tag--ok">1–6 cm/s</span>
+                </summary>
+                <div class="fold__body">
+                  <div class="ctrl">
+                    <div class="ctrl__row">
+                      <label class="ctrl__label" for="sl-speed">Belt speed</label>
+                      <strong id="lbl-speed-cms" class="mono-hero">3.00 cm/s</strong>
+                    </div>
+                    <div class="slider-target-wrap">
+                      <div class="target-rail" aria-hidden="true">
+                        <span class="target-rail__zone" style="left: 36.12%; width: 21.60%;"></span>
+                      </div>
+                      <input id="sl-speed" class="slider slider--overlay" type="range" min="0" max="1000" step="1" value="494" aria-label="Conveyor speed">
+                    </div>
+                    <div class="scale-row" id="speed-scale"><span>1 cm/s</span><span>6 cm/s</span></div>
+                    <div class="speed-stops" aria-label="Speed presets">
+                      <button type="button" data-speed="10">1</button><button type="button" data-speed="20">2</button>
+                      <button type="button" data-speed="30">3</button><button type="button" data-speed="40">4</button>
+                      <button type="button" data-speed="50">5</button><button type="button" data-speed="60">6</button>
+                    </div>
+                  </div>
+
+                  <div class="ctrl adv-only">
+                    <div class="ctrl__row">
+                      <label class="ctrl__label" for="sp-speed">Exact Speed</label>
+                      <div class="num-wrap">
+                        <input id="sp-speed" class="num-input" type="number" min="0.01" max="50000" step="0.5" value="30.00">
+                        <span class="num-unit">mm/s</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </details>
+              <details class="fold" open>
+                <summary class="fold__head"><span>Line scan</span></summary>
+                <div class="fold__body">
+                  <div class="kv-row"><span>Travel during exposure</span><strong class="motion-dy" id="motion-dy"></strong></div>
+                  <div class="kv-row"><span>Line pitch</span><strong class="mono-val" id="motion-pitch"></strong></div>
+                  <div class="kv-row"><span id="motion-gap"></span><strong class="mono-val" id="motion-fps"></strong></div>
+                  <div class="motion-views">
+                    <button class="btn-outline" type="button" id="motion-focus">Δy cutaway</button>
+                    <button class="btn-outline" type="button" id="motion-reset">Full rig</button>
+                  </div>
+                  <label class="motion-option"><input id="motion-auto" type="checkbox" checked> Focus belt on speed change</label>
+                  <div class="ctrl adv-only">
+                    <label class="ctrl__row" for="flour-sigma" title="Total top-to-bottom height difference of the flour surface">Flour height (peak-to-valley) <output id="sigma-value">5.0 mm</output></label>
+                    <input type="range" class="slider" id="flour-sigma" min="0" max="5" step="0.1" value="5">
+                  </div>
+                </div>
+              </details>
+
+              <details class="fold adv-only" open>
+                <summary class="fold__head"><span>Exposure &amp; FPS</span></summary>
+                <div class="fold__body">
+                  <div class="ctrl">
+                    <div class="ctrl__row">
+                      <label class="ctrl__label" for="sp-exp">Exposure (t<sub>exp</sub>)</label>
+                      <div class="num-wrap">
+                        <input id="sp-exp" class="num-input" type="number" min="0.01" max="5000" step="0.5" value="10.000">
+                        <span class="num-unit">ms</span>
+                      </div>
+                    </div>
+                    <input id="sl-exp" class="slider" type="range" min="0" max="1000" step="1" value="575" aria-label="Exposure time">
+                    <div class="scale-row">
+                      <span>0.05 ms</span>
+                      <span>5 ms</span>
+                      <span>500 ms</span>
+                    </div>
+                  </div>
+
+                  <div class="ctrl">
+                    <div class="ctrl__row">
+                      <label class="ctrl__label" for="sp-fps">Camera Max FPS</label>
+                      <div class="num-wrap">
+                        <input id="sp-fps" class="num-input" type="number" min="0" max="10000" step="10" value="100">
+                        <span class="num-unit">fps</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </details>
+
+              <details class="fold adv-only">
+                <summary class="fold__head"><span>Belt Ruler</span></summary>
+                <div class="fold__body">
+                  <div class="ctrl__row">
+                    <label class="ctrl__label" for="cmb-ruler">Span</label>
+                    <div class="inline-pair">
+                      <select id="cmb-ruler" class="sel sel--sm" aria-label="Belt ruler span">
+                        <option value="20" selected>20 mm</option>
+                      </select>
+                      <button id="btn-fit-dy" class="btn-outline btn-xs" type="button">Fit Δy</button>
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <!-- DRAWER 3: METRICS / DATA -->
+            <div id="drawer-metrics" class="drawer-pane" hidden>
+              <!-- Clean Client Summary (Always Visible) -->
+              <details class="fold" open>
+                <summary class="fold__head"><span>Scan Summary</span></summary>
+                <div class="fold__body">
+                  <div class="kpi-line">
+                    <span class="kpi-line__lbl">Belt Coverage</span>
+                    <strong id="simple-coverage-val" class="kpi-line__val">86.3%</strong>
+                  </div>
+                  <div class="kpi-line">
+                    <span class="kpi-line__lbl">Along-Belt Step</span>
+                    <strong id="simple-step-val" class="kpi-line__val">0.30 mm</strong>
+                  </div>
+                  <div class="kpi-line">
+                    <span class="kpi-line__lbl">Scan Continuity</span>
+                    <strong id="simple-status-val" class="kpi-line__val is-ok">Contiguous</strong>
+                  </div>
+                </div>
+              </details>
+
+              <!-- Optical Engineering Metrology (Advanced Only) -->
+              <details class="fold adv-only" open>
+                <summary class="fold__head"><span>Optical Metrology</span></summary>
+                <div class="fold__body">
+                  <div id="tile-dy" class="metro-row" data-state="ok">
+                    <div class="metro-row__top">
+                      <span>Along-track Δy</span>
+                      <strong id="tile-dy-val" class="mono-val">0.30 mm</strong>
+                    </div>
+                    <div id="tile-dy-sub" class="metro-row__sub">300 µm · Eff. 0.88 mm</div>
+                  </div>
+
+                  <div id="tile-slit" class="metro-row" data-state="warn">
+                    <div class="metro-row__top">
+                      <span>16 mm Slit FOV<sub>X</sub></span>
+                      <strong id="tile-slit-val" class="mono-val">34.5 mm</strong>
+                    </div>
+                    <div id="tile-slit-sub" class="metro-row__sub">Δy_slit 0.575 mm</div>
+                  </div>
+
+                  <div id="tile-fps" class="metro-row" data-state="ok">
+                    <div class="metro-row__top">
+                      <span>Required FPS</span>
+                      <strong id="tile-fps-val" class="mono-val">100.0 fps</strong>
+                    </div>
+                    <div id="tile-fps-sub" class="metro-row__sub">10 ms line period</div>
+                  </div>
+
+                  <div id="tile-cam" class="metro-row" data-state="ok">
+                    <div class="metro-row__top">
+                      <span>Camera Limit</span>
+                      <strong id="tile-cam-val" class="mono-val">Max 100 fps</strong>
+                    </div>
+                    <div id="tile-cam-sub" class="metro-row__sub">Zero gaps</div>
+                  </div>
+
+                  <div id="tile-p2-uv" class="metro-row" data-state="p2" hidden>
+                    <div class="metro-row__top">
+                      <span>4-UV Cycle Pitch</span>
+                      <strong id="tile-p2-val" class="mono-val">1.20 mm</strong>
+                    </div>
+                    <div id="tile-p2-sub" class="metro-row__sub">0.30 mm / channel</div>
+                    <div id="uv-channel-strip" class="uv-strip">
+                      <span class="uv-pill is-active" data-uv-nm="365">365</span>
+                      <span class="uv-pill" data-uv-nm="375">375</span>
+                      <span class="uv-pill" data-uv-nm="385">385</span>
+                      <span class="uv-pill" data-uv-nm="395">395 nm</span>
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <!-- DRAWER 4: BLENDER CYCLES RAY TRACING (ADVANCED ONLY) -->
+            <div id="drawer-render" class="drawer-pane adv-only" hidden>
+              <div id="rt-server-banner" class="rt-status rt-status--static">
+                <strong id="rt-banner-title">Static Mode</strong>
+                <span id="rt-mode-caption" class="rt-status__sub">Pre-rendered 4K stills available</span>
+              </div>
+
+              <fieldset id="rt-live-fieldset" class="rt-fieldset" disabled>
+                <details class="fold" open>
+                  <summary class="fold__head"><span>Cycles Path-Tracer</span></summary>
+                  <div class="fold__body">
+                    <div class="ctrl">
+                      <div class="ctrl__row">
+                        <label class="ctrl__label" for="rt-samples">Samples</label>
+                        <span id="rt-samples-val" class="mono-val">64 spp</span>
+                      </div>
+                      <input id="rt-samples" class="slider" type="range" min="16" max="512" step="16" value="64">
+                      <div class="chip-row">
+                        <button type="button" class="chip" data-rt-samples="16">16</button>
+                        <button type="button" class="chip" data-rt-samples="32">32</button>
+                        <button type="button" class="chip is-active" data-rt-samples="64">64</button>
+                        <button type="button" class="chip" data-rt-samples="128">128</button>
+                        <button type="button" class="chip" data-rt-samples="256">256</button>
+                      </div>
+                    </div>
+
+                    <div class="ctrl">
+                      <div class="ctrl__row">
+                        <label class="ctrl__label" for="rt-bounces">Max Bounces</label>
+                        <span id="rt-bounces-val" class="mono-val">6</span>
+                      </div>
+                      <input id="rt-bounces" class="slider" type="range" min="2" max="12" step="1" value="6">
+                    </div>
+
+                    <div class="ctrl">
+                      <div class="ctrl__row">
+                        <label class="ctrl__label" for="rt-trans-bounces">Glass Bounces</label>
+                        <span id="rt-trans-bounces-val" class="mono-val">4</span>
+                      </div>
+                      <input id="rt-trans-bounces" class="slider" type="range" min="2" max="12" step="1" value="4">
+                    </div>
+
+                    <div class="ctrl">
+                      <div class="ctrl__row">
+                        <span class="ctrl__label">Resolution</span>
+                        <div class="seg seg--3">
+                          <button type="button" class="seg__btn" data-rt-res="720p" aria-pressed="false">720p</button>
+                          <button type="button" class="seg__btn is-active" data-rt-res="1080p" aria-pressed="true">1080p</button>
+                          <button type="button" class="seg__btn" data-rt-res="4k" aria-pressed="false">4K</button>
+                        </div>
+                      </div>
+                      <span id="rt-res-dims" class="sr-only">1920 × 1080 px</span>
+                    </div>
+
+                    <div class="ctrl__row">
+                      <span class="ctrl__label">Denoiser (OIDN)</span>
+                      <label class="adv-toggle adv-toggle--compact">
+                        <input id="rt-denoise" type="checkbox" checked>
+                        <span class="adv-toggle__track"></span>
+                      </label>
+                    </div>
+
+                    <div class="ctrl__row">
+                      <label class="ctrl__label" for="rt-env">Studio</label>
+                      <select id="rt-env" class="sel sel--sm">
+                        <option value="studio" selected>Studio</option>
+                        <option value="dark">High-Contrast</option>
+                        <option value="bright">Bright</option>
+                      </select>
+                    </div>
+
+                    <button id="btn-render-cycles" class="btn-primary btn-block" type="button">
+                      Render Cycles Frame
+                    </button>
+
+                    <div id="rt-progress-box" class="rt-progress" hidden>
+                      <div class="ctrl__row">
+                        <span id="rt-progress-label" class="mono-muted">Tracing…</span>
+                        <span id="rt-progress-pct" class="mono-val">0%</span>
+                      </div>
+                      <div class="prog-bar"><div id="rt-progress-fill" class="prog-bar__fill" style="width:0%"></div></div>
+                      <div class="ctrl__row">
+                        <span id="rt-progress-time" class="mono-muted">0.0 s</span>
+                        <button id="btn-cancel-poll" class="btn-text" type="button">Cancel</button>
+                      </div>
+                    </div>
+                    <div id="rt-error-box" class="rt-error" hidden></div>
+                  </div>
+                </details>
+              </fieldset>
+
+              <details class="fold" open>
+                <summary class="fold__head"><span>4K Studio Stills</span></summary>
+                <div class="fold__body">
+                  <div class="stills-pair">
+                    <button id="btn-still-p1" class="still-thumb" type="button" data-still-phase="1">
+                      <img src="assets/renders/phase1_hero.png" alt="Phase 1 4K render" loading="lazy">
+                      <span>Phase 1</span>
+                    </button>
+                    <button id="btn-still-p2" class="still-thumb" type="button" data-still-phase="2">
+                      <img src="assets/renders/phase2_hero.png" alt="Phase 2 4K render" loading="lazy">
+                      <span>Phase 2</span>
+                    </button>
+                  </div>
+                  <div class="inline-pair">
+                    <button id="btn-compare-current" class="btn-outline btn-xs" type="button">Split Compare</button>
+                    <button id="btn-save-last-png" class="btn-outline btn-xs" type="button">Save PNG</button>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </div>
+        </aside>
+
+        <!-- CINEMA 3D VIEWPORT (Window 1 — Mounted illuminators) -->
+        <section id="viewport-stage" class="viewport-stage" aria-label="Main 3D Instrument Stage">
+          <!-- Shared live Three.js WebGL2 mount (reparented seamlessly to Window 2 when Lighting Lab is open!) -->
+          <div id="three-canvas-host" class="three-host" data-kinocam-viewport="true"></div>
+
+          <!-- Graceful 2D fallback when Three.js unavailable -->
+          <div id="viewport-fallback" class="viewport-fallback">
+            <canvas id="fallback-canvas" class="fallback-canvas"></canvas>
+            <div class="fallback-banner">
+              <span id="fallback-msg">Loading 3D scene…</span>
+              <button id="btn-fallback-hero" class="btn-outline btn-xs" type="button">4K Still</button>
+            </div>
+          </div>
+
+          <!-- Split-Compare Cycles Overlay -->
+          <div id="rt-overlay" class="rt-overlay" hidden>
+            <div id="rt-compare-frame" class="rt-compare-frame is-split">
+              <img id="rt-overlay-img" class="rt-overlay-img" alt="Ray-traced Blender Cycles render">
+            </div>
+            <div id="rt-split-handle" class="rt-split-handle" role="slider" tabindex="0"
+                 aria-label="Split compare divider" aria-valuemin="5" aria-valuemax="95" aria-valuenow="50">
+              <span class="rt-split-knob" aria-hidden="true">⇄</span>
+            </div>
+            <div class="rt-overlay-labels" aria-hidden="true">
+              <span id="rt-label-left" class="rt-corner-tag rt-corner-tag--left">WebGL2</span>
+              <span id="rt-label-right" class="rt-corner-tag rt-corner-tag--right">Cycles</span>
+            </div>
+            <div class="rt-overlay-toolbar">
+              <span id="rt-overlay-meta" class="mono-val">4K Cycles Still</span>
+              <div class="inline-pair">
+                <button id="btn-overlay-split" class="btn-outline btn-xs is-active" type="button">Split</button>
+                <button id="btn-overlay-full" class="btn-outline btn-xs" type="button">Full</button>
+                <button id="btn-overlay-save" class="btn-primary btn-xs" type="button">Save PNG</button>
+                <button id="btn-overlay-close" class="btn-outline btn-xs" type="button">Close</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Unobtrusive Top-Right Floating Pill to Open Window 2 -->
+          <div class="stage-top-right">
+            <button id="btn-exit-detail" class="float-pill" type="button" hidden>↖ Full rig</button>
+            <button id="btn-stage-open-lab" class="float-pill" type="button" title="Switch to complex Monte Carlo & Cycles Lighting Lab">
+              <span class="float-pill__dot" aria-hidden="true"></span>
+              Ray-Traced Lighting Lab ↗
+            </button>
+          </div>
+
+          <!-- Minimal 1-Line Bottom-Left Telemetry Strip -->
+          <div class="stage-telemetry">
+            <span id="telemetry-simple">40 mm · 3.0 cm/s · Δy 0.30 mm</span>
+            <span id="viewport-hud-status" class="adv-only">· FOV 34.5 mm · 100 fps · Contiguous</span>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- ================================================================
+         WINDOW 2 — RAY-TRACED LIGHTING LAB (SAME ICON RAIL + DRAWER AS THE INSTRUMENT)
+         ================================================================ -->
+    <main id="panel-optics" class="win-panel" role="tabpanel" aria-labelledby="tab-btn-optics" hidden>
+      <div id="lab-layout" class="studio-layout lab-layout">
+
+        <aside class="leica-rail" aria-label="Lighting Lab tool rail">
+          <div class="leica-rail__top">
+            <button class="rail-btn is-active" type="button" data-lab-drawer="optics" title="Optical design, band and LED budget" aria-pressed="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M3 15c3-7 11-7 14 0"/>
+                <circle cx="10" cy="5" r="1.6"/>
+                <path d="M10 6.6V15"/>
+              </svg>
+              <span>Optics</span>
+            </button>
+            <button class="rail-btn" type="button" data-lab-drawer="rays" title="Rays, irradiance map and display" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M4 3l6 13M10 3v13M16 3l-6 13"/>
+                <line x1="3" y1="17" x2="17" y2="17"/>
+              </svg>
+              <span>Rays</span>
+            </button>
+            <button class="rail-btn" type="button" data-lab-drawer="heat" title="Heat propagation in the illuminator" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M10 2.8v8.6"/>
+                <circle cx="10" cy="14.2" r="2.8"/>
+                <path d="M13.5 4.5h2M13.5 7.5h2M13.5 10.5h2"/>
+              </svg>
+              <span>Heat</span>
+            </button>
+            <button class="rail-btn adv-only" type="button" data-lab-drawer="data" title="Profiles, heatsink sizing and catalog parts" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <rect x="3" y="4" width="14" height="12" rx="1.5"/>
+                <path d="M6 12l2.5-3 2.5 2 3-4"/>
+              </svg>
+              <span>Data</span>
+            </button>
+          </div>
+          <div class="leica-rail__bottom">
+            <button id="btn-lab-rail-collapse" class="rail-btn" type="button" title="Toggle control drawer">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M12.5 5.5L8 10l4.5 4.5"/>
+              </svg>
+            </button>
+          </div>
+        </aside>
+
+        <aside id="lab-drawer" class="leica-drawer" aria-label="Lighting Lab controls">
+          <div class="drawer-head">
+            <h2 id="lab-drawer-title">Optics</h2>
+            <button id="btn-lab-drawer-close" class="icon-btn" type="button" aria-label="Hide panel" title="Hide panel (full-screen 3D)">✕</button>
+          </div>
+
+          <div class="drawer-scroll">
+            <!-- LAB DRAWER 1: OPTICS -->
+            <div id="lab-drawer-optics" class="drawer-pane is-active">
+              <div class="lab-band-row">
+                <div class="seg" role="group" aria-label="Optical band">
+                  <button class="seg__btn is-active" type="button" data-study-band="uv" aria-pressed="true">UV 365</button>
+                  <button class="seg__btn" type="button" data-study-band="nir" aria-pressed="false">NIR 980</button>
+                </div>
+                <span id="study-belt-badge" class="mono-muted">Belt 40 × 4 mm</span>
+              </div>
+              <div class="lab-design-head">
+                <h3 id="study-design-title">Elliptical reflectors (UV aluminium sheet)</h3>
+                <span id="study-design-summary" class="mono-muted"></span>
+              </div>
+              <section id="study-kpis" class="lab-kpis"></section>
+              <div class="lab-plane" id="lab-plane">Mean flour plane · Z = 0 mm</div>
+
+              <details class="fold" open>
+                <summary class="fold__head"><span>Optical design</span><span class="mono-muted">UV in target</span></summary>
+                <div class="fold__body">
+                  <div id="study-compare-bars" class="bar-list" role="listbox" aria-label="Optical design"></div>
+                </div>
+              </details>
+
+              <details class="fold" open>
+                <summary class="fold__head"><span>LED &amp; T-Light budget</span></summary>
+                <div class="fold__body">
+                  <select id="study-sel-choice" class="sel" aria-label="LED and T-Light budget"></select>
+                </div>
+              </details>
+            </div>
+
+            <!-- LAB DRAWER 2: RAYS & IRRADIANCE -->
+            <div id="lab-drawer-rays" class="drawer-pane" hidden>
+              <details class="fold" open>
+                <summary class="fold__head"><span>Show</span></summary>
+                <div class="fold__body">
+                  <div class="chip-grid">
+                    <label class="chip-chk"><input id="chk-led-rays" type="checkbox" checked><span>Rays</span></label>
+                    <label class="chip-chk adv-only" title="Include paths landing outside the 4 mm target"><input id="chk-led-miss" type="checkbox" checked><span>Spill</span></label>
+                    <label class="chip-chk"><input id="chk-led-irr" type="checkbox" checked><span>Heatmap</span></label>
+                    <label class="chip-chk adv-only"><input id="chk-led-ko" type="checkbox"><span>Keep-Out</span></label>
+                    <label class="chip-chk"><input id="chk-led-hs" type="checkbox" checked><span>Heatsinks</span></label>
+                  </div>
+                  <div class="ctrl__row">
+                    <span class="ctrl__label" title="Blend the traced rays into a continuous light field and interpolate the irradiance map">Smooth illumination</span>
+                    <label class="adv-toggle adv-toggle--compact">
+                      <input id="chk-led-smooth" type="checkbox">
+                      <span class="adv-toggle__track"></span>
+                    </label>
+                  </div>
+                </div>
+              </details>
+              <details class="fold" open>
+                <summary class="fold__head"><span>Ray sample</span><span id="ray-source" class="mono-muted"></span></summary>
+                <div class="fold__body">
+                  <div class="ctrl">
+                    <div class="ctrl__row">
+                      <label class="ctrl__label" for="ray-value">Displayed rays</label>
+                      <input id="ray-value" type="number" step="1" min="1" max="8192" class="num-input ray-num" value="128" aria-label="Exact displayed ray count">
+                    </div>
+                    <input id="ray-count" class="slider" type="range" min="0" max="1000" value="535" step="1" aria-label="Displayed rays (logarithmic)">
+                    <div class="chip-row" role="group" aria-label="Ray count presets">
+                      <button type="button" class="chip" data-ray-count="64">64</button>
+                      <button type="button" class="chip" data-ray-count="512">512</button>
+                      <button type="button" class="chip" data-ray-count="2048">2048</button>
+                      <button type="button" class="chip" data-ray-count="8192">8192</button>
+                    </div>
+                  </div>
+                  <label class="motion-option" title="Distribute recorded paths across the LED rows"><input type="checkbox" id="ray-uniform" checked> Uniform across both rows</label>
+                </div>
+              </details>
+            </div>
+
+            <!-- LAB DRAWER 3: HEAT PROPAGATION -->
+            <div id="lab-drawer-heat" class="drawer-pane" hidden>
+              <div class="ctrl__row heat-switch">
+                <span class="ctrl__label">Heat propagation</span>
+                <label class="adv-toggle adv-toggle--compact">
+                  <input id="chk-heat" type="checkbox">
+                  <span class="adv-toggle__track"></span>
+                </label>
+              </div>
+              <details class="fold" open>
+                <summary class="fold__head"><span>Heatsink form</span><span class="mono-muted">steady T<sub>j</sub></span></summary>
+                <div class="fold__body">
+                  <div id="hs-list" class="bar-list" role="listbox" aria-label="Heatsink form"></div>
+                  <p id="hs-note" class="hs-note"></p>
+                </div>
+              </details>
+              <details class="fold" open>
+                <summary class="fold__head"><span>Cooling</span></summary>
+                <div class="fold__body">
+                  <div class="seg seg--wide" role="group" aria-label="Cooling">
+                    <button class="seg__btn is-active" type="button" data-heat-cooling="passive" title="Natural convection and radiation, zero airflow over the flour">Passive</button>
+                    <button class="seg__btn" type="button" data-heat-cooling="fan" title="2 × 30 mm fans per row pulling through the fins, exhaust ducted away from the flour">Fans + heatsink</button>
+                  </div>
+                  <div id="fan-facts" class="heat-facts" hidden></div>
+                </div>
+              </details>
+              <details class="fold" open>
+                <summary class="fold__head"><span>Efficiency</span><span id="hs-eff-sub" class="mono-muted"></span></summary>
+                <div class="fold__body">
+                  <div class="ctrl__row">
+                    <span class="ctrl__label">Steady T<sub>j</sub> vs</span>
+                    <div class="seg" role="group" aria-label="Chart axis">
+                      <button class="seg__btn is-active" type="button" data-hs-axis="area">Surface</button>
+                      <button class="seg__btn" type="button" data-hs-axis="mass">Mass</button>
+                      <button class="seg__btn" type="button" data-hs-axis="volume">Volume</button>
+                    </div>
+                  </div>
+                  <canvas id="hs-scatter" class="hs-scatter" aria-label="Steady junction temperature against heatsink size"></canvas>
+                  <div class="hs-legend"><span class="hs-dot hs-dot--passive"></span>passive <span class="hs-dot hs-dot--fan"></span>with fans <span class="hs-dash"></span>85 / 130 °C</div>
+                  <div id="heat-facts" class="heat-facts"></div>
+                </div>
+              </details>
+              <details class="fold" open>
+                <summary class="fold__head"><span>Time</span><span id="heat-clock" class="mono-val">t = 0:00</span></summary>
+                <div class="fold__body">
+                  <input id="heat-time" class="slider" type="range" min="0" max="3600" step="1" value="0" aria-label="Time since switch-on">
+                  <div class="scale-row"><span>0</span><span>30 min</span><span>60 min</span></div>
+                  <div class="inline-pair heat-transport">
+                    <button id="btn-heat-play" class="btn-outline btn-xs" type="button">▶ Play</button>
+                    <button id="btn-heat-reset" class="btn-outline btn-xs" type="button" title="Back to switch-on (t = 0)">⟲ t = 0</button>
+                    <div class="seg" role="group" aria-label="Playback speed">
+                      <button class="seg__btn is-active" type="button" data-heat-speed="15">×15</button>
+                      <button class="seg__btn" type="button" data-heat-speed="60">×60</button>
+                      <button class="seg__btn" type="button" data-heat-speed="240">×240</button>
+                    </div>
+                  </div>
+                </div>
+              </details>
+              <div class="ctrl__row heat-scale-row">
+                <span class="ctrl__label" title="Absolute: ambient to the hottest steady value. Gradient: coolest to hottest point right now, to see the heat spread from the LED board to the fin tips.">Colour scale</span>
+                <div class="seg" role="group" aria-label="Colour scale">
+                  <button class="seg__btn is-active" type="button" data-heat-scale="absolute">Absolute</button>
+                  <button class="seg__btn" type="button" data-heat-scale="gradient">Gradient</button>
+                </div>
+              </div>
+              <details class="fold" open>
+                <summary class="fold__head"><span>LED power</span><span id="heat-power-val" class="mono-val">20 W</span></summary>
+                <div class="fold__body">
+                  <input id="heat-power" class="slider" type="range" min="0" max="40" step="1" value="20" aria-label="Electrical power per LED head">
+                  <div class="scale-row"><span>0 W</span><span>20 W · 1 T-Light</span><span>40 W</span></div>
+                  <div class="kv-row"><span>Heat into the head</span><strong id="heat-heat-val" class="mono-val">–</strong></div>
+                  <div class="ctrl__row">
+                    <label class="ctrl__label" for="heat-ambient">Ambient</label>
+                    <div class="num-wrap">
+                      <input id="heat-ambient" class="num-input" type="number" min="5" max="50" step="1" value="25">
+                      <span class="num-unit">°C</span>
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <!-- LAB DRAWER 4: DATA (ADVANCED) -->
+            <div id="lab-drawer-data" class="drawer-pane adv-only" hidden>
+              <details class="fold" open>
+                <summary class="fold__head"><span>Irradiance profiles</span></summary>
+                <div class="fold__body stack-sm">
+                  <div class="sub-cap">Along-line (X)</div>
+                  <svg id="study-along-svg" class="profile-svg" role="img" aria-label="Along-line irradiance profile"></svg>
+                  <div class="sub-cap">Across-line (Y)</div>
+                  <svg id="study-across-svg" class="profile-svg" role="img" aria-label="Across-line irradiance profile"></svg>
+                </div>
+              </details>
+              <details class="fold">
+                <summary class="fold__head"><span>Heatsink sizing study</span></summary>
+                <div class="fold__body">
+                  <div class="tbl-wrap">
+                    <table class="leica-tbl">
+                      <thead><tr><th>Cooling</th><th>Board</th><th class="num">R<sub>sa</sub></th><th class="num">T<sub>j</sub></th><th class="num">Flux</th><th class="num">Mass</th></tr></thead>
+                      <tbody id="study-thermal-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </details>
+              <details class="fold">
+                <summary class="fold__head"><span>Catalog optics &amp; pricing</span></summary>
+                <div class="fold__body">
+                  <div class="tbl-wrap">
+                    <table class="leica-tbl">
+                      <thead><tr><th>Part</th><th>Spec</th><th class="num">Price</th></tr></thead>
+                      <tbody id="study-catalog-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </details>
+              <details class="fold">
+                <summary class="fold__head"><span>16 mm f/4 clearance &amp; sensitivity</span></summary>
+                <div class="fold__body stack-sm">
+                  <div id="study-keepout-box" class="ko-box"></div>
+                  <div class="tbl-wrap">
+                    <table class="leica-tbl">
+                      <thead><tr><th>Design</th><th>Case</th><th class="num">Power</th><th class="num">η</th><th class="num">Unif.</th></tr></thead>
+                      <tbody id="study-sens-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </div>
+        </aside>
+
+        <section class="lab-stage-col" aria-label="Ray-traced 3D lighting viewport">
+          <div class="lab-toolbar">
+            <div class="lab-toolbar__group">
+              <label class="chip-chk" title="Continuous light field instead of discrete rays"><input id="chk-led-smooth-quick" type="checkbox"><span>Smooth</span></label>
+              <label class="chip-chk" title="Heat propagation in the illuminator"><input id="chk-heat-quick" type="checkbox"><span>Heat</span></label>
+            </div>
+            <div class="lab-toolbar__group">
+              <button id="btn-lab-closeup" class="btn-outline btn-xs is-active" type="button">Close-Up</button>
+              <button id="btn-lab-overview" class="btn-outline btn-xs" type="button">Full Rig</button>
+              <button id="btn-led-upload" class="btn-outline btn-xs adv-only" type="button" title="Swap custom LED bar .glb">Load .glb</button>
+              <input id="inp-led-glb" type="file" accept=".glb,.gltf" hidden>
+              <button id="btn-lab-cycles" class="btn-primary btn-xs adv-only" type="button" title="Render this lighting view in Blender Cycles">Cycles RT</button>
+            </div>
+          </div>
+          <!-- The live Three.js host is re-parented here in the Lighting Lab. -->
+          <div id="lab-viewport-stage" class="lab-viewport-stage">
+            <div class="ray-key" id="ray-key">
+              <span id="lab-target">UV · target</span><span id="lab-spill">Spill</span>
+            </div>
+
+            <!-- Fixed bottom-right window: irradiance map, or heat propagation -->
+            <section id="lab-map-window" class="lab-map-window" aria-label="2D belt irradiance map">
+              <header class="map-win__head">
+                <strong id="map-win-title">2D Belt Irradiance Map</strong>
+                <span id="map-win-sub" class="mono-muted"></span>
+                <button id="btn-map-win-min" class="icon-btn" type="button" aria-label="Minimise map window" title="Minimise">–</button>
+              </header>
+              <div class="map-win__body">
+                <div id="map-irr" class="map-irr">
+                  <div class="legend-row">
+                    <span class="mono-muted">0</span>
+                    <span id="study-legend-bar" class="legend-bar"></span>
+                    <span id="study-legend-max" class="mono-val">7.85 W/cm²</span>
+                  </div>
+                  <canvas id="study-emap-canvas" class="emap-canvas"></canvas>
+                  <div class="axis-row"><span>−32 mm</span><span>along the line (X) · ±12 mm across</span><span>+32 mm</span></div>
+                </div>
+                <div id="map-heat" class="map-heat" hidden>
+                  <div class="heat-readouts">
+                    <div><span>T<sub>max</sub> heatsink</span><strong id="heat-tmax">–</strong></div>
+                    <div><span>T<sub>j</sub> LED</span><strong id="heat-tj">–</strong></div>
+                    <div><span>Steady T<sub>j</sub></span><strong id="heat-steady">–</strong></div>
+                  </div>
+                  <div class="heat-bar-row">
+                    <span id="heat-bar-lo" class="mono-muted">25 °C</span>
+                    <span id="heat-bar" class="legend-bar heat-bar"></span>
+                    <span id="heat-bar-hi" class="mono-muted">80 °C</span>
+                  </div>
+                  <canvas id="heat-chart" class="heat-chart" aria-label="Temperature against time"></canvas>
+                  <div id="heat-note" class="heat-note"></div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- ================================================================
+         WINDOW 3 — SCOPE / VERIFICATION MATRIX
+         ================================================================ -->
+    <main id="panel-matrix" class="win-panel" role="tabpanel" aria-labelledby="tab-btn-matrix" hidden>
+      <div class="scope-shell">
+        <div class="scope-head">
+          <div class="scope-head__left">
+            <h2>Scope &amp; Verification</h2>
+            <div class="scope-counts">
+              <span>Total <strong id="kpi-total">0</strong></span>
+              <span class="c-ok">Phase 1 <strong id="kpi-p1">0</strong></span>
+              <span class="c-warn">Phase 2 <strong id="kpi-p2">0</strong></span>
+              <span>Plan <strong id="kpi-plan">0</strong></span>
+              <span>TBD <strong id="kpi-tbd">0</strong></span>
+            </div>
+          </div>
+          <div class="inline-pair">
+            <button id="btn-export-csv" class="btn-outline btn-sm" type="button">Export CSV</button>
+            <a id="matrix-sheet-link" class="btn-primary btn-sm"
+               href="https://docs.google.com/spreadsheets/d/1OKvaHnzRDPgl_QShqen0bXhV_-IW65CeumdWnQP373c/edit"
+               target="_blank" rel="noopener noreferrer">Google Sheet ↗</a>
+          </div>
+        </div>
+
+        <div class="scope-filters">
+          <div id="status-filter-pills" class="seg" role="group" aria-label="Status filter">
+            <button type="button" class="seg__btn is-active" data-status-filter="all">All</button>
+            <button type="button" class="seg__btn" data-status-filter="Phase 1 (Mid-Feb)">Phase 1</button>
+            <button type="button" class="seg__btn" data-status-filter="Phase 2 (TBD)">Phase 2</button>
+            <button type="button" class="seg__btn" data-status-filter="Current Plan">Current Plan</button>
+            <button type="button" class="seg__btn" data-status-filter="To Be Determined">TBD</button>
+          </div>
+          <div class="inline-pair">
+            <select id="filter-category" class="sel sel--sm" aria-label="Category filter">
+              <option value="all">All Categories</option>
+            </select>
+            <input id="filter-search" class="txt-input" type="search" placeholder="Search…" aria-label="Search scope">
+          </div>
+        </div>
+
+        <div class="scope-table-wrap">
+          <table class="leica-tbl leica-tbl--scope">
+            <thead>
+              <tr>
+                <th class="col-id">ID</th>
+                <th class="col-cat">Category</th>
+                <th class="col-item">Item</th>
+                <th class="col-status">Status</th>
+                <th class="col-spec">Specification</th>
+                <th class="col-notes">Notes</th>
+              </tr>
+            </thead>
+            <tbody id="matrix-tbody">
+              <tr><td colspan="6" class="tbl-empty">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <footer class="scope-foot">
+          <span id="matrix-showing">0 items</span>
+          <span id="matrix-source-note" class="mono-muted">verification_items.json</span>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <script type="module" src="js/ui.js"></script>
+</body>
+</html>
