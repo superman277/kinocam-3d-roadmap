@@ -232,7 +232,7 @@ function proxy(index,d) {
 function annotations(canvas, camera) {
   const ctx=canvas.getContext('2d'), q=new T.Quaternion(), matrix=new T.Matrix4();
   const point=vec(0,0,0);
-  let width, height, last='';
+  let width, height, last='', chipLog=[];
   function project(x,y,z) {
     point.set(x*mm,y*mm,z*mm).project(camera);
     return [(1+point.x)*width/2,(1-point.y)*height/2,point.z];
@@ -246,6 +246,7 @@ function annotations(canvas, camera) {
     const w=ctx.measureText(text).width+(small?13:20),h=small?19:24;
     x=clamp(x,w/2+3,width-w/2-3);
     y=clamp(y,h/2+3,height-h/2-3);
+    chipLog.push([x,y,w,h]);
     ctx.beginPath(); ctx.roundRect(x-w/2,y-h/2,w,h,4);
     ctx.fillStyle='rgba(16,16,19,.92)'; ctx.fill();
     ctx.strokeStyle=out; ctx.lineWidth=1; ctx.stroke();
@@ -276,9 +277,9 @@ function annotations(canvas, camera) {
   }
   let simpleHud=true,mode='simple',dims=[],dimsVersion=0;
   // Engineering dimension: extension lines from a and b, offset along dir by
-  // off (mm), dimension line with arrows, tagged value chip. Chips of one
-  // group never overlap each other: a chip slides along its own dimension
-  // line, then steps aside, until it is clear of the group's other chips.
+  // off (mm), dimension line with arrows, tagged value chip. Chips never
+  // overlap: a chip slides along its own dimension line, then steps aside,
+  // until it is clear of every chip already drawn (HUD chips included).
   function chipSize(text){ctx.font='600 11px "Inter","Segoe UI",sans-serif';return [ctx.measureText(text).width+13,19];}
   function drawDim(dm,placed){
     const off=dm.off??10, dir=dm.dir||[0,0,1], col=dm.color||'#7dd3fc';
@@ -304,16 +305,26 @@ function annotations(canvas, camera) {
       px=qa[0]+(qb[0]-qa[0])*t; py=qa[1]+(qb[1]-qa[1])*t;
       if(!hit(px,py)){found=true;break;}
     }
-    if(!found){ px=(qa[0]+qb[0])/2; py=(qa[1]+qb[1])/2; for(let k=1;k<12 && hit(px,py);k++) py+=(k%2?1:-1)*k*(chh+2); }
+    const onScreen=(x,y)=>x>=cw/2 && x<=width-cw/2 && y>=chh/2 && y<=height-chh/2;
+    if(!found){
+      // Step aside: up and down first, then sideways, nearest spot first.
+      const mx=(qa[0]+qb[0])/2, my=(qa[1]+qb[1])/2, spots=[];
+      for(let j=-2;j<=2;j++) for(let k=-6;k<=6;k++) if(j||k) spots.push([mx+j*(cw+4),my+k*(chh+2)]);
+      spots.sort((u,v)=>Math.hypot(u[0]-mx,(u[1]-my)*1.6)-Math.hypot(v[0]-mx,(v[1]-my)*1.6));
+      const free=spots.find(([x,y])=>onScreen(x,y) && !hit(x,y));
+      // No room left: the line stays, the value is in the table (never stacked labels).
+      if(!free) return;
+      [px,py]=free;
+      line([mx,my],[px,py],col,.8);
+    }
     // A label whose line is off screen is not pinned to the edge.
-    if(px<cw/2 || px>width-cw/2 || py<chh/2 || py>height-chh/2) return;
-    placed.push([px,py,cw,chh]);
+    if(!onScreen(px,py)) return;
     chip(px,py,dm.text,col,'rgba(255,255,255,.18)',true);
   }
   function drawDims(){
     const groups=new Map();
     for(const dm of dims){ if(!groups.has(dm.group)) groups.set(dm.group,[]); groups.get(dm.group).push(dm); }
-    for(const list of groups.values()){ const placed=[]; for(const dm of list) drawDim(dm,placed); }
+    for(const list of groups.values()) for(const dm of list) drawDim(dm,chipLog);
   }
   return {
     setDims(list){ dims=list||[]; dimsVersion++; last=''; },
@@ -332,9 +343,9 @@ function annotations(canvas, camera) {
       last=signature; matrix.copy(camera.matrixWorld);
       ctx.clearRect(0,0,width,height);
       ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineCap='round';
-      drawDims();
-      if(mode!=='simple') return;
-      ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineCap='round';
+      chipLog=[];
+      // HUD first (belt width, Line, Δy), then the dimension labels around its chips.
+      if(mode==='simple') (()=>{
       const side=camera.position.x<0?-1:1, x=side*W/2;
       const origin=project(0,0,0), edge=project(x,0,0);
       const zoom=Math.hypot(origin[0]-edge[0],origin[1]-edge[1]);
@@ -398,11 +409,16 @@ function annotations(canvas, camera) {
         arrow(v,direction+(ext?Math.PI:0),yellow);
         const value=s.dy_mm<.1 ? +(s.dy_mm*1000).toPrecision(4)+' µm' : +s.dy_mm.toPrecision(4)+' mm';
         const mx=(u[0]+v[0])/2,my=(u[1]+v[1])/2;
-        const ly=my>height-36 ? my-24 : my+24;
+        let ly=my>height-36 ? my-24 : my+24;
+        // Clear of the belt-width and Line chips.
+        const clash=y=>chipLog.some(r=>Math.abs(r[0]-mx)<(r[2]+96)/2 && Math.abs(r[1]-y)<(r[3]+24)/2);
+        for(let k=0;k<4 && clash(ly);k++) ly+=(my>height-36?-1:1)*26;
         line([mx,my],[mx,ly],yellow);
         chip(mx,ly,'Δy  '+value,yellow,'rgba(245,196,81,.55)');
       }
       if (!simpleHud) drawTriad();
+      })();
+      drawDims();
     },
   };
 }
@@ -713,6 +729,33 @@ function viewPose(id, d, state, aspect) {
   return {aim,position:aim.clone().addScaledVector(dir,distance),fov};
 }
 
+
+/**
+ * Pose that fits a set of world points (metres) seen from dir: the points are
+ * centred in the frame, horizontally and vertically, and the tightest axis
+ * fills `fill` of the view. Same projection fit as the overview presets.
+ */
+function fitPose(points, dir, aspect, fov=26, fill=.84) {
+  const d=vec(...dir).normalize();
+  const right=vec(0,0,0).crossVectors(vec(0,0,1),d).normalize();
+  const up=vec(0,0,0).crossVectors(d,right);
+  const aim=new T.Vector3();
+  for(const p of points) aim.add(p);
+  aim.divideScalar(points.length);
+  const tangent=Math.tan(fov*Math.PI/360);
+  let distance=0;
+  for(let n=0;n<5;n++){
+    const local=points.map(p=>p.clone().sub(aim));
+    distance=0;
+    for(const r of local) distance=Math.max(distance,r.dot(d)+Math.max(Math.abs(r.dot(up)),Math.abs(r.dot(right))/aspect)/(fill*tangent));
+    for(const axis of [right,up]){
+      const coords=local.map(r=>r.dot(axis)/(distance-r.dot(d)));
+      aim.addScaledVector(axis,distance*(Math.min(...coords)+Math.max(...coords))/2);
+    }
+  }
+  return {aim,position:aim.clone().addScaledVector(d,distance),fov};
+}
+const boxCorners=(min,max)=>Array.from({length:8},(_,k)=>xyz(k&1?max[0]:min[0],k&2?max[1]:min[1],k&4?max[2]:min[2]));
 
 let current = null;
 
@@ -1274,13 +1317,24 @@ export async function createScene3D(element,options={}) {
     setDimensions(list){hud.setDims(list);dirty=true;},
     /** Fly to a box (mm, world), seen from dir (default 3/4 view). */
     frameBox(min,max,dir=[1,-.485,.575]){
-      const d0=vec(...dir).normalize(), c=xyz(...min).lerp(xyz(...max),.5);
-      const r=xyz(...max).sub(xyz(...min)).length()/2;
-      const fov=28, dist=Math.max(.05,r*1.18/Math.tan(fov*Math.PI/360)/Math.min(1,camera.aspect));
       preset=null; options.onPreset?.('manual');
       if(cutaway){cutaway=false;applyLightingMode();}
-      goal={aim:c,position:c.clone().addScaledVector(d0,dist),fov};
+      goal=fitPose(boxCorners(min,max),dir,camera.aspect,28,.8);
       dirty=true;
+    },
+    /** World box (mm) of the visible meshes under an object (flow lines excluded). */
+    objectBoxMM(obj){
+      if(typeof obj==='string') obj=scene.getObjectByName(obj);
+      if(!obj) return null;
+      obj.updateMatrixWorld(true);
+      const b=new T.Box3(),t=new T.Box3();
+      const shown=o=>{for(let p=o;p;p=p.parent)if(!p.visible)return false;return true;};
+      obj.traverse(o=>{
+        if(!o.isMesh || !shown(o) || /Airflow|Coolant_Flow|Fan_Blur/.test(o.name)) return;
+        if(!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+        t.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld); b.union(t);
+      });
+      return b.isEmpty()?null:{min:b.min.multiplyScalar(1000).toArray(),max:b.max.multiplyScalar(1000).toArray()};
     },
     getBelt:()=>belt,
     getLedField:()=>ledOverlay.getField(),
@@ -1294,20 +1348,51 @@ export async function createScene3D(element,options={}) {
       renderer.setPixelRatio(1);
       renderer.setSize(width,height,false);
       camera.aspect=width/height;camera.updateProjectionMatrix();
-      for(const name of names){
+      // Points on every visible mesh: a tight frame from any direction.
+      const meshCorners=objs=>{
+        const pts=[],b=new T.Box3();
+        const shown=o=>{for(let p=o;p;p=p.parent)if(!p.visible)return false;return true;};
+        for(let obj of objs){
+          if(typeof obj==='string') obj=scene.getObjectByName(obj);
+          obj?.updateMatrixWorld(true);
+          obj?.traverse(o=>{
+            if(!o.isMesh || !shown(o) || /Airflow|Coolant_Flow|Fan_Blur/.test(o.name)) return;
+            const pos=o.geometry.attributes.position;
+            if(o.isInstancedMesh || !pos){
+              // Instances: the corners of the instanced bounds.
+              if(!o.boundingBox) o.computeBoundingBox?.();
+              b.copy(o.boundingBox||o.geometry.boundingBox||new T.Box3()).applyMatrix4(o.matrixWorld);
+              if(b.isEmpty()) return;
+              for(let k=0;k<8;k++) pts.push(vec(k&1?b.max.x:b.min.x,k&2?b.max.y:b.min.y,k&4?b.max.z:b.min.z));
+              return;
+            }
+            // Sampled vertices follow the real shape (a curved cable's box is mostly air).
+            const step=Math.max(1,Math.floor(pos.count/160));
+            for(let k=0;k<pos.count;k+=step) pts.push(vec(pos.getX(k),pos.getY(k),pos.getZ(k)).applyMatrix4(o.matrixWorld));
+          });
+        }
+        return pts;
+      };
+      for(const item of names){
+        const name=typeof item==='string'?item:item.name;
         try{
-          const id=presetName(name);
-          setPose(viewPose(id,dims,{...sim.metrics,labBand,ledScale:Math.min(1.9,Math.max(1,(customHS[labBand==='nir'?1:0]?.span||0)/72)),
+          const pts=item?.objects?meshCorners(item.objects):null;
+          if(pts?.length) setPose(fitPose(pts,item.dir||[1,-.485,.575],camera.aspect,item.fov||24,item.fill||.86));
+          else if(typeof item==='object' && item.min) setPose(fitPose(boxCorners(item.min,item.max),item.dir||[1,-.485,.575],camera.aspect,item.fov||24,item.fill||.86));
+          else setPose(viewPose(presetName(item),dims,{...sim.metrics,labBand,ledScale:Math.min(1.9,Math.max(1,(customHS[labBand==='nir'?1:0]?.span||0)/72)),
             monitor:scene.getObjectByName('PC_Monitor_Hypercube')},camera.aspect));
         }catch{continue;}
+        // Aim at the new target (controls.update() would only do it on the next frame).
+        camera.lookAt(controls.target);
         camera.near=clamp(camera.position.distanceTo(controls.target)*.035,.00025,.1);camera.updateProjectionMatrix();
+        camera.updateMatrixWorld();
         renderer.render(scene,camera);
         out.push({name,url:canvas.toDataURL('image/jpeg',.88)});
       }
       renderer.setPixelRatio(saved.ratio);
       renderer.setSize(saved.size.x,saved.size.y,false);
       camera.aspect=saved.aspect;
-      camera.position.copy(saved.position);controls.target.copy(saved.target);camera.fov=saved.fov;camera.updateProjectionMatrix();
+      camera.position.copy(saved.position);controls.target.copy(saved.target);camera.lookAt(saved.target);camera.fov=saved.fov;camera.updateProjectionMatrix();
       preset=saved.preset;goal=saved.goal;
       dirty=true;render(0);
       return out;

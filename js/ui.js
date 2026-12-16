@@ -649,7 +649,11 @@ async function exportReport(kind) {
     const lab = ledOpticsCtrl.getState();
     const thermal = await thermalCtrl?.getReportData?.();
     const pc = pcRequirements(m, view.getConfig().pc_indus, targetState.spatialPx);
-    const shots = view.captureViews?.(['isometric', 'led']) || [];
+    const headBox = view.objectBoxMM?.(view.getLedHardware('UV').bar);
+    // Rig overview fitted on every rig part, and the head close-up on the head (both centred).
+    const rigParts = ['Gantry_Base', 'Gantry_Z_Carriage', 'Conveyor_Assembly', 'TLight_1', 'TLight_2', 'External_PC_Group'];
+    const shots = view.captureViews?.([{name: 'isometric', objects: rigParts, dir: [1, -.485, .575], fill: .86},
+      headBox ? {name: 'led', objects: [view.getLedHardware('UV').bar], dir: [1, -.34, .42], fill: .74} : 'led']) || [];
     const snapshots = shots.map(s => ({url: s.url, caption: s.name === 'led' ? 'LED head close-up (current holder and cooling).' : 'Rig overview.', maxH: s.name === 'led' ? 210 : 260}));
     const sec = $('th-section');
     if (sec && sec.width > 10 && thermalCtrl?.state?.run) snapshots.push({url: sec.toDataURL('image/jpeg', .9), caption: 'Solved holder cross-section (Thermal tab).', maxH: 140});
@@ -674,6 +678,25 @@ async function exportReport(kind) {
   }
 }
 
+/** Box-framed snapshot list: both stations, one station, the LED head close-up. */
+function stationShots(view) {
+  const d = view.getConfig(), m = view.getState(), k = d.kinocam, o = d.objective;
+  const top = m.height_mm + o.pupil_to_mount_mm + k.height_mm + 14, S = d.station_spacing_mm;
+  const head = ch => view.objectBoxMM(view.getLedHardware(ch).bar);
+  const station = (ch, y) => {
+    const b = head(ch) || {min: [-35, y - 30, 3], max: [35, y + 30, 65]};
+    return {min: [Math.min(b.min[0], -k.depth_x_mm / 2), Math.min(b.min[1], y - k.width_y_mm / 2 - 15.5), b.min[2]],
+      max: [Math.max(b.max[0], k.depth_x_mm / 2), Math.max(b.max[1], y + k.width_y_mm / 2 + 15.5), top]};
+  };
+  const a = station('UV', 0), b = station('NIR', S), h = head('UV');
+  const both = {min: a.min.map((v, i) => Math.min(v, b.min[i])), max: a.max.map((v, i) => Math.max(v, b.max[i]))};
+  return [
+    {name: 'both', ...both, dir: [1, -.06, .1], fill: .82},
+    {name: 'one', ...a, dir: [1, -.62, .3], fill: .84},
+    ...(h ? [{name: 'head', objects: [view.getLedHardware('UV').bar], dir: [1, -.34, .42], fill: .74}] : []),
+  ];
+}
+
 /**
  * Rough envelopes for the enclosure designer: camera, LED head and holder /
  * heatsink, each the largest over every optic and every holder + cooling
@@ -688,13 +711,16 @@ async function roughDimensionRows() {
   const sz = b => ({x: b.x[1] - b.x[0], y: b.y[1] - b.y[0], z: b.z[1] - b.z[0], zFrom: b.z[0], zTo: b.z[1]});
   const union = (a, b) => a ? {x: [Math.min(a.x[0], b.x[0]), Math.max(a.x[1], b.x[1])], y: [Math.min(a.y[0], b.y[0]), Math.max(a.y[1], b.y[1])],
     z: [Math.min(a.z[0], b.z[0]), Math.max(a.z[1], b.z[1])]} : b;
-  const rows = [];
-  rows.push({part: 'KinoCam body (without objective)', x: k.depth_x_mm, y: k.width_y_mm, z: k.height_mm,
-    note: 'Mounting ears add 15.5 mm on each side in Y (about 81 mm across the ears).'});
-  rows.push({part: 'Objective (Thorlabs MVL16M23)', x: o.barrel_diameter_mm, y: o.barrel_diameter_mm, z: A,
-    note: 'Ø 33.5 mm; M27 × 0.5 filter thread at the front (NIR: 700 nm long-pass).'});
-  rows.push({part: 'Camera + objective', x: k.depth_x_mm, y: k.width_y_mm + 31, z: A + k.height_mm, zFrom: H, zTo: H + A + k.height_mm,
-    note: `Objective front ${H} mm above the flour (adjustable 200–400 mm). Allow about 30 mm above for the M12 connector and the cable bend.`});
+  const rows = [], S = d.station_spacing_mm, ears = k.width_y_mm + 31;
+  // Two identical cameras: VIS above the UV head (Y = 0), NIR above the NIR head (Y = pitch).
+  for (const [name, y] of [['VIS', 0], ['NIR', S]]) {
+    rows.push({part: `KinoCam ${name} body (without objective)`, x: k.depth_x_mm, y: k.width_y_mm, z: k.height_mm,
+      note: `Axis at Y = ${Math.round(y)} mm. Mounting ears add 15.5 mm on each side in Y (about 81 mm across the ears).` + (name === 'NIR' ? ' Same camera as VIS.' : '')});
+    rows.push({part: `${name} objective (Thorlabs MVL16M23)`, x: o.barrel_diameter_mm, y: o.barrel_diameter_mm, z: A,
+      note: 'Ø 33.5 mm; M27 × 0.5 filter thread at the front' + (name === 'NIR' ? ' (700 nm long-pass goes here).' : ' (400–420 nm long-pass recommended).')});
+    rows.push({part: `${name} camera + objective`, x: k.depth_x_mm, y: ears, z: A + k.height_mm, zFrom: H, zTo: H + A + k.height_mm,
+      note: `Objective front ${H} mm above the flour (adjustable 200–400 mm). Allow about 30 mm above for the M12 connector and the cable bend.`});
+  }
   // LED head: optics + boards + LEDs, largest over every optic.
   let led = null, ledBig = {};
   for (const p of presets) {
@@ -702,8 +728,9 @@ async function roughDimensionRows() {
     const s0 = sz(p.envelope_mm);
     for (const ax of ['x', 'y', 'z']) if (!ledBig[ax] || s0[ax] > ledBig[ax].v) ledBig[ax] = {v: s0[ax], id: p.short};
   }
-  rows.push({part: `LED head: optics + boards + LEDs (largest of ${presets.length} optics)`, ...sz(led),
-    note: `Widest in Y: ${ledBig.y.id}; tallest: ${ledBig.z.id}. Mirrors stop 3.5 mm above the mean flour, glass 7.5 mm.`});
+  for (const name of ['UV (under VIS)', 'NIR (under NIR)'])
+    rows.push({part: `LED head ${name}: optics + boards + LEDs (largest of ${presets.length} optics)`, ...sz(led),
+      note: `Same envelope for both heads. Widest in Y: ${ledBig.y.id}; tallest: ${ledBig.z.id}. Mirrors stop 3.5 mm above the mean flour, glass 7.5 mm.`});
   // Holder / heatsink + cooling hardware, measured on the 3D models.
   let hs = null, hsBig = {};
   const box = new T.Box3();
@@ -724,16 +751,21 @@ async function roughDimensionRows() {
     for (const ax of ['x', 'y', 'z']) if (!hsBig[ax] || s0[ax] > hsBig[ax].v) hsBig[ax] = {v: s0[ax], id: name};
     if (++n % 12 === 0) await new Promise(r => setTimeout(r, 0));
   }
-  rows.push({part: 'Heatsink / LED holder with its cooling hardware (largest of all designs and coolings)', ...sz(hs),
-    note: `Measured on ${n} holder 3D models (fans and louvres, water fittings and U-bend included; remote cooler and hoses not). Largest in X: ${hsBig.x.id}; Y: ${hsBig.y.id}; Z: ${hsBig.z.id}.`});
+  for (const name of ['UV', 'NIR'])
+    rows.push({part: `Heatsink / LED holder ${name} with its cooling hardware (largest of all designs and coolings)`, ...sz(hs),
+      note: `Same for both heads. Measured on ${n} holder 3D models (fans and louvres, water fittings and U-bend included; remote cooler and hoses not). Largest in X: ${hsBig.x.id}; Y: ${hsBig.y.id}; Z: ${hsBig.z.id}.`});
   const head = union(led, hs);
-  rows.push({part: 'LED head + holder together (largest)', ...sz(head), note: 'Envelope of the illuminator below the camera.'});
+  rows.push({part: 'LED head + holder together, per head (largest)', ...sz(head), note: 'Envelope of one illuminator below its camera (UV and NIR identical).'});
   for (const hh of [...new Set([H, 400])]) {
     const camTop = hh + A + k.height_mm;
     const x = Math.max(k.depth_x_mm, o.barrel_diameter_mm, head.x[1] - head.x[0]) + 20;
-    const y = Math.max(k.width_y_mm + 31, head.y[1] - head.y[0]) + 20;
-    rows.push({part: `Station head enclosure at camera height ${hh} mm (+10 mm all round)`, x, y, z: camTop - head.z[0] + 20,
-      zFrom: Math.max(0, head.z[0] - 10), zTo: camTop + 10, note: 'Camera, objective, LED head and holder of one station; add about 30 mm above the camera for the cable.'});
+    const yOne = Math.max(ears, head.y[1] - head.y[0]);
+    // +10 mm above the camera; below, down to the flour surface at most (no margin under the flour).
+    const zFrom = Math.max(0, head.z[0] - 10), zTo = camTop + 10, z = zTo - zFrom;
+    rows.push({part: `One station head (camera + LED head + holder) at camera height ${hh} mm, +10 mm all round`, x, y: yOne + 20, z, zFrom, zTo,
+      note: 'Either station; add about 30 mm above the camera for the cable.'});
+    rows.push({part: `FULL ENCLOSURE, both stations (2 cameras, 2 LED heads + holders) at camera height ${hh} mm, +10 mm all round`, x, y: S + yOne + 20, z, zFrom, zTo,
+      note: `Spans VIS (Y = 0) to NIR (Y = ${Math.round(S)} mm) plus half a head on each side. Add about 30 mm above the cameras for the cables.`});
   }
   rows.push({part: 'Pitch between the two station axes (VIS → NIR), exact', y: d.station_spacing_mm, exact: true, note: 'Two head enclosures side by side along the belt must fit this pitch (or share one enclosure).'});
   return rows;
@@ -746,8 +778,10 @@ async function exportDims(kind) {
     if (status) status.textContent = 'Measuring every optic and holder…';
     await new Promise(r => setTimeout(r, 30));
     const rows = await roughDimensionRows();
-    const shots = view.captureViews?.(['front', 'led']) || [];
-    const snapshots = shots.map(s => ({url: s.url, caption: s.name === 'front' ? 'Front view: both stations (camera, objective, LED head, holder).' : 'LED head and holder (current design).', maxH: 200}));
+    const shots = view.captureViews?.(stationShots(view)) || [];
+    const caption = {both: 'Front view: both stations (cameras, objectives, LED heads, holders).', one: 'VIS station head: camera, objective, LED head and holder.',
+      head: 'LED head and holder (current design).'};
+    const snapshots = shots.map(s => ({url: s.url, caption: caption[s.name] || '', maxH: 215}));
     const notes = ['Rough estimates for the enclosure layout, rounded up to 5 mm. The industrial PC and the T-Light drivers are not included.',
       'Optics: every camera-safe design of the Lighting Lab. Holders: integrated cross-cut, large, pins, extrusion, skived, water-cooled, and the drawn comb, each with every cooling option.'];
     const {pdf, xlsx} = buildDimsReport({rows, snapshots, notes, heightMm: (view.getState?.() || sim.metrics).height_mm});
