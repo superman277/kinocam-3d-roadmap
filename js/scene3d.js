@@ -697,7 +697,7 @@ function viewPose(id, d, state, aspect) {
     fov=30;
     aim=xyz(0,yy,30+12*(k-1));
     const dist=k*Math.max(94,130/aspect)/(2*Math.tan(fov*Math.PI/360));
-    return {aim,position:aim.clone().addScaledVector(vec(1,-.21,.325).normalize(),dist*mm),fov};
+    return {aim,position:aim.clone().addScaledVector(vec(1,-.46,.48).normalize(),dist*mm),fov};
   }
   if(id==='front') {
     dir=vec(1,-.075,.14);
@@ -1117,13 +1117,13 @@ export async function createScene3D(element,options={}) {
   const installed=original.slice(),serial=[0,0];
 
   // Suggested mounting frame (posts, rails, Z slide, camera arms and plates,
-  // LED hangers): hidden by default, the mechanical team designs the real one.
-  let frameOn=Boolean(options.showFrame);
+  // LED hangers). Keep the same user setting across all three views.
+  let frameOn=options.showFrame ?? true;
   const gantryBase=scene.getObjectByName('Gantry_Base'), zSlide=scene.getObjectByName('Z_Slide');
   function applyFrame(){
     if(gantryBase) for(const c of gantryBase.children) if(c.isMesh) c.visible=frameOn;
     if(zSlide) zSlide.visible=frameOn;
-    for(const o of supports) o.visible=frameOn && lightingMode!=='raytraced';
+    for(const o of supports) o.visible=frameOn;
     for(let i=0;i<2;i++) if(hangers[i]) hangers[i].visible=frameOn && !(cutaway && i===0);
     renderer.shadowMap.needsUpdate=true;
     dirty=true;
@@ -1257,7 +1257,8 @@ export async function createScene3D(element,options={}) {
     if(preset==='led'||preset==='labEnd')reframe();
   }
   function setLedOpticsOverlay(opts) {
-    if(opts.band && opts.band!==labBand){
+    // Background map updates (including power changes) must never steer the thermal camera.
+    if(lightingMode==='raytraced' && opts.band && opts.band!==labBand){
       labBand=opts.band;
       ledOverlay.setStation(labBand==='nir'?spacing:0);
       if(preset==='led'||preset==='labEnd')reframe();

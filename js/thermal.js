@@ -529,11 +529,32 @@ export function makeFieldSampler(model) {
   };
 }
 
-/** Turbo colour map (Mikhailov 2019, polynomial fit), t in 0..1 -> [r, g, b] 0..1. */
+/** Keep absolute temperatures comparable across holders. In gradient mode,
+ * start at three times the spatial spread. If necessary, widen the scale to
+ * avoid clipping the coolest point without changing the hottest colour. */
+export function thermalRange(run, sample, mode) {
+  const base = run.ambientC, ceiling = NICHIA.tj_max;
+  if (mode !== 'gradient') return [base, ceiling];
+  const hot = Math.max(sample.tj, sample.tmax);
+  let cold = Math.min(sample.tj, sample.tmax);
+  for (const n of run.model.solidIdx) cold = Math.min(cold, sample.field[n]);
+  const fraction = Math.max(0, Math.min(1, (hot - base) / (ceiling - base)));
+  const span = Math.max(3 * Math.max(.2, hot - cold), (hot - cold) / Math.max(1e-6, fraction));
+  const lo = Math.min(cold, hot - fraction * span);
+  return [lo, lo + span];
+}
+
+/** Turbo (Mikhailov 2019) with blue ambient and a bright red hot end. */
 export function turbo(t) {
-  t = Math.max(0, Math.min(1, t));
+  // Expand the warm colours so the upper third (a uniformly hot holder
+  // on the wide gradient scale) reads orange-red through bright red.
+  t = Math.max(.08, Math.min(1, t));
+  if (t > .45) t = t < .70 ? .45 + 1.6 * (t - .45) : .85 + .5 * (t - .70);
   const r = .13572138 + t * (4.6153926 + t * (-42.66032258 + t * (132.13108234 + t * (-152.94239396 + t * 59.28637943))));
   const g = .09140261 + t * (2.19418839 + t * (4.84296658 + t * (-14.18503333 + t * (4.27729857 + t * 2.82956604))));
   const b = .1066733 + t * (12.64194608 + t * (-60.58204836 + t * (110.36276771 + t * (-89.90310912 + t * 27.34824973))));
-  return [Math.max(0, Math.min(1, r)), Math.max(0, Math.min(1, g)), Math.max(0, Math.min(1, b))];
+  const a = Math.min(1, Math.max(0, (t - .83) / .12));
+  return [Math.max(0, Math.min(1, r + a * (.98 - r))),
+          Math.max(0, Math.min(1, g + a * (.135 - g))),
+          Math.max(0, Math.min(1, b + a * (.075 - b)))];
 }

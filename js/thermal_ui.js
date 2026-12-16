@@ -8,7 +8,7 @@
  * optic chosen in the Lighting Lab (its thermal_model and lift) through
  * getOpticsPreset(). Every number is an estimate from a 2D model.
  */
-import {buildThermalModel, steadyThermal, simulateThermalAsync, wallPlugEfficiency, turbo, NICHIA, RESOLUTIONS} from './thermal.js';
+import {buildThermalModel, steadyThermal, simulateThermalAsync, wallPlugEfficiency, turbo, thermalRange, NICHIA, RESOLUTIONS} from './thermal.js';
 import {FORMS, formById, FAN, WATER} from './holder.js';
 import {attachThermalView} from './thermal_view.js';
 
@@ -20,13 +20,13 @@ const fmtClock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padSta
 const tjClass = v => v >= NICHIA.tj_max ? 'is-bad' : v >= NICHIA.tj_rated ? 'is-warn' : 'is-ok';
 const tjColor = v => v >= NICHIA.tj_max ? '#ef4444' : v >= NICHIA.tj_rated ? '#f59e0b' : '#34d399';
 const turboCss = t => { const [r, g, b] = turbo(t); return `rgb(${Math.round(255 * r)},${Math.round(255 * g)},${Math.round(255 * b)})`; };
-const heatGradient = () => 'linear-gradient(90deg,' + Array.from({length: 11}, (_, i) => turboCss(i / 10)).join(',') + ')';
+const heatGradient = 'linear-gradient(90deg,' + Array.from({length: 41}, (_, i) => turboCss(i / 40)).join(',') + ')';
 
 export function createThermalController({getSceneView, getOpticsPreset, jumpCameraPreset, onDesignChange, onPowerChange}) {
   const $ = id => document.getElementById(id);
   const state = {
     band: 'uv', powerW: 20, ambientC: 25, cooling: 'passive', form: 'mono_xcut', res: 'standard',
-    scale: 'absolute', t: 0, playing: false, speed: 60, last: 0, raf: 0,
+    scale: 'absolute', t: 0, equilibrium: false, playing: false, speed: 60, last: 0, raf: 0,
     run: null, runKey: '', model: null, modelKey: '', view: null, compare: null, compareKey: '', compareToken: 0,
     simToken: 0, abort: null, active: false, drawer: 'run', collapsed: false, flow: true,
     solveMs: 0, lastPainted: -1,
@@ -128,7 +128,7 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
       state.run = null;
       state.t = 0;
       state.lastPainted = -1;
-      state.userPaused = false;          // a new design restarts the warm-up animation
+      state.userPaused = state.equilibrium;
       dom.solveState.textContent = 'solving…';
       renderKpis(); renderCoolingFacts();
       const t0 = performance.now();
@@ -138,7 +138,7 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
         opts.hint = steadyThermal(coarse, opts);
       }
       let lastPaint = 0;
-      if (state.active) setPlaying(true);
+      if (state.active) setPlaying(!state.equilibrium);
       simulateThermalAsync(model, opts, (p, run) => {
         if (token !== state.simToken) return;
         const first = !state.run;
@@ -188,10 +188,6 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
   const selectedRow = () => state.compare?.find(r => r.form.id === state.form) || null;
 
   /* ---------------- painting ---------------- */
-  function range(run) {
-    const hi = Math.max(run.ambientC + 10, Math.ceil(Math.max(run.steadyMax, ...run.tmax.slice(-1)) / 5) * 5);
-    return [Math.floor(run.ambientC / 5) * 5, hi];
-  }
   function paint(force = false) {
     const run = state.run;
     if (!run || !state.active) return;
@@ -199,40 +195,42 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     const t = Math.min(state.t, solvedT);
     if (!force && Math.abs(t - state.lastPainted) < .25) return;
     state.lastPainted = t;
-    const s = run.sample(t);
-    let [lo, hi] = range(run);
-    if (state.scale === 'gradient') {
-      let a = Infinity, b = -Infinity;
-      for (const n of run.model.solidIdx) { const v = s.field[n]; if (v < a) a = v; if (v > b) b = v; }
-      // Anchor the cold end. The same 3× span drives the legend, section and holder.
-      lo = a;
-      hi = lo + 3 * Math.max(.2, b - a);
-    }
+    const steady = state.equilibrium, s = steady ? run.steadyInfo : run.sample(t);
+    const [lo, hi] = thermalRange(run, s, state.scale);
     state.view?.setRange(lo, hi);
-    state.view?.update(s.field);
+    state.view?.update(s.field, s.tj);
+    $('btn-th-steady').setAttribute('aria-pressed', String(steady));
     dom.time.value = String(Math.round(state.t));
     dom.time.style.setProperty('--fill', (100 * state.t / 3600) + '%');
-    dom.clock.textContent = 't = ' + fmtClock(state.t) + (state.t > solvedT + 1 ? ' (solving)' : '');
+    dom.clock.textContent = steady ? 'Steady state' : 't = ' + fmtClock(t) + (state.t > solvedT + 1 ? ' (solving)' : '');
     const cls = v => v >= NICHIA.tj_max ? 'is-bad' : v >= NICHIA.tj_rated ? 'is-warn' : '';
     dom.tmax.textContent = s.tmax.toFixed(1) + ' °C';
     dom.tj.textContent = s.tj.toFixed(1) + ' °C';
     dom.tj.className = cls(s.tj);
+    const led = $('th-led-value'), holder = $('th-holder-value');
+    if (led && holder) {
+      led.textContent = dom.tj.textContent;
+      led.className = 'lab-kpi__val ' + tjClass(s.tj);
+      holder.textContent = dom.tmax.textContent;
+      $('th-led-label').textContent = steady ? 'Steady LED' : 'LED now';
+      $('th-holder-label').textContent = steady ? 'Steady holder' : 'Holder now';
+    }
     dom.steady.textContent = run.steadyTj.toFixed(1) + ' °C';
     dom.steady.className = cls(run.steadyTj);
-    dom.bar.style.background = heatGradient();
-    const dec = hi - lo < 10 ? 1 : 0;
+    dom.bar.style.background = heatGradient;
+    const dec = state.scale === 'gradient' || !Number.isInteger(lo) ? 1 : 0;
     dom.barLo.textContent = lo.toFixed(dec) + ' °C';
-    dom.barHi.textContent = hi.toFixed(dec) + ' °C';
-    dom.mapSub.textContent = `t ${fmtClock(t)}`;
+    dom.barHi.textContent = (state.scale === 'absolute' ? '≥' : '') + hi.toFixed(dec) + ' °C';
+    dom.mapSub.textContent = steady ? 'Steady state' : `t ${fmtClock(t)}`;
     drawSection(run, s, lo, hi);
-    drawChart(run, t, range(run)[0]);
+    drawChart(run, steady ? null : t, Math.floor(run.ambientC / 5) * 5);
     const st = run.steadyInfo, bad = st.tj >= NICHIA.tj_max, warn = !bad && st.tj >= NICHIA.tj_rated;
     dom.note.className = 'heat-note' + (bad ? ' is-bad' : '');
     dom.note.textContent = bad
-      ? `Exceeds 130 °C limit (${st.tj.toFixed(0)} °C)`
+      ? `Steady estimate ${st.tj.toFixed(0)} °C · at or above ${state.band === 'uv' ? 'UV limit' : 'reference'} (130 °C)`
       : warn
-        ? `Above 85 °C target · settles at ${st.tj.toFixed(0)} °C`
-        : `Safe · settles at ${st.tj.toFixed(0)} °C`;
+        ? `Steady estimate ${st.tj.toFixed(0)} °C · above 85 °C target`
+        : `Steady estimate ${st.tj.toFixed(0)} °C`;
   }
 
   /** Solved cross-section (both halves), with the slot, the LEDs and the hot spot. */
@@ -281,8 +279,9 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     }
     const tm = m.tm;
     for (const sgn of [1, -1]) {
-      ctx.fillStyle = state.band === 'nir' ? '#ff7765' : '#b69cff';
-      ctx.beginPath(); ctx.arc(px(sgn * tm.F1[0]), pz(tm.F1[1]), 2.4, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = turboCss((s.tj - lo) / (hi - lo));
+      ctx.beginPath(); ctx.arc(px(sgn * tm.F1[0]), pz(tm.F1[1]), 3.2, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#17171a'; ctx.lineWidth = .8; ctx.stroke();
     }
     const hi_ = hotAt % nx, hj = Math.floor(hotAt / nx), hy = y0 + (hi_ + .5) * res, hz = z0 + (hj + .5) * res;
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2;
@@ -338,11 +337,13 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     line(run.tsink, 'rgba(160,170,190,.75)', 1.2);
     line(run.tmax, '#f4f4f6', 1.4);
     line(run.tj, '#ff7a45', 1.8);
-    ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(sx(t), padT); ctx.lineTo(sx(t), H - padB); ctx.stroke();
-    const s = run.sample(t);
-    for (const [v, col] of [[s.tj, '#ff7a45'], [s.tmax, '#f4f4f6']]) {
-      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(sx(t), sy(v), 2.4, 0, Math.PI * 2); ctx.fill();
+    if (t !== null) {
+      ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(sx(t), padT); ctx.lineTo(sx(t), H - padB); ctx.stroke();
+      const s = run.sample(t);
+      for (const [v, col] of [[s.tj, '#ff7a45'], [s.tmax, '#f4f4f6']]) {
+        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(sx(t), sy(v), 2.4, 0, Math.PI * 2); ctx.fill();
+      }
     }
     const items = [['fins', 'rgba(160,170,190,.9)'], ['T max', '#f4f4f6'], ['Tj', '#ff7a45'], ...(run.water ? [['coolant', '#5aa9ff']] : [])];
     const totalW = items.reduce((sum, [label]) => sum + ctx.measureText(label).width + 10, 0) - 4;
@@ -363,8 +364,8 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     if (!run?.steadyInfo) { dom.kpis.innerHTML = '<span class="mono-muted">Solving this design…</span>'; return; }
     const st = run.steadyInfo, t95 = run.t95, idle = st.heatW < 1e-6;
     dom.kpis.innerHTML = `
-      <div class="lab-kpi"><span class="lab-kpi__lbl"><span class="simple-only">LED Temp</span><span class="adv-only">Steady T<sub>j</sub></span></span><strong class="lab-kpi__val ${tjClass(st.tj)}">${st.tj.toFixed(1)} °C</strong></div>
-      <div class="lab-kpi"><span class="lab-kpi__lbl">Holder max</span><strong class="lab-kpi__val">${st.tmax.toFixed(1)} °C</strong></div>
+      <div class="lab-kpi"><span id="th-led-label" class="lab-kpi__lbl">LED now</span><strong id="th-led-value" class="lab-kpi__val">–</strong></div>
+      <div class="lab-kpi"><span id="th-holder-label" class="lab-kpi__lbl">Holder now</span><strong id="th-holder-value" class="lab-kpi__val">–</strong></div>
       <div class="lab-kpi adv-only"><span class="lab-kpi__lbl">R junction→air</span><strong class="lab-kpi__val">${idle ? '—' : st.rJA.toFixed(2) + ' K/W'}</strong></div>
       <div class="lab-kpi adv-only"><span class="lab-kpi__lbl">95 % warm-up</span><strong class="lab-kpi__val">${idle ? 'Ambient' : t95 ? fmtClock(t95) + ' min' : run.done === false ? 'solving…' : '> 60 min'}</strong></div>`;
   }
@@ -378,17 +379,18 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     if (!rows) { el.innerHTML = '<span class="mono-muted">Solving…</span>'; return; }
     const pick = r => r.res[effectiveCooling(r.form)];
     const sorted = rows.slice().sort((a, b) => pick(a).tj - pick(b).tj);
-    const best = Math.max(...rows.map(r => 1 / pick(r).rSink));
+    const conductance = st => st.heatW > 1e-6 && st.rSink > 0 ? 1 / st.rSink : 0;
+    const best = Math.max(...rows.map(r => conductance(pick(r))));
     el.innerHTML = sorted.map(r => {
       const st = pick(r), active = r.form.id === state.form, c = effectiveCooling(r.form);
-      const pct = Math.max(3, 100 * (1 / st.rSink) / best);
-      const tag = r.form.glb ? '<span class="study-tag study-tag--cat">Drawn</span>'
-        : c === 'water' ? '<span class="study-tag study-tag--water">Water</span>'
-        : r.form.id === 'mono_xcut' ? '<span class="study-tag study-tag--win">Default</span>' : '';
+      const pct = best ? Math.max(3, 100 * conductance(st) / best) : 0;
+      const name = r.form.short.replace(/^Integrated /, '').replace('Water-cooled holder', 'Cold plate')
+        .replace('Drawn comb (per row)', 'Comb per row').replace(/^./, c => c.toUpperCase());
+      const tag = r.form.id === 'mono_xcut' ? '<span class="study-tag study-tag--win">Default</span>' : '';
       return `<button type="button" role="option" aria-selected="${active}" class="study-bar-row ${active ? 'is-active' : ''}"
           data-pick-form="${r.form.id}" style="--hs-col:${tjColor(st.tj)}" title="${escHtml(r.form.label)} · ${COOL_LABEL[c]} · R ${st.rSink.toFixed(2)} K/W">
         <span class="study-bar-top">
-          <span class="study-bar-title"><span class="study-bar-name">${escHtml(r.form.short)}</span>${tag}</span>
+          <span class="study-bar-title"><span class="study-bar-name">${escHtml(name)}</span>${tag}</span>
           <span class="study-bar-val ${tjClass(st.tj)}">${st.tj.toFixed(0)} °C <small>${COOL_LABEL[c]}</small></span>
         </span>
         <span class="study-bar-track"><span class="study-bar-fill" style="width:${pct.toFixed(1)}%"></span></span>
@@ -432,11 +434,11 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     if (!dom.facts) return;
     if (!row) { dom.facts.innerHTML = ''; return; }
     const c = effectiveCooling(row.form), st = row.res[c], m = row.model;
-    const G = 1 / st.rSink;
+    const G = st.heatW > 1e-6 && st.rSink > 0 ? 1 / st.rSink : 0;
     dom.facts.innerHTML = `
       <span>Selected · ${escHtml(row.form.short)} · ${COOL_LABEL[c]}</span><strong class="${tjClass(st.tj)}">${st.tj.toFixed(0)} °C</strong>
-      <span>Conductance per 100 g of aluminium</span><strong>${(G / (m.mass_kg * 1000) * 100).toFixed(2)} W/K</strong>
-      <span>Conductance per 100 cm³ of envelope</span><strong>${(G / m.volume_cm3 * 100).toFixed(2)} W/K</strong>
+      <span>Conductance per 100 g of aluminium</span><strong>${G ? (G / (m.mass_kg * 1000) * 100).toFixed(2) + ' W/K' : '—'}</strong>
+      <span>Conductance per 100 cm³ of envelope</span><strong>${G ? (G / m.volume_cm3 * 100).toFixed(2) + ' W/K' : '—'}</strong>
       ${state.band === 'uv' ? `<span>UV flux at steady T<sub>j</sub> (−0.28 %/K vs 25 °C)</span><strong>${(100 * -0.0028 * (st.tj - 25)).toFixed(0)} %</strong>`
         : '<span>NIR flux vs T<sub>j</sub></span><strong>no data</strong>'}`;
   }
@@ -541,6 +543,7 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
   }
   function setPlaying(on) {
     state.playing = Boolean(on) && state.active;
+    if (state.playing) state.equilibrium = false;
     dom.play.textContent = state.playing ? '❚❚ Pause' : '▶ Play';
     if (state.playing && state.t >= 3600) state.t = 0;
     if (state.playing && !state.raf) { state.last = 0; state.raf = requestAnimationFrame(heatLoop); }
@@ -575,9 +578,15 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
       refreshAll({design: false});
       ensureComparison();
     });
-    dom.time.addEventListener('input', () => { state.t = Number(dom.time.value); state.userPaused = true; setPlaying(false); paint(true); });
+    dom.time.addEventListener('input', () => { state.equilibrium = false; state.t = Number(dom.time.value); state.userPaused = true; setPlaying(false); paint(true); });
     dom.play.addEventListener('click', () => { state.userPaused = state.playing; setPlaying(!state.playing); });
-    $('btn-th-reset').addEventListener('click', () => { state.t = 0; paint(true); });
+    $('btn-th-reset').addEventListener('click', () => { state.equilibrium = false; state.t = 0; paint(true); });
+    $('btn-th-steady').addEventListener('click', () => {
+      state.equilibrium = !state.equilibrium;
+      state.userPaused = true;
+      setPlaying(false);
+      paint(true);
+    });
     for (const b of document.querySelectorAll('[data-th-speed]')) b.addEventListener('click', () => {
       state.speed = Number(b.dataset.thSpeed);
       for (const x of document.querySelectorAll('[data-th-speed]')) {
@@ -650,7 +659,7 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
       ensureComparison();
       renderCoolingFacts(); renderList();
       if (!state.run || state.runKey !== runKey()) resimulate(true);
-      else { paint(true); setPlaying(true); }
+      else { paint(true); setPlaying(!state.userPaused && state.t < 3600); }
       setTimeout(() => { drawCompare(); paint(true); }, 260);
     },
     onLeave() {

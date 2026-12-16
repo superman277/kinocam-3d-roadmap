@@ -294,7 +294,6 @@ const appState = {
 const DRAWER_TITLES = {
   rig: 'Rig',
   motion: 'Motion',
-  metrics: 'Data',
   target: 'Test target',
   dims: 'Dimensions',
   render: 'Cycles',
@@ -327,7 +326,6 @@ const dom = {
   drawerPanes: {
     rig: $('drawer-rig'),
     motion: $('drawer-motion'),
-    metrics: $('drawer-metrics'),
     target: $('drawer-target'),
     dims: $('drawer-dims'),
     render: $('drawer-render'),
@@ -606,7 +604,7 @@ const pcScreen = createPcScreen({
   getTarget: () => targetLib.get(targetState.id),
   getSpatialPx: () => targetState.spatialPx,
 });
-// Suggested aluminium mounting frame: off by default (the mechanical design is open).
+// The example mounting frame shares its visibility across all views.
 $('chk-frame')?.addEventListener('change', e => {
   appState.sceneView?.setFrameVisible?.(e.target.checked);
   dimsCtrl?.refresh?.();
@@ -685,7 +683,7 @@ async function exportReport(kind) {
       `Holder: ${des?.form?.label || ''}, cooling ${des?.cooling || ''}. Optic: ${ledOpticsCtrl.getPreset()?.label || ''}.`,
       `Flour reference for the optical study is a 3 mm layer with 5 mm peak-to-valley relief (0.5 to 5.5 mm above the belt). The displayed relief is ${(view.getFlourPV?.() ?? 5).toFixed(1)} mm. Nominal minimum clearances above the mean are 3.5 mm for mirrors and 7.5 mm for glass.`,
       'NIR LEDs: no datasheet yet. Assumed 26 × 980 nm LEDs in the NVSU233B footprint and emission pattern, 42 % wall-plug efficiency (8.4 W optical at 20 W).',
-      `Excitation filter model: ${filterLabel()}; dielectric coatings shift blue with angle (effective index 1.85), coloured glass does not; LED 365 nm / 9 nm FWHM; transmission integrated per traced ray at its angle of incidence.`,
+      `UV excitation model uses ${filterLabel()}. The 365 nm LED spectrum (9 nm FWHM) is integrated at each recorded incidence angle. Coating shift assumes an effective index of 1.85. Visible leakage needs measurement.`,
       'Light and heat use the same drive power per head (set in the Thermal tab) and the same wall-plug efficiency; 0 W gives no light and no heat.',
       'Thermal model: 2D cross-section (uniform along the line), natural convection by channel correlations, generic 30 mm fan curve, generic 120 mm radiator (0.11 K/W).',
       `Two dedicated USB 3.0 controllers. Belt across-line pitch ${(1000*m.dx_mm).toFixed(2)} µm; confirm timing and sustained USB rates in testing.`,
@@ -1593,7 +1591,7 @@ async function triggerCyclesRender() {
     belt_mm: snap.belt_mm,
     flour_pv_mm: appState.sceneView?.getFlourPV?.() ?? Number($('flour-sigma').value),
     belt_cutaway: appState.sceneView?.isBeltCutaway?.() ?? false,
-    show_frame: appState.sceneView?.isFrameVisible?.() ?? false,
+    show_frame: appState.sceneView?.isFrameVisible?.() ?? $('chk-frame').checked,
     dy_mm: m.dy_mm,
     active_uv_nm: snap.active_uv_nm,
     ...ledExtras,

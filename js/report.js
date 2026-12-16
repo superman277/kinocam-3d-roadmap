@@ -273,9 +273,9 @@ export function buildReport(ctx) {
       r.valley == null ? '–' : fmt(r.valley) + ' / ' + fmt(r.crest), (100 * r.eta).toFixed(0) + ' %', (100 * r.U).toFixed(0) + ' %', fmt(r.meanAtBelt), r.clearance?.toFixed(2) ?? '–']),
     [24, 7, 9, 13, 15, 7, 7, 10, 10]);
   if (fl?.on && ctx.filterT) {
-    d.text(`Excitation filter fitted: ${fl.label}, as a cover window on the UV LEDs. Selected optic: ${(100 * ctx.filterT.normal).toFixed(0)} % at normal incidence, ` +
-      `${(100 * ctx.filterT.led).toFixed(0)} % of the line power on the LEDs, ${(100 * ctx.filterT.exit).toFixed(0)} % as an exit window. ` +
-      'Each traced ray is weighted at its own angle of incidence (an interference coating shifts blue when tilted). The NIR head has no excitation filter.', {size: 8.6});
+    d.text(`UV excitation uses ${fl.label} on the LED rows. Mean transmission is ${(100 * ctx.filterT.normal).toFixed(0)}% at normal incidence. ` +
+      `The selected optic retains ${(100 * ctx.filterT.led).toFixed(0)}% of its unfiltered line power with the LED cover, or ${(100 * ctx.filterT.exit).toFixed(0)}% with an exit window instead. ` +
+      'These estimates use the incidence angle of each sampled line ray. The NIR head has no excitation filter.', {size: 8.6});
   } else d.text('Excitation filter: not fitted in this case (the line powers above are unfiltered).', {size: 8.6});
   d.heading('3. Thermal (steady state, 2D model, 0.5 mm cells)');
   const th = ctx.thermal;

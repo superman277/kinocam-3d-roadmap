@@ -46,15 +46,19 @@ export function attachThermalView(view, channel, model, liftMm = 0) {
     texel: {value: new T.Vector2(1 / nx, 1 / nz)},
     lift: {value: liftMm},
   };
-  const material = new T.MeshStandardMaterial({roughness: .46, metalness: .08, envMapIntensity: .55});
+  // Match the section legend without exposure, ACES, or coloured studio reflections.
+  const junction = new T.MeshBasicMaterial({toneMapped: false});
+  junction.name = 'LED junction temperature';
+  const material = new T.MeshBasicMaterial({toneMapped: false});
   material.name = 'Thermal map';
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform mat4 toBar;\nuniform float lift;\nvarying vec2 vSection;')
+      .replace('#include <common>', '#include <common>\nuniform mat4 toBar;\nuniform float lift;\nvarying vec2 vSection;\nvarying vec3 vViewPoint;')
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+        vViewPoint = mvPosition.xyz;
         vec4 barP = toBar * modelMatrix * vec4(transformed, 1.);
-        vSection = vec2(abs(barP.y), barP.z) * 1000. + vec2(0., lift);`);
+        vSection = barP.yz * 1000. + vec2(0., lift);`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform sampler2D fieldMap;
@@ -62,6 +66,7 @@ export function attachThermalView(view, channel, model, liftMm = 0) {
         uniform vec4 grid;
         uniform vec2 texel;
         varying vec2 vSection;
+        varying vec3 vViewPoint;
         // Cubic B-spline from four bilinear taps (Sigg & Hadwiger).
         float cubicField(vec2 uv){
           vec2 st = uv / texel - .5;
@@ -77,11 +82,13 @@ export function attachThermalView(view, channel, model, liftMm = 0) {
                + g1.y * (g0.x * texture2D(fieldMap, vec2(h0.x, h1.y)).r + g1.x * texture2D(fieldMap, h1).r);
         }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        vec2 suv = clamp((vSection - grid.xy) / grid.zw, texel * .5, 1. - texel * .5);
+        vec2 section = vec2(abs(vSection.x), vSection.y);
+        vec2 suv = clamp((section - grid.xy) / grid.zw, texel * .5, 1. - texel * .5);
         vec3 heatCol = texture2D(lut, vec2(clamp(cubicField(suv), 0., 1.), .5)).rgb;
-        diffuseColor.rgb = heatCol;`)
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        totalEmissiveRadiance += heatCol * .42;`);
+        // Use neutral illumination, so shading reveals fin depth without changing hue.
+        vec3 face = normalize(cross(dFdx(vViewPoint), dFdy(vViewPoint)));
+        float key = max(0., dot(face, normalize(vec3(-.65, .9, .7))));
+        diffuseColor.rgb = heatCol * (.36 + .64 * key);`);
   };
   const ghost = new T.MeshStandardMaterial({color: 0x2a2d35, roughness: .6, metalness: .2, transparent: true,
     opacity: .28, depthWrite: false});
@@ -90,6 +97,11 @@ export function attachThermalView(view, channel, model, liftMm = 0) {
   bar.traverse(o => {
     if (!o.isMesh || !shown(o)) return;
     const names = [o.name, o.parent?.name, ...[o.material].flat().map(x => x?.name)].join(' ');
+    if (/emitter|die_core|led_die/i.test(names)) {
+      targets.push([o, o.material]);
+      o.material = junction;
+      return;
+    }
     if (!HOT.test(names) || COLD.test(names)) {
       // Moving parts and see-through items keep their own material.
       if (/fan|hood|airflow|coolant|hose|bend|fitting|collet/i.test(names)) return;
@@ -105,8 +117,9 @@ export function attachThermalView(view, channel, model, liftMm = 0) {
     meshCount: targets.length,
     setRange(lo, hi) { range = [lo, Math.max(lo + .2, hi)]; },
     /** values: Float32Array over the model grid (deg C). */
-    update(values) {
+    update(values, tj) {
       const [lo, hi] = range, k = 255 / (hi - lo);
+      junction.color.setRGB(...turbo((tj - lo) / (hi - lo)), T.SRGBColorSpace);
       for (let n = 0; n < N; n++) {
         const m = nearest[n];
         const v = m >= 0 ? values[m] : lo;
@@ -119,7 +132,7 @@ export function attachThermalView(view, channel, model, liftMm = 0) {
     detach() {
       for (const [o, mat] of targets) o.material = mat;
       for (const [o, mat] of dimmed) o.material = mat;
-      material.dispose(); ghost.dispose(); field.dispose();
+      material.dispose(); junction.dispose(); ghost.dispose(); field.dispose();
       view.invalidate?.();
     },
   };

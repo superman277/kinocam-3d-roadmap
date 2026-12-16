@@ -181,14 +181,6 @@
               <span>Motion</span>
             </button>
 
-            <button class="rail-btn" type="button" data-drawer="metrics" title="Live Scan Readouts" aria-pressed="false">
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
-                <rect x="3" y="4" width="14" height="12" rx="1.5"/>
-                <path d="M6 12l2.5-3 2.5 2 3-4"/>
-              </svg>
-              <span>Data</span>
-            </button>
-
             <button class="rail-btn" type="button" data-drawer="target" title="Test target on the belt and true image resolution" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
                 <rect x="3" y="3" width="14" height="14" rx="1"/>
@@ -274,7 +266,7 @@
                   <div class="ctrl__row frame-row">
                     <span class="ctrl__label" title="Optional example mounting frame around cameras and LED heads">Suggested mounting frame</span>
                     <label class="adv-toggle adv-toggle--compact">
-                      <input id="chk-frame" type="checkbox" aria-label="Suggested mounting frame">
+                      <input id="chk-frame" type="checkbox" checked aria-label="Suggested mounting frame">
                       <span class="adv-toggle__track"></span>
                     </label>
                   </div>
@@ -424,12 +416,8 @@
                   </div>
                 </div>
               </details>
-            </div>
 
-            <!-- DRAWER 3: METRICS / DATA -->
-            <div id="drawer-metrics" class="drawer-pane" hidden>
-              <!-- Clean Client Summary (Always Visible) -->
-              <details class="fold" open>
+              <details class="fold">
                 <summary class="fold__head"><span>Scan Summary</span></summary>
                 <div class="fold__body">
                   <div class="kpi-line">
@@ -448,7 +436,7 @@
               </details>
 
               <!-- Optical Engineering Metrology (Advanced Only) -->
-              <details class="fold adv-only" open>
+              <details class="fold adv-only">
                 <summary class="fold__head"><span>Optical Metrology</span></summary>
                 <div class="fold__body">
                   <div class="metro-row">
@@ -504,7 +492,6 @@
               </details>
             </div>
 
-            <!-- DRAWER 4: BLENDER CYCLES RAY TRACING (ADVANCED ONLY) -->
             <!-- DRAWER: TEST TARGET -->
             <div id="drawer-target" class="drawer-pane" hidden>
               <details class="fold" open>
@@ -751,13 +738,6 @@
               </svg>
               <span>Dims</span>
             </button>
-            <button class="rail-btn adv-only" type="button" data-lab-drawer="data" title="Profiles, heatsink sizing and catalog parts" aria-pressed="false">
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
-                <rect x="3" y="4" width="14" height="12" rx="1.5"/>
-                <path d="M6 12l2.5-3 2.5 2 3-4"/>
-              </svg>
-              <span>Data</span>
-            </button>
           </div>
           <div class="leica-rail__bottom">
             <button id="btn-lab-rail-collapse" class="rail-btn" type="button" title="Toggle control drawer">
@@ -801,20 +781,20 @@
               <details class="fold adv-only" open>
                 <summary class="fold__head"><span>Excitation filter</span></summary>
                 <div class="fold__body">
-                  <div class="ctrl__row">
+                  <div id="filter-switch" class="ctrl__row">
                     <span class="ctrl__label" title="Cover window on each UV LED row cutting visible leakage">Excitation filter on the LEDs</span>
                     <label class="adv-toggle adv-toggle--compact">
                       <input id="chk-exc-filter" type="checkbox" checked aria-label="Excitation filter on the LEDs">
                       <span class="adv-toggle__track"></span>
                     </label>
                   </div>
-                  <div class="filter-spec">
+                  <div id="filter-parameters" class="filter-spec">
                     <select id="filter-type" class="sel sel--sm" aria-label="Filter type">
                       <option value="bandpass" selected>Dielectric band-pass</option>
                       <option value="shortpass">Dielectric short-pass</option>
-                      <option value="glass">Coloured glass (UG-type)</option>
+                      <option value="glass">SCHOTT UG11 · 1 mm glass</option>
                     </select>
-                    <label title="Datasheet transmission at 365 nm, normal incidence">T at 0° <input id="filter-t0" class="num-input" type="number" min="1" max="100" step="1" value="80"> %</label>
+                    <label data-filter-only="bandpass shortpass" title="Peak in-band transmission at normal incidence">Peak T at 0° <input id="filter-t0" class="num-input" type="number" min="1" max="100" step="1" value="80"> %</label>
                     <label data-filter-only="bandpass" title="Band centred on 365 nm">FWHM <input id="filter-fwhm" class="num-input" type="number" min="5" max="120" step="1" value="40"> nm</label>
                     <label data-filter-only="shortpass" title="Short-pass edge at normal incidence" hidden>Edge <input id="filter-edge" class="num-input" type="number" min="375" max="450" step="1" value="405"> nm</label>
                   </div>
@@ -870,52 +850,6 @@
               <div id="lab-dims" class="dims-panel"></div>
             </div>
 
-            <!-- LAB DRAWER 4: DATA (ADVANCED) -->
-            <div id="lab-drawer-data" class="drawer-pane adv-only" hidden>
-              <details class="fold" open>
-                <summary class="fold__head"><span>Irradiance profiles</span></summary>
-                <div class="fold__body stack-sm">
-                  <div class="sub-cap">Along-line (X)</div>
-                  <svg id="study-along-svg" class="profile-svg" role="img" aria-label="Along-line irradiance profile"></svg>
-                  <div class="sub-cap">Across-line (Y)</div>
-                  <svg id="study-across-svg" class="profile-svg" role="img" aria-label="Across-line irradiance profile"></svg>
-                </div>
-              </details>
-              <details class="fold">
-                <summary class="fold__head"><span>Heatsink sizing study</span><span class="mono-muted">reference</span></summary>
-                <div class="fold__body">
-                  <div class="tbl-wrap">
-                    <table class="leica-tbl">
-                      <thead><tr><th>Cooling</th><th>Board</th><th class="num">R<sub>sa</sub></th><th class="num">T<sub>j</sub></th><th class="num">Flux</th><th class="num">Mass</th></tr></thead>
-                      <tbody id="study-thermal-tbody"></tbody>
-                    </table>
-                  </div>
-                </div>
-              </details>
-              <details class="fold">
-                <summary class="fold__head"><span>Catalog optics &amp; pricing</span></summary>
-                <div class="fold__body">
-                  <div class="tbl-wrap">
-                    <table class="leica-tbl">
-                      <thead><tr><th>Part</th><th>Spec</th><th class="num">Price</th></tr></thead>
-                      <tbody id="study-catalog-tbody"></tbody>
-                    </table>
-                  </div>
-                </div>
-              </details>
-              <details class="fold">
-                <summary class="fold__head"><span>Camera clearance &amp; sensitivity</span><span class="mono-muted">reference</span></summary>
-                <div class="fold__body stack-sm">
-                  <div id="study-keepout-box" class="ko-box"></div>
-                  <div class="tbl-wrap">
-                    <table class="leica-tbl">
-                      <thead><tr><th>Design</th><th>Case</th><th class="num">Power</th><th class="num">η</th><th class="num">Unif.</th></tr></thead>
-                      <tbody id="study-sens-tbody"></tbody>
-                    </table>
-                  </div>
-                </div>
-              </details>
-            </div>
           </div>
         </aside>
 
@@ -1037,6 +971,7 @@
                   <div class="inline-pair heat-transport">
                     <button id="btn-th-play" class="btn-outline btn-xs" type="button">▶ Play</button>
                     <button id="btn-th-reset" class="btn-outline btn-xs" type="button" title="Back to switch-on (t = 0)">⟲ t = 0</button>
+                    <button id="btn-th-steady" class="btn-outline btn-xs" type="button" aria-pressed="false" title="Show the predicted equilibrium temperatures">Steady</button>
                     <div class="seg" role="group" aria-label="Playback speed">
                       <button class="seg__btn" type="button" data-th-speed="15" aria-pressed="false">×15</button>
                       <button class="seg__btn is-active" type="button" data-th-speed="60" aria-pressed="true">×60</button>
@@ -1061,7 +996,7 @@
                 </div>
               </details>
               <div class="ctrl__row heat-scale-row adv-only">
-                <span class="ctrl__label" title="Gradient starts at the coolest solid and spans three times the current temperature spread.">Colour scale</span>
+                <span class="ctrl__label" title="Absolute saturates at 130 °C. Gradient spans at least three times the current spread and follows the hottest point.">Colour scale</span>
                 <div class="seg" role="group" aria-label="Colour scale">
                   <button class="seg__btn is-active" type="button" data-th-scale="absolute" aria-pressed="true">Absolute</button>
                   <button class="seg__btn" type="button" data-th-scale="gradient" aria-pressed="false">Gradient</button>
@@ -1148,7 +1083,7 @@
                 <div class="heat-bar-row">
                   <span id="th-bar-lo" class="mono-muted">25 °C</span>
                   <span id="th-bar" class="legend-bar heat-bar"></span>
-                  <span id="th-bar-hi" class="mono-muted">80 °C</span>
+                  <span id="th-bar-hi" class="mono-muted">≥130 °C</span>
                 </div>
                 <canvas id="th-section" class="th-section" aria-label="Solved cross-section of the head"></canvas>
                 <canvas id="th-chart" class="heat-chart" aria-label="Temperature against time"></canvas>

@@ -6,20 +6,20 @@
  * fluorescence the VIS camera sees. Three kinds can be compared:
  *  - dielectric band-pass (default: 365 nm centre, 40 nm FWHM, 80 % at 0 deg),
  *  - dielectric short-pass (edge 405 nm at 0 deg),
- *  - absorptive coloured glass (UG-type), no band shift with angle.
+ *  - uncoated 1 mm SCHOTT UG11 optical glass.
  * An interference coating shifts its spectrum to shorter wavelengths with the
  * angle of incidence (AOI): lambda(theta) = lambda0 * sqrt(1 - (sin theta / n_eff)^2).
  * The LED (NVSU233B, 365 nm, ~9 nm FWHM) is Lambertian, so a filter right on
  * the LEDs sees every angle up to 90 deg. Transmission per ray integrates the
- * LED spectrum through the filter at that ray's own AOI. The value entered
- * as "T at 0 deg" is the datasheet transmission at 365 nm, normal incidence.
+ * LED spectrum through the filter at that ray's own AOI. Dielectric t0
+ * specifies on-axis peak transmission. No coating blocking OD is assumed.
  */
 export const FILTER_TYPES = Object.freeze({
   bandpass: 'Dielectric band-pass',
   shortpass: 'Dielectric short-pass',
-  glass: 'Coloured glass (absorptive, UG-type)',
+  glass: 'UG11 glass · 1 mm',
 });
-const DEFAULT_SPEC = Object.freeze({type: 'bandpass', t0: .80, cwl: 365, fwhm: 40, spEdge: 405, edge: 1.6, nEff: 1.85, glassN: 1.52});
+const DEFAULT_SPEC = Object.freeze({type: 'bandpass', t0: .80, cwl: 365, fwhm: 40, spEdge: 405, edge: 1.6, nEff: 1.85});
 export const NIR_LONGPASS = Object.freeze({
   edge: 700, label: '700 nm long-pass in front of the NIR objective (M27 × 0.5 filter thread)',
 });
@@ -29,7 +29,7 @@ let spec = {...DEFAULT_SPEC};
 const tables = new Map();
 
 export const getFilterSpec = () => ({...spec});
-export const specKey = (s = spec) => [s.type, s.t0, s.cwl, s.fwhm, s.spEdge, s.nEff].join('|');
+export const specKey = (s = spec) => [s.type, s.t0, s.cwl, s.fwhm, s.spEdge, s.nEff, s.edge].join('|');
 /** Change the filter (partial spec); returns the new spec. */
 export function setFilterSpec(patch = {}) {
   const next = {...spec, ...patch};
@@ -42,24 +42,38 @@ export function setFilterSpec(patch = {}) {
   return getFilterSpec();
 }
 export function filterLabel(s = spec) {
-  const t = `${Math.round(100 * s.t0)} % at 365 nm, 0°`;
+  const t = `${Math.round(100 * s.t0)} % peak at 0°`;
   if (s.type === 'shortpass') return `${s.spEdge} nm short-pass, dielectric · ${t}`;
-  if (s.type === 'glass') return `UG-type coloured glass, absorptive · ${t}`;
+  if (s.type === 'glass') return 'SCHOTT UG11, 1 mm uncoated, estimated from internal transmission and Fresnel losses';
   return `${s.cwl} nm band-pass, ${s.fwhm} nm FWHM, dielectric · ${t}`;
 }
 
-/** Shape of the filter at wavelength l (nm) for AOI theta (rad), before scaling to t0. */
+// SCHOTT UG11 data sheet, p. 2, reference internal transmittance for 1 mm.
+// https://media.schott.com/api/public/content/84cc6e733284498b8fd901559a6f883b?v=3b93aa4e
+// Tabulated every 10 nm. 420–500 nm entries are upper bounds. The index
+// at 365 nm is used across this narrow LED band for uncoated faces in air.
+const ug11 = [.921, .906, .866, .756, .482, .120, .003999, .00001047, .00001];
+export function glassTransmission(nm, theta = 0) {
+  if (!(nm >= 340 && nm <= 500)) throw new RangeError('UG11 reference covers 340–500 nm');
+  const x = Math.min(ug11.length - 1, (nm - 340) / 10), i = Math.floor(x);
+  const a = ug11[i], b = ug11[Math.min(i + 1, ug11.length - 1)];
+  // Linear interpolation in optical density, then Beer-Lambert along the refracted path.
+  const n = 1.585, ci = Math.max(0, Math.cos(Math.min(Math.PI / 2, Math.abs(theta))));
+  const ct = Math.sqrt(1 - (1 - ci * ci) / (n * n));
+  const bulk = Math.exp((Math.log(a) + (x - i) * Math.log(b / a)) / ct);
+  const rs = ((ci - n * ct) / (ci + n * ct)) ** 2;
+  const rp = ((ct - n * ci) / (ct + n * ci)) ** 2;
+  // First pass only, two parallel interfaces, unpolarised incident light.
+  return bulk * ((1 - rs) ** 2 + (1 - rp) ** 2) / 2;
+}
+
 function shape(l, theta, s) {
-  if (s.type === 'glass') {
-    // Absorptive: no shift. Longer path in the glass at an angle (Beer-Lambert).
-    const sg = Math.sin(Math.min(Math.PI / 2, Math.abs(theta))) / s.glassN;
-    return Math.pow(s.t0, 1 / Math.sqrt(1 - sg * sg) - 1);   // relative to 0 deg
-  }
+  if (s.type === 'glass') return glassTransmission(l, theta);
   const si = Math.sin(Math.min(Math.PI / 2, Math.abs(theta))) / s.nEff;
   const k = Math.sqrt(1 - si * si);                            // blue shift factor
-  if (s.type === 'shortpass') return 1 / (1 + Math.exp((l - s.spEdge * k) / s.edge));
+  if (s.type === 'shortpass') return s.t0 / (1 + Math.exp((l - s.spEdge * k) / s.edge));
   const lo = (s.cwl - s.fwhm / 2) * k, hi = (s.cwl + s.fwhm / 2) * k;
-  return 1 / ((1 + Math.exp(-(l - lo) / s.edge)) * (1 + Math.exp(-(hi - l) / s.edge)));
+  return s.t0 / ((1 + Math.exp(-(l - lo) / s.edge)) * (1 + Math.exp(-(hi - l) / s.edge)));
 }
 function ledAverage(theta, s) {
   const sig = LED.fwhm / 2.3548;
@@ -70,14 +84,17 @@ function ledAverage(theta, s) {
   }
   return num / den;
 }
-/** Transmission of the LED spectrum at AOI theta (rad); exactly t0 at 0 deg. */
+/** Transmission averaged over the 365 nm LED, including finite bandwidth. */
 export function filterT(theta, s = spec) {
-  return Math.min(1, s.t0 * ledAverage(theta, s) / Math.max(1e-9, ledAverage(0, s)));
+  return Math.max(0, Math.min(1, ledAverage(theta, s)));
 }
 /** Tabulated for speed (0..90 deg, 0.5 deg steps), one table per spec. */
 function tableFor(s = spec) {
   const key = specKey(s);
-  if (!tables.has(key)) tables.set(key, Float32Array.from({length: 181}, (_, i) => filterT(i * .5 * Math.PI / 180, s)));
+  if (!tables.has(key)) {
+    if (tables.size >= 24) tables.delete(tables.keys().next().value);
+    tables.set(key, Float32Array.from({length: 181}, (_, i) => filterT(i * .5 * Math.PI / 180, s)));
+  }
   return tables.get(key);
 }
 export const bandpassTable = (deg, s = spec) => tableFor(s)[Math.max(0, Math.min(180, Math.round(Math.abs(deg) * 2)))];
@@ -97,23 +114,24 @@ export function acceptanceDeg(s = spec) {
  * the vertical.
  */
 export function rayTransmission(placement, tm, s = spec) {
-  const [ay, az] = tm.a;                   // row A axis (Y, Z), row B is mirrored in Y
   const table = tableFor(s);
-  return path => {
-    if (path.length < 6) return 1;
-    let dx, dy, dz, ny, nz;
-    if (placement === 'exit') {
-      const n = path.length;
-      dx = path[n - 3] - path[n - 6]; dy = path[n - 2] - path[n - 5]; dz = path[n - 1] - path[n - 4];
-      ny = 0; nz = -1;
-    } else {
-      dx = path[3] - path[0]; dy = path[4] - path[1]; dz = path[5] - path[2];
-      ny = path[1] >= 0 ? ay : -ay; nz = az;
-    }
-    const len = Math.hypot(dx, dy, dz) || 1;
-    const c = (dy * ny + dz * nz) / len;
-    return table[Math.max(0, Math.min(180, Math.round(Math.acos(Math.max(-1, Math.min(1, c))) * 360 / Math.PI)))];
-  };
+  return path => path.length < 6 ? 1 : table[Math.round(2 * incidenceDeg(path, placement, tm))];
+}
+
+export function incidenceDeg(path, placement, tm) {
+  const [ay, az] = tm.a;
+  let dx, dy, dz, ny, nz;
+  if (placement === 'exit') {
+    const n = path.length;
+    dx = path[n - 3] - path[n - 6]; dy = path[n - 2] - path[n - 5]; dz = path[n - 1] - path[n - 4];
+    ny = 0; nz = -1;
+  } else {
+    dx = path[3] - path[0]; dy = path[4] - path[1]; dz = path[5] - path[2];
+    ny = path[1] >= 0 ? ay : -ay; nz = az;
+  }
+  const len = Math.hypot(dx, dy, dz) || 1;
+  const c = (dy * ny + dz * nz) / len;
+  return Math.acos(Math.max(0, Math.min(1, c))) * 180 / Math.PI;
 }
 
 /** Mean transmission over a set of paths (the line hits) for a placement. */
@@ -124,7 +142,7 @@ export function meanTransmission(paths, placement, tm, s = spec) {
   return paths.length ? sum / paths.length : 1;
 }
 
-/** The three filter kinds, same t0, for a side-by-side comparison. */
+/** Both coatings use the given peak. UG11 uses its own measured spectral data. */
 export function alternatives(s = spec) {
   return [{...s, type: 'bandpass'}, {...s, type: 'shortpass'}, {...s, type: 'glass'}];
 }
