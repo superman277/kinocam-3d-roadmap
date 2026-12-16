@@ -11,7 +11,7 @@ export const DISCLAIMER = 'ESTIMATES ONLY - not final or verified values. Every 
 /* ------------------------------------------------------------------ */
 /* Text helpers                                                        */
 /* ------------------------------------------------------------------ */
-const WIN = {'•': 0x95, '°': 0xB0, 'µ': 0xB5, '×': 0xD7, '±': 0xB1, '²': 0xB2, '³': 0xB3, '·': 0xB7, '–': 0x96, '—': 0x97, '’': 0x92, '‘': 0x91,
+const WIN = {'−': 0x2D, '•': 0x95, '°': 0xB0, 'µ': 0xB5, '×': 0xD7, '±': 0xB1, '²': 0xB2, '³': 0xB3, '·': 0xB7, '–': 0x96, '—': 0x97, '’': 0x92, '‘': 0x91,
   '“': 0x93, '”': 0x94, 'é': 0xE9, 'è': 0xE8, 'à': 0xE0, 'ç': 0xE7, 'ü': 0xFC, 'ö': 0xF6, 'ä': 0xE4, 'É': 0xC9, '€': 0x80, 'Ø': 0xD8, 'ø': 0xF8};
 const ASCII = {'→': '->', '←': '<-', 'Δ': 'd', '≥': '>=', '≤': '<=', '≈': '~', '…': '...', '◂': '<', '↗': '', '⟲': '', '✕': 'x', 'η': 'eta', 'θ': 'theta', ' ': ' '};
 function winAnsi(text) {
@@ -220,8 +220,8 @@ const note = arr => Object.assign(arr, {note: true});
 /* ------------------------------------------------------------------ */
 /* Report content                                                      */
 /* ------------------------------------------------------------------ */
-function opticsRows(data, choice, beltMm) {
-  const is40 = beltMm <= 45, rows = [];
+function opticsRows(data, choice, beltMm, filterFor = null) {
+  const is40 = beltMm <= 45, rows = [], w = is40 ? '40' : '50';
   for (const p of data.presets) {
     if (p.camera_view !== 'clear') continue;
     const g = p.geometry || {};
@@ -229,8 +229,10 @@ function opticsRows(data, choice, beltMm) {
       const m = band === 'nir' ? (is40 ? p.metrics_nir_40mm : p.metrics_nir_50mm) : (is40 ? p.metrics_uv_40mm : p.metrics_uv_50mm);
       if (!m) continue;
       const scale = band === 'nir' ? (choice?.scale_nir ?? 1) : (choice?.scale_uv ?? 1);
+      const hs = p['height_' + band], T = band === 'uv' && filterFor ? filterFor(p.id) : null;
       rows.push({design: p.short, id: p.id, band: band.toUpperCase(), P: m.P_target_W * scale, eta: m.eta, U: m.U_minmax, Emean: m.E_mean_W_cm2 * scale,
-        Epeak: m.E_peak_W_cm2 * scale, lift: g.mount_lift_mm ?? 0, clearance: g.clearance_mm, camMargin: g.keepout?.min_margin_to_16mm_f4_cone_mm});
+        Epeak: m.E_peak_W_cm2 * scale, lift: g.mount_lift_mm ?? 0, clearance: g.clearance_mm, camMargin: g.keepout?.min_margin_to_16mm_f4_cone_mm,
+        valley: hs ? hs.valley[w] * scale : null, crest: hs ? hs.crest[w] * scale : null, T, after: T != null ? m.P_target_W * scale * T : null});
     }
   }
   return rows;
@@ -243,32 +245,40 @@ function opticsRows(data, choice, beltMm) {
  */
 export function buildReport(ctx) {
   const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
-  const optics = opticsRows(ctx.data, ctx.choice, ctx.beltMm);
+  const fl = ctx.filter;      // {on, label, band} | null
+  const optics = opticsRows(ctx.data, ctx.choice, ctx.beltMm, fl?.on ? ctx.filterFor : null);
   const m = ctx.metrics, pc = ctx.pc;
+  const caseLine = `Operating point: ${ctx.powerW} W per LED head (light and heat) · excitation filter ${fl?.on ? 'ON (' + fl.label + ')' : 'off'} · ` +
+    `belt ${ctx.beltMm} mm · camera height ${m.height_mm} mm · Lab view ${(fl?.band || 'uv').toUpperCase()}`;
   /* ---------- PDF ---------- */
   const d = new PdfDoc();
   d.text('KinoCam 3D roadmap', {size: 20, bold: true});
-  d.text(`Estimate report · ${stamp} · belt ${ctx.beltMm} mm · camera height ${m.height_mm} mm · ${ctx.powerW} W per LED head`, {size: 9.5, color: '0.35 g'});
+  d.text(`Estimate report · ${stamp}`, {size: 9.5, color: '0.35 g'});
+  d.text(caseLine, {size: 9, bold: true});
   d.y -= 6;
   d.box(DISCLAIMER);
   for (const s of ctx.snapshots || []) d.image(s.url, s.caption, s.maxH || 250);
   d.heading('1. Dimensions (mm)');
   d.table(['Tab', 'Group', 'Dimension', 'Value', 'Unit'], ctx.dims, [12, 22, 46, 12, 7]);
   d.heading('2. Optics and flux (UV 365 nm / NIR 980 nm, in the ' + ctx.beltMm + ' × 4 mm line)');
-  d.text(`Power per head: ${ctx.powerW} W electrical (Nichia NVSU233B, 26 LEDs). NIR source assumed: 26 × 980 nm LEDs in the same 3.5 mm package, 42 % wall-plug efficiency (no datasheet yet). ` +
+  d.text(`Power per head: ${ctx.powerW} W electrical (Nichia NVSU233B, 26 LEDs): ${(ctx.choice?.uv_flux_W ?? 0).toFixed(2)} W UV emitted. NIR source assumed: 26 × 980 nm LEDs in the same 3.5 mm package, 42 % wall-plug efficiency, ${(ctx.choice?.nir_flux_W ?? 0).toFixed(2)} W emitted (no datasheet yet). ` +
+    `Flour −2.5 / +2.5 mm: line power with the whole surface at the valley / crest (520 k rays each). ` +
     `Monte Carlo trace: ${(ctx.data.trace?.n_per_band / 1e6 || 2.08).toFixed(2)} M rays per band onto the mean flour plane; flour ${ctx.data.trace?.flour_pv_mm ?? 5} mm peak-to-valley; mirrors trimmed at ${ctx.data.trace?.required_clearance_mm ?? 3.5} mm, glass kept ≥ ${ctx.data.trace?.glass_clearance_mm ?? 7.5} mm above the mean flour.`, {size: 8.6});
-  d.table(['Design', 'Band', 'In line (W)', 'Eff.', 'Unif.', 'E mean (W/cm²)', 'E peak', 'Head lift (mm)', 'Lowest part (mm)'],
-    optics.map(r => [r.design + (r.id === ctx.presetId ? ' (selected)' : ''), r.band, r.P.toFixed(2), (100 * r.eta).toFixed(0) + ' %', (100 * r.U).toFixed(0) + ' %', r.Emean.toFixed(2), r.Epeak.toFixed(2), r.lift.toFixed(2), r.clearance?.toFixed(2) ?? '–']),
-    [26, 8, 11, 8, 8, 13, 9, 11, 12]);
-  if (ctx.filterT) {
-    d.text(`Excitation filter (365 nm band-pass, 40 nm FWHM, dielectric) on the selected optic: ${(100 * ctx.filterT.normal).toFixed(0)} % at normal incidence, ` +
-      `${(100 * ctx.filterT.led).toFixed(0)} % of the line power as a cover window on the LEDs, ${(100 * ctx.filterT.exit).toFixed(0)} % as an exit window. ` +
-      'Each traced ray is weighted by the band-pass at its own angle of incidence (blue shift of the interference filter).', {size: 8.6});
-  }
+  const fmt = v => v == null ? '–' : v.toFixed(2);
+  d.table(['Design', 'Band', 'In line (W)', fl?.on ? 'After filter (W)' : 'Filter', 'Flour −2.5 / +2.5 (W)', 'Eff.', 'Unif.', 'E mean (W/cm²)', 'Lowest part (mm)'],
+    optics.map(r => [r.design + (r.id === ctx.presetId ? ' (selected)' : ''), r.band, r.P.toFixed(2),
+      fl?.on ? (r.band === 'UV' ? (r.after != null ? r.after.toFixed(2) + ' (' + (100 * r.T).toFixed(0) + ' %)' : 'not loaded') : 'none (NIR)') : 'off',
+      r.valley == null ? '–' : fmt(r.valley) + ' / ' + fmt(r.crest), (100 * r.eta).toFixed(0) + ' %', (100 * r.U).toFixed(0) + ' %', r.Emean.toFixed(2), r.clearance?.toFixed(2) ?? '–']),
+    [24, 7, 9, 13, 15, 7, 7, 10, 10]);
+  if (fl?.on && ctx.filterT) {
+    d.text(`Excitation filter fitted: ${fl.label}, as a cover window on the UV LEDs. Selected optic: ${(100 * ctx.filterT.normal).toFixed(0)} % at normal incidence, ` +
+      `${(100 * ctx.filterT.led).toFixed(0)} % of the line power on the LEDs, ${(100 * ctx.filterT.exit).toFixed(0)} % as an exit window. ` +
+      'Each traced ray is weighted at its own angle of incidence (an interference coating shifts blue when tilted). The NIR head has no excitation filter.', {size: 8.6});
+  } else d.text('Excitation filter: not fitted in this case (the line powers above are unfiltered).', {size: 8.6});
   d.heading('3. Thermal (steady state, 2D model, 0.5 mm cells)');
   const th = ctx.thermal;
   if (th) {
-    d.text(`Ambient ${th.ambientC} °C. LED junction from the board temperature + 3.9 K/W junction-to-solder + dielectric. Ratings: 85 °C (rated), 130 °C (maximum).`, {size: 8.6});
+    d.text(`Ambient ${th.ambientC} °C, ${ctx.powerW} W per head. LED junction = board temperature + 3.9 K/W × electrical power per LED (Nichia's junction-to-solder convention) + the dielectric under the LED. Ratings: 85 °C (project target), 130 °C (maximum).`, {size: 8.6});
     d.table(['Head', 'Design', 'Cooling', 'Heat (W)', 'Tj (°C)', 'Holder max', 'R holder (K/W)', 'Mass (g)', 'Surface (cm²)', 'Coolant (°C)'],
       th.designs.map(r => [r.band.toUpperCase(), r.form.short, r.cooling, r.heatW.toFixed(1), r.tj.toFixed(1), r.tmax.toFixed(1), r.rSink.toFixed(2), r.mass_g.toFixed(0), r.area_cm2.toFixed(0), r.tWater ? r.tWater.toFixed(1) : '–']),
       [7, 22, 9, 8, 8, 9, 10, 8, 10, 9]);
@@ -288,6 +298,8 @@ export function buildReport(ctx) {
     ['Uplink to the client', `${pc.cube > 110 ? '10' : '2.5'} GbE`],
     ['Housing', 'fanless, sealed against flour dust, 0–50 °C, 24 VDC, encoder + trigger I/O'],
   ], [30, 70]);
+  // Keep the notes and the closing disclaimer together (no page holding the disclaimer alone).
+  d.need(Math.min(560, 40 + 26 * (ctx.notes?.length || 0) + 90));
   d.heading('5. Notes');
   for (const n of ctx.notes || []) d.text('• ' + n, {size: 8.6, indent: 4});
   d.box(DISCLAIMER);
@@ -295,13 +307,15 @@ export function buildReport(ctx) {
   /* ---------- XLSX ---------- */
   const sheets = [
     {name: 'Read me', widths: [110], rows: [header(['KinoCam 3D roadmap · estimate report · ' + stamp]), note([DISCLAIMER]),
-      ['Belt ' + ctx.beltMm + ' mm · camera height ' + m.height_mm + ' mm · ' + ctx.powerW + ' W per LED head'], ...(ctx.notes || []).map(n => [n])]},
+      [caseLine], ...(ctx.notes || []).map(n => [n])]},
     {name: 'Dimensions', widths: [14, 30, 52, 12, 8], rows: [note(['Estimates in mm, world frame (X across the belt, Y downstream, Z up from the mean flour).']), header(['Tab', 'Group', 'Dimension', 'Value', 'Unit']),
       ...ctx.dims.map(r => [r[0], r[1], r[2], Number.isFinite(parseFloat(r[3])) && !String(r[3]).includes('x') ? parseFloat(r[3]) : r[3], r[4]])]},
-    {name: 'Optics flux', widths: [30, 8, 14, 10, 10, 16, 14, 14, 16, 16], rows: [note(['Estimates from the Monte Carlo trace, ' + ctx.powerW + ' W per head, ' + ctx.beltMm + ' × 4 mm line.']),
-      header(['Design', 'Band', 'In line (W)', 'Efficiency', 'Uniformity', 'E mean (W/cm2)', 'E peak (W/cm2)', 'Head lift (mm)', 'Lowest part (mm)', 'Camera margin (mm)']),
-      ...optics.map(r => [r.design, r.band, r.P, r.eta, r.U, r.Emean, r.Epeak, r.lift, r.clearance ?? '', r.camMargin ?? '']),
-      ...(ctx.filterT ? [[], header(['Excitation filter 365/40 (selected optic)', '', 'Transmission']), ['Normal incidence', '', ctx.filterT.normal], ['Cover window on the LEDs', '', ctx.filterT.led], ['Exit window', '', ctx.filterT.exit]] : [])]},
+    {name: 'Optics flux', widths: [30, 8, 14, 12, 14, 14, 14, 10, 10, 16, 14, 14, 16, 16], rows: [note(['Estimates from the Monte Carlo trace. ' + caseLine + '.']),
+      header(['Design', 'Band', 'In line (W)', 'Filter T', 'After filter (W)', 'Flour -2.5 mm (W)', 'Flour +2.5 mm (W)', 'Efficiency', 'Uniformity', 'E mean (W/cm2)', 'E peak (W/cm2)', 'Head lift (mm)', 'Lowest part (mm)', 'Camera margin (mm)']),
+      ...optics.map(r => [r.design, r.band, r.P, fl?.on ? (r.T ?? (r.band === 'UV' ? 'not loaded' : 'none')) : 'off', r.after ?? '', r.valley ?? '', r.crest ?? '',
+        r.eta, r.U, r.Emean, r.Epeak, r.lift, r.clearance ?? '', r.camMargin ?? '']),
+      ...(fl?.on && ctx.filterT ? [[], header(['Excitation filter fitted: ' + fl.label + ' (selected optic)', '', 'Transmission']), ['Normal incidence', '', ctx.filterT.normal], ['Cover window on the LEDs', '', ctx.filterT.led], ['Exit window', '', ctx.filterT.exit]]
+        : [[], ['Excitation filter: not fitted']])]},
     {name: 'Thermal', widths: [8, 30, 10, 10, 10, 12, 14, 14, 10, 14, 14], rows: [note(['Steady-state estimates, 2D model, ambient ' + (th?.ambientC ?? 25) + ' °C.']),
       header(['Head', 'Design', 'Cooling', 'Heat (W)', 'Tj (°C)', 'Holder max (°C)', 'R holder (K/W)', 'R junction-air', 'Mass (g)', 'Surface (cm2)', 'Coolant (°C)']),
       ...(th?.designs || []).map(r => [r.band.toUpperCase(), r.form.short, r.cooling, r.heatW, r.tj, r.tmax, r.rSink, r.rJA, r.mass_g, r.area_cm2, r.tWater ?? ''])]},
@@ -314,8 +328,9 @@ export function buildReport(ctx) {
 }
 
 export const ROUGH_NOTE = 'ROUGH ESTIMATES for the enclosure layout - not final dimensions. Each value is the largest over every optical design ' +
-  'and every holder / cooling option modelled, rounded UP to the next 5 mm. Leave margin for cables, tolerances and the final CAD.';
+  'and every holder / cooling option modelled. Sizes and upper heights are rounded UP to the next 5 mm, lower heights DOWN to 5 mm, so the envelope only grows. Leave margin for cables, tolerances and the final CAD.';
 const up5 = v => Math.ceil(Math.round(v * 100) / 500 - 1e-9) * 5;   // ignores float noise (160.0000001 stays 160)
+const dn5 = v => Math.floor(Math.round(v * 100) / 500 + 1e-9) * 5;  // lower bounds go down: the envelope only grows
 
 /**
  * Dimensions-only report: rough envelopes of the camera, the LED head and
@@ -325,7 +340,7 @@ const up5 = v => Math.ceil(Math.round(v * 100) / 500 - 1e-9) * 5;   // ignores f
 export function buildDimsReport({rows, snapshots = [], notes = [], heightMm}) {
   const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
   const fmtR = (v, r) => v == null ? '–' : String(r?.exact ? Math.round(v) : up5(v));
-  const zr = r => r.zFrom == null ? '–' : `${Math.floor(r.zFrom)} → ${up5(r.zTo)}`;
+  const zr = r => r.zFrom == null ? '–' : `${dn5(r.zFrom)} → ${up5(r.zTo)}`;
   const d = new PdfDoc();
   d.text('KinoCam · rough dimensions', {size: 20, bold: true});
   d.text(`Enclosure layout estimate · ${stamp} · camera height ${heightMm} mm (range 200–400 mm)`, {size: 9.5, color: '0.35 g'});
@@ -342,7 +357,7 @@ export function buildDimsReport({rows, snapshots = [], notes = [], heightMm}) {
     ['Axes: X along the line, Y along the belt, Z up from the mean flour. mm, rounded up to 5 mm. Camera height ' + heightMm + ' mm.'], [],
     header(['Part', 'X (mm)', 'Y (mm)', 'Z (mm)', 'Z from (mm)', 'Z to (mm)', 'Basis']),
     ...rows.map(r => [r.part, ...['x', 'y', 'z'].map(k => r[k] == null ? '' : r.exact ? Math.round(r[k]) : up5(r[k])),
-      r.zFrom == null ? '' : Math.floor(r.zFrom), r.zTo == null ? '' : up5(r.zTo), r.note || '']),
+      r.zFrom == null ? '' : dn5(r.zFrom), r.zTo == null ? '' : up5(r.zTo), r.note || '']),
     [], ...notes.map(n => [n]),
   ]};
   return {pdf, xlsx: xlsx([sheet])};

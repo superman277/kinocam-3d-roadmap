@@ -317,11 +317,15 @@ function solveBand(L, rhs, nx, N, out) {
   return out;
 }
 
-function setup(model, {powerW = 20, heatW = null, cooling = 'passive', ambientC = 25} = {}) {
+function setup(model, {powerW = 20, heatW = null, electricalW = null, cooling = 'passive', ambientC = 25} = {}) {
   const {N, src, A, fin, form, solidIdx} = model;
   const Ta = ambientC + 273.15;
   const rowW = heatW != null ? heatW / 2 : ledHeat(powerW).rowW;
   const ledW = rowW / LEDS_PER_ROW;
+  // Nichia's package rule: Tj = Ts + R_th,JS x I_F x V_F (electrical power per
+  // LED, not its net heat). The dielectric under the LED carries the heat only.
+  const elecW = electricalW ?? (heatW != null ? heatW / (1 - wallPlugEfficiency(powerW)) : powerW);
+  const ledElecW = elecW / (2 * LEDS_PER_ROW);
   const Q = new Float64Array(N);
   for (let n = 0; n < N; n++) Q[n] = rowW * src[n];
   const water = cooling === 'water' && form.channel ? waterLoop(model) : null;
@@ -364,7 +368,7 @@ function setup(model, {powerW = 20, heatW = null, cooling = 'passive', ambientC 
     for (let n = 0; n < N; n++) if (src[n]) { s += field[n] * src[n]; w += src[n]; }
     return s / w;
   };
-  const tjOf = field => boardT(field) + ledW * (NICHIA.rth_js + R_DIEL / LED_PAD_M2);
+  const tjOf = field => boardT(field) + ledElecW * NICHIA.rth_js + ledW * R_DIEL / LED_PAD_M2;
   const meanOf = (field, pred) => {
     let s = 0, k = 0;
     for (const n of solidIdx) if (pred(n)) { s += field[n]; k++; }

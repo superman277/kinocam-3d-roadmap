@@ -349,22 +349,39 @@ export function smoothField(v, nx, ny, sigma = 1.1, normalize = true) {
   return out;
 }
 
-/** KRAY v1 binary written by blender/integrate_claude_optics.py (flour frame, mm). */
+/**
+ * KRAY binary written by blender/integrate_claude_optics.py (flour frame, mm).
+ * v2: the first paths are an unbiased sample in emission order, each with its
+ * fate (0 in the line, 1 on the flour outside it, 2 lost: absorbed in the
+ * housing or escaped); extra line hits follow, for the irradiance statistics.
+ * v1 (older files): line hits then spill, no lost rays.
+ */
 export function parseRayFile(buffer, step = 0.005) {
   const head = new Uint32Array(buffer, 0, 4);
-  if (head[0] !== 0x5941524B || head[1] !== 1) throw new Error('Not a KRAY v1 ray file');
-  const nHit = head[2], nMiss = head[3], n = nHit + nMiss;
+  if (head[0] !== 0x5941524B || (head[1] !== 1 && head[1] !== 2)) throw new Error('Not a KRAY ray file');
+  const v2 = head[1] === 2, n = head[2] + head[3];
   const lens = new Uint8Array(buffer, 16, n);
+  const fates = v2 ? new Uint8Array(buffer, 16 + n, n) : null;
   let total = 0;
   for (const c of lens) total += c;
-  const offset = 16 + n + ((4 - n % 4) % 4);
+  const meta = v2 ? 2 * n : n;
+  const offset = 16 + meta + ((4 - meta % 4) % 4);
   const raw = new Int16Array(buffer, offset, 3 * total);
   const all = new Float32Array(raw.length);
   for (let i = 0; i < raw.length; i++) all[i] = raw[i] * step;
   const paths = [];
   let k = 0;
   for (const c of lens) { paths.push(all.subarray(k, k + 3 * c)); k += 3 * c; }
-  return { hit: paths.slice(0, nHit), miss: paths.slice(nHit) };
+  if (!v2) return { hit: paths.slice(0, head[2]), miss: paths.slice(head[2]) };
+  const uniform = paths.slice(0, head[2]), extra = paths.slice(head[2]);
+  uniform.forEach((p, i) => { p.fate = fates[i]; });
+  extra.forEach(p => { p.fate = 0; p.extra = true; });
+  return {
+    uniform,
+    hit: [...uniform.filter(p => p.fate === 0), ...extra],
+    miss: uniform.filter(p => p.fate === 1),
+    lost: uniform.filter(p => p.fate === 2),
+  };
 }
 
 /**
@@ -449,8 +466,8 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     return effect(rayFragment, {...surface, tint: ink, viewport, intensity: uniform(.48), halfWidth: uniform(4.2),
       soft: uniform(0)}, rayVertex);
   }
-  const hitMat = rayMaterial(tint), missMat = rayMaterial(color('#71bde6'));
-  let hitLines, missLines, presetData;
+  const hitMat = rayMaterial(tint), missMat = rayMaterial(color('#71bde6')), lostMat = rayMaterial(color('#8e97a3'));
+  let hitLines, missLines, lostLines, presetData;
   function buildLineSegments(paths, material, name) {
     let n = 0;
     for (const p of paths) n += Math.max(0, p.length / 3 - 1);
@@ -476,16 +493,19 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
   }
   function styleRays() {
     const soft = state.smooth;
-    for (const [mat, lines, spill] of [[hitMat, hitLines, false], [missMat, missLines, true]]) {
-      const n = Math.max(1, lines?.userData.paths || 1);
+    // One brightness per ray for every fate, so the picture keeps the real
+    // proportions of line, outside and lost rays (a uniform emission sample).
+    const nAll = Math.max(1, [hitLines, missLines, lostLines].reduce((s, l) => s + (l?.userData.paths || 0), 0));
+    const nHit = Math.max(1, hitLines?.userData.paths || 1);
+    for (const [mat, lines, dim] of [[hitMat, hitLines, 1], [missMat, missLines, .62], [lostMat, lostLines, .5]]) {
       const u = mat.uniforms;
       u.soft.value = soft ? 1 : 0;
       // Smooth: float accumulation (createSmoothRayFX), so a
       // ray's weight is a share of the total light, not a display opacity.
       u.halfWidth.value = soft ? 1.7 : 4.2;
       u.intensity.value = soft
-        ? 240 / n * (spill ? .3 : 1)
-        : Math.min(.99, 8.5 / Math.sqrt(n)) * (spill ? .66 : 1);
+        ? 240 / nHit * dim
+        : Math.min(.99, 8.5 / Math.sqrt(nAll)) * dim;
       const blending = soft ? T.AdditiveBlending : T.NormalBlending;
       if (mat.blending !== blending) { mat.blending = blending; mat.needsUpdate = true; }
       lines?.layers.set(soft ? 1 : 0);
@@ -517,22 +537,38 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
   }
   function rebuild() {
     if (!presetData) return;
-    for (const lines of [hitLines, missLines]) if (lines) { lines.removeFromParent(); lines.geometry.dispose(); }
+    for (const lines of [hitLines, missLines, lostLines]) if (lines) { lines.removeFromParent(); lines.geometry.dispose(); }
     const rays = raySource();
     const fits = p => Math.abs(p[p.length - 3]) <= state.width / 2;
-    const hit = (rays?.hit || []).filter(fits);
-    const spill = state.missRays ? (rays?.miss || []).filter(fits) : [];
-    // The light field always uses the whole recorded population: a few
-    // hundred blended paths only read as streaks.
-    const count = state.smooth ? hit.length + spill.length : state.count;
-    const nSpill = state.smooth ? spill.length
-      : Math.min(spill.length, Math.max(Math.round(count * .22), count - hit.length));
-    const hitSel = sample(hit, count - nSpill), missSel = sample(spill, nSpill);
+    let hitSel, missSel, lostSel = [], mapHit, mapMiss;
+    if (rays?.uniform) {
+      // Unbiased sample in emission order: N rays are the first N emitted,
+      // whatever they do (line, outside it, lost), so the picture follows the
+      // source's real angular emission and the real share of each fate.
+      const inLine = p => p.fate === 0 && fits(p);
+      const pop = state.missRays ? rays.uniform : rays.uniform.filter(inLine);
+      const drawn = state.smooth ? pop : sample(pop, state.count);
+      hitSel = drawn.filter(inLine);
+      missSel = drawn.filter(p => p.fate === 1 || (p.fate === 0 && !fits(p)));
+      lostSel = drawn.filter(p => p.fate === 2);
+      // The map uses the drawn line hits; Smooth adds every recorded line hit.
+      mapHit = state.smooth ? rays.hit.filter(fits) : hitSel;
+      mapMiss = missSel.filter(fits);
+    } else {
+      const hit = (rays?.hit || []).filter(fits);
+      const spill = state.missRays ? (rays?.miss || []).filter(fits) : [];
+      const count = state.smooth ? hit.length + spill.length : state.count;
+      const nSpill = state.smooth ? spill.length
+        : Math.min(spill.length, Math.max(Math.round(count * .22), count - hit.length));
+      hitSel = sample(hit, count - nSpill); missSel = sample(spill, nSpill);
+      mapHit = hitSel; mapMiss = missSel;
+    }
     hitLines = buildLineSegments(hitSel, hitMat, 'MC_Rays_Hit');
     missLines = buildLineSegments(missSel, missMat, 'MC_Rays_Spill');
-    rayField = computeRayField(hitSel, missSel);
+    lostLines = buildLineSegments(lostSel, lostMat, 'MC_Rays_Lost');
+    rayField = computeRayField(mapHit, mapMiss);
     uploadField();
-    root.userData.displayed = hitLines.userData.paths + missLines.userData.paths;
+    root.userData.displayed = hitLines.userData.paths + missLines.userData.paths + lostLines.userData.paths;
     styleRays();
   }
 
@@ -766,6 +802,7 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
       else if (restyle) styleRays();
       if (hitLines) hitLines.visible = state.rays;
       if (missLines) missLines.visible = state.rays && state.missRays;
+      if (lostLines) lostLines.visible = state.rays && state.missRays;
       irrGroup.visible = state.irradiance;
       koGroup.visible = state.keepout;
       return state.rays ? root.userData.displayed || 0 : 0;
@@ -776,9 +813,10 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     dispose() {
       if (hitLines) hitLines.geometry.dispose();
       if (missLines) missLines.geometry.dispose();
+      if (lostLines) lostLines.geometry.dispose();
       if (irrMesh) irrMesh.geometry.dispose();
       if (irrTex) irrTex.dispose();
-      hitMat.dispose(); missMat.dispose(); heatMat.dispose(); lut.dispose();
+      hitMat.dispose(); missMat.dispose(); lostMat.dispose(); heatMat.dispose(); lut.dispose();
       targetBoxGeo.dispose(); frameMat.dispose();
       koGeo.dispose(); koMat.dispose();
     },

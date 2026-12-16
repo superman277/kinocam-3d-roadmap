@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="assets/kinocam_visualizer.ico">
   <title>KinoCam — Hyperspectral 3D Instrument Console</title>
   <meta name="description" content="KinoCam dual-station VIS + NIR inline inspection 3D studio and optical lighting lab.">
   <link rel="stylesheet" href="css/style.css">
@@ -98,6 +99,18 @@
             <a id="header-sheet-link" class="tb-menu__item"
                href="https://docs.google.com/spreadsheets/d/1OKvaHnzRDPgl_QShqen0bXhV_-IW65CeumdWnQP373c/edit"
                target="_blank" rel="noopener noreferrer">Google Sheet ↗</a>
+          </div>
+        </details>
+
+        <details id="menu-pc" class="tb-menu">
+          <summary class="tb-btn" title="Industrial PC: required specification, live usage, frame grabber">
+            <span>Computer</span>
+            <svg class="tb-caret" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="M3 4.5L6 7.5L9 4.5"/>
+            </svg>
+          </summary>
+          <div class="tb-menu__pop tb-menu__pop--pc" role="dialog" aria-label="Industrial PC specification">
+            <div id="pc-panel" class="pcp"></div>
           </div>
         </details>
 
@@ -258,6 +271,14 @@
                       <button type="button" class="chip" data-height-mm="400">40 cm</button>
                     </div>
                   </div>
+                  <div class="ctrl__row frame-row">
+                    <span class="ctrl__label" title="Aluminium posts, rails, Z slide, camera arms and plates, LED hangers: a suggestion only. Hidden by default so the mounting can be designed freely around the cameras and LED heads.">Suggested mounting frame</span>
+                    <label class="adv-toggle adv-toggle--compact">
+                      <input id="chk-frame" type="checkbox">
+                      <span class="adv-toggle__track"></span>
+                    </label>
+                  </div>
+                  <p class="hs-note" id="frame-note">Hidden: the cameras and LED heads are shown at their working positions; the mounting is yours to design.</p>
                 </div>
               </details>
 
@@ -344,7 +365,7 @@
                     <button class="btn-outline" type="button" id="motion-focus">Δy cutaway</button>
                     <button class="btn-outline" type="button" id="motion-reset">Full rig</button>
                   </div>
-                  <label class="motion-option" title="Only when the view is already on the belt or the LED head"><input id="motion-auto" type="checkbox" checked> Refocus the belt view on speed change</label>
+                  <label class="motion-option" title="When the view is on the belt, the LED head, or zoomed in on the line: the line view refits to the new Δy. Elsewhere (PC screen, overview) the view stays."><input id="motion-auto" type="checkbox" checked> Follow Δy in the line view on speed change</label>
                   <div class="ctrl adv-only">
                     <label class="ctrl__row" for="flour-sigma" title="Total top-to-bottom height difference of the flour surface">Flour height (peak-to-valley) <output id="sigma-value">5.0 mm</output></label>
                     <input type="range" class="slider" id="flour-sigma" min="0" max="5" step="0.1" value="5">
@@ -505,7 +526,8 @@
                   <div class="res-facts">
                     <span>Δx (pixel pitch on the belt)</span><strong id="res-dx">–</strong>
                     <span>Δy (line pitch, belt travel per frame)</span><strong id="res-dy">–</strong>
-                    <span>Smallest resolvable bar (2 px)</span><strong id="res-bar">–</strong>
+                    <span title="Two samples per period (Nyquist): the finest pattern that can be sampled, not a guaranteed resolved detail">Sampling limit (period = 2 × pitch)</span><strong id="res-bar">–</strong>
+                    <span title="Slit width on the belt plus the travel during the exposure: what blurs detail along the belt. A pattern near this size shows little contrast.">Footprint along the belt (slit + motion)</span><strong id="res-foot">–</strong>
                     <span>Line length · frame rate</span><strong id="res-line">–</strong>
                   </div>
                   <button id="btn-face-screen" class="btn-outline btn-xs" type="button">Face the PC screen</button>
@@ -756,11 +778,21 @@
                 <summary class="fold__head"><span>Excitation filter</span><span class="mono-muted">advanced</span></summary>
                 <div class="fold__body">
                   <div class="ctrl__row">
-                    <span class="ctrl__label" title="Dielectric 365 nm band-pass, 40 nm FWHM, as a cover window on each LED row: cuts the LED's visible tail that would add to the flour fluorescence">365/40 nm band-pass on the LEDs</span>
+                    <span class="ctrl__label" title="A cover window on each LED row: cuts the LED's visible tail that would add to the flour fluorescence">Excitation filter on the LEDs</span>
                     <label class="adv-toggle adv-toggle--compact">
                       <input id="chk-exc-filter" type="checkbox">
                       <span class="adv-toggle__track"></span>
                     </label>
+                  </div>
+                  <div class="filter-spec">
+                    <select id="filter-type" class="sel sel--sm" aria-label="Filter type">
+                      <option value="bandpass" selected>Dielectric band-pass</option>
+                      <option value="shortpass">Dielectric short-pass</option>
+                      <option value="glass">Coloured glass (UG-type)</option>
+                    </select>
+                    <label title="Datasheet transmission at 365 nm, normal incidence">T at 0° <input id="filter-t0" class="num-input" type="number" min="1" max="100" step="1" value="80"> %</label>
+                    <label data-filter-only="bandpass" title="Band centred on 365 nm">FWHM <input id="filter-fwhm" class="num-input" type="number" min="5" max="120" step="1" value="40"> nm</label>
+                    <label data-filter-only="shortpass" title="Short-pass edge at normal incidence" hidden>Edge <input id="filter-edge" class="num-input" type="number" min="375" max="450" step="1" value="405"> nm</label>
                   </div>
                   <div id="filter-facts" class="heat-facts"></div>
                 </div>
@@ -774,7 +806,7 @@
                 <div class="fold__body">
                   <div class="chip-grid">
                     <label class="chip-chk"><input id="chk-led-rays" type="checkbox" checked><span>Rays</span></label>
-                    <label class="chip-chk adv-only" title="Include paths landing outside the 4 mm target"><input id="chk-led-miss" type="checkbox" checked><span>Spill</span></label>
+                    <label class="chip-chk adv-only" title="Include rays landing outside the 4 mm line and rays lost in the housing"><input id="chk-led-miss" type="checkbox" checked><span>Spill</span></label>
                     <label class="chip-chk"><input id="chk-led-irr" type="checkbox" checked><span>Heatmap</span></label>
                     <label class="chip-chk adv-only"><input id="chk-led-ko" type="checkbox"><span>Keep-Out</span></label>
                     <label class="chip-chk"><input id="chk-led-hs" type="checkbox" checked><span>Heatsinks</span></label>
@@ -826,8 +858,9 @@
                 </div>
               </details>
               <details class="fold">
-                <summary class="fold__head"><span>Heatsink sizing study</span></summary>
+                <summary class="fold__head"><span>Heatsink sizing study</span><span class="mono-muted">reference study</span></summary>
                 <div class="fold__body">
+                  <p class="hs-note">Original uv_line_sim heatsink study (separate inputs: 40 W, lumped model). The current holders and cooling are solved in the Thermal tab.</p>
                   <div class="tbl-wrap">
                     <table class="leica-tbl">
                       <thead><tr><th>Cooling</th><th>Board</th><th class="num">R<sub>sa</sub></th><th class="num">T<sub>j</sub></th><th class="num">Flux</th><th class="num">Mass</th></tr></thead>
@@ -848,8 +881,9 @@
                 </div>
               </details>
               <details class="fold">
-                <summary class="fold__head"><span>16 mm f/4 clearance &amp; sensitivity</span></summary>
+                <summary class="fold__head"><span>16 mm f/4 clearance &amp; sensitivity</span><span class="mono-muted">reference study</span></summary>
                 <div class="fold__body stack-sm">
+                  <p class="hs-note">Original uv_line_sim sensitivity study at its own source power, line width and clearance (not the current case). The current line power is in the Optics drawer.</p>
                   <div id="study-keepout-box" class="ko-box"></div>
                   <div class="tbl-wrap">
                     <table class="leica-tbl">
@@ -880,7 +914,7 @@
           <!-- The live Three.js host is re-parented here in the Lighting Lab. -->
           <div id="lab-viewport-stage" class="lab-viewport-stage">
             <div class="ray-key" id="ray-key">
-              <span id="lab-target">UV · target</span><span id="lab-spill">Spill</span>
+              <span id="lab-target">UV · target</span><span id="lab-spill">Spill</span><span id="lab-lost" style="--ray-color:#8e97a3" hidden>Lost (housing, escaped)</span>
             </div>
 
             <!-- Fixed bottom-right window: irradiance map, or heat propagation -->

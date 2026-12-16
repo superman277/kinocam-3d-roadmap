@@ -23,7 +23,9 @@ import { createLedOpticsController } from './led_optics_ui.js';
 import { createThermalController } from './thermal_ui.js';
 import { createDimsController } from './dims.js';
 import { createTargetLibrary } from './targets.js';
-import { createPcScreen, createPcSpecCard, pcRequirements } from './pc_screen.js';
+import { createPcScreen, pcRequirements } from './pc_screen.js';
+import { renderPcPanel } from './pc_panel.js';
+import { filterLabel } from './filters.js';
 import { buildReport, buildDimsReport, download } from './report.js';
 
 const DEFAULT_SHEET_URL =
@@ -592,11 +594,27 @@ const pcScreen = createPcScreen({
   getTarget: () => targetLib.get(targetState.id),
   getSpatialPx: () => targetState.spatialPx,
 });
-const pcSpec = createPcSpecCard({
-  getSceneView: () => appState.sceneView,
-  getMetrics: () => appState.sceneView?.getState?.() || sim.snapshot(),
-  getSpatialPx: () => targetState.spatialPx,
-  isActive: () => appState.activeTab === 'studio',
+// Suggested aluminium mounting frame: off by default (the mechanical design is open).
+$('chk-frame')?.addEventListener('change', e => {
+  appState.sceneView?.setFrameVisible?.(e.target.checked);
+  $('frame-note').textContent = e.target.checked
+    ? 'Shown: one possible frame (posts, rails, Z slide, camera plates, LED hangers), a suggestion only.'
+    : 'Hidden: the cameras and LED heads are shown at their working positions; the mounting is yours to design.';
+  dimsCtrl?.refresh?.();
+});
+
+// Computer menu: required specification and live usage (refreshed while open).
+let pcPanelTimer = 0;
+function refreshPcPanel() {
+  const menu = $('menu-pc'), el = $('pc-panel'), view = appState.sceneView;
+  if (!menu?.open || !el) { clearInterval(pcPanelTimer); pcPanelTimer = 0; return; }
+  const cfg = view?.getConfig?.()?.pc_indus;
+  if (!cfg) { el.textContent = 'Loading the rig…'; return; }
+  renderPcPanel(el, view.getState?.() || sim.snapshot(), cfg, targetState.spatialPx);
+}
+$('menu-pc')?.addEventListener('toggle', () => {
+  clearInterval(pcPanelTimer); pcPanelTimer = 0;
+  if ($('menu-pc').open) { refreshPcPanel(); pcPanelTimer = setInterval(refreshPcPanel, 500); }
 });
 function setTarget(id) {
   const view = appState.sceneView;
@@ -636,6 +654,7 @@ function updateResolutionReadouts(metrics) {
   $('res-dx').textContent = um(dx);
   $('res-dy').textContent = `${um(m.step_mm)} (footprint ${um(m.dy_eff_mm)})`;
   $('res-bar').textContent = `${um(2 * dx)} across · ${um(2 * m.step_mm)} along`;
+  if ($('res-foot')) $('res-foot').textContent = `${um(m.dy_eff_mm)} (slit ${um(m.dy_slit_mm ?? m.dy_eff_mm - m.dy_mm)} + motion ${um(m.dy_mm)})`;
   $('res-line').textContent = `${m.fov_x_mm.toFixed(1)} mm · ${fps.toFixed(0)} fps`;
 }
 /** PDF / Excel estimate report of all tabs. */
@@ -661,14 +680,18 @@ async function exportReport(kind) {
     const notes = [
       `Holder: ${des?.form?.label || ''}, cooling ${des?.cooling || ''}. Optic: ${ledOpticsCtrl.getPreset()?.label || ''}.`,
       'Flour: 3 mm mean layer with 5 mm peak-to-valley relief (0.5 to 5.5 mm above the belt). Mirrors trimmed 3.5 mm above the mean flour; glass (rods, lenses) kept at least 7.5 mm above it.',
-      'NIR LEDs: no datasheet yet. Assumed 26 × 980 nm LEDs in the NVSU233B footprint and emission pattern, 42 % wall-plug efficiency, 8.8 W optical at 20 W.',
-      'Excitation filter model: dielectric 365/40 nm band-pass, effective index 1.85, LED 365 nm / 9 nm FWHM; transmission integrated per traced ray at its angle of incidence.',
+      'NIR LEDs: no datasheet yet. Assumed 26 × 980 nm LEDs in the NVSU233B footprint and emission pattern, 42 % wall-plug efficiency (8.4 W optical at 20 W).',
+      `Excitation filter model: ${filterLabel()}; dielectric coatings shift blue with angle (effective index 1.85), coloured glass does not; LED 365 nm / 9 nm FWHM; transmission integrated per traced ray at its angle of incidence.`,
+      'Light and heat use the same drive power per head (set in the Thermal tab) and the same wall-plug efficiency; 0 W gives no light and no heat.',
       'Thermal model: 2D cross-section (uniform along the line), natural convection by channel correlations, generic 30 mm fan curve, generic 120 mm radiator (0.11 K/W).',
       'PC sizing assumes 1920 × 1080 12-bit sensors, ' + targetState.spatialPx + ' spatial pixels along the line and 4× spectral binning.',
       'T-Light box taken as 60 (X) × 80 (Y) × 40 (Z) mm; KinoCam body 50 × 50 × 140 mm without the objective.',
     ];
+    // With the filter fitted, every optic's own transmission goes in the table (their rays load first).
+    if (lab.filter) await ledOpticsCtrl.rankWithFilter?.();
     const {pdf, xlsx} = buildReport({data: lab.data, choice: ledOpticsCtrl.getChoice(), beltMm: m.belt_width_mm, presetId: lab.presetId,
-      filterT: lab.filterT, powerW: thermalCtrl?.state?.powerW ?? 20, dims: dimsCtrl?.allTables?.() || [], thermal, pc, metrics: m, snapshots, notes});
+      filterT: lab.filter ? lab.filterT : null, filter: {on: Boolean(lab.filter), label: filterLabel(), band: lab.band}, filterFor: ledOpticsCtrl.filterFor,
+      powerW: thermalCtrl?.state?.powerW ?? 20, dims: dimsCtrl?.allTables?.() || [], thermal, pc, metrics: m, snapshots, notes});
     const day = new Date().toISOString().slice(0, 10);
     download(kind === 'xlsx' ? xlsx : pdf, `KinoCam_estimates_${day}.${kind === 'xlsx' ? 'xlsx' : 'pdf'}`);
     if (status) status.textContent = (kind === 'xlsx' ? 'Excel workbook' : 'PDF') + ' saved to your downloads.';
@@ -778,7 +801,7 @@ async function exportDims(kind) {
     if (status) status.textContent = 'Measuring every optic and holder…';
     await new Promise(r => setTimeout(r, 30));
     const rows = await roughDimensionRows();
-    const shots = view.captureViews?.(stationShots(view)) || [];
+    const shots = view.captureViews?.(stationShots(view), {hide: ['External_PC_Group', 't_lights.glb', 'TLight_1', 'TLight_2']}) || [];
     const caption = {both: 'Front view: both stations (cameras, objectives, LED heads, holders).', one: 'VIS station head: camera, objective, LED head and holder.',
       head: 'LED head and holder (current design).'};
     const snapshots = shots.map(s => ({url: s.url, caption: caption[s.name] || '', maxH: 215}));
@@ -852,11 +875,15 @@ function applyParams(patch, { syncControls = false } = {}) {
   const metrics = appState.sceneView?.setParams
     ? appState.sceneView.setParams(patch)
     : sim.setParams(patch);
-  // Auto-focus on the belt only when the view is already on the LED / belt:
-  // looking at the PC screen or anywhere else, a speed change keeps the view.
+  // Looking at the line (belt or LED view, or zoomed in on it by hand), a speed
+  // change shows the new Δy: line view, ruler fitted to Δy. Looking at the PC
+  // screen or anywhere else, the view stays.
   if (oldSpeed !== metrics.speed_mm_s && appState.activeTab === 'studio' && $('motion-auto').checked &&
-      ['belt', 'led'].includes(appState.cameraPreset))
+      (['belt', 'led'].includes(appState.cameraPreset) || appState.sceneView?.lineInView?.() || appState.sceneView?.opticsInView?.('uv'))) {
     motionView('belt');
+    const fitted = appState.sceneView?.fitRulerToDy?.();
+    if (fitted) ensureRulerOption(fitted);
+  }
   if (syncControls) {
     syncControlsFromMetrics(metrics);
   }
@@ -1123,7 +1150,7 @@ function attachSceneView(view) {
   dimsCtrl?.onSceneReady?.(view);
   try {
     pcScreen.attach(view);
-    pcSpec.attach(view);
+    if ($('menu-pc')?.open) refreshPcPanel();
     const px = view.getConfig?.()?.pc_indus?.spatial_px;
     if (px) setSpatialPx(px);
     if (targetState.id !== 'flour') setTarget(targetState.id);
@@ -1547,6 +1574,7 @@ async function triggerCyclesRender() {
     belt_mm: snap.belt_mm,
     flour_pv_mm: Number($('flour-sigma').value),
     belt_cutaway: appState.sceneView?.isBeltCutaway?.() ?? false,
+    show_frame: appState.sceneView?.isFrameVisible?.() ?? false,
     dy_mm: m.dy_mm,
     active_uv_nm: snap.active_uv_nm,
     ...ledExtras,
@@ -2011,9 +2039,8 @@ function wireControls() {
     });
   }
   document.addEventListener('click', (e) => {
-    if (dom.menuView?.open && !dom.menuView.contains(e.target)) {
-      dom.menuView.open = false;
-    }
+    for (const menu of document.querySelectorAll('details.tb-menu[open]'))
+      if (!menu.contains(e.target)) menu.open = false;
   });
 
   // Window 2 Lighting Lab Toolbar Buttons
@@ -2244,8 +2271,10 @@ function wireControls() {
   // Escape closes overlay, menu, or drawer
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (dom.menuView?.open) {
-      dom.menuView.open = false;
+    const openMenu = document.querySelector('details.tb-menu[open]');
+    if (openMenu) {
+      openMenu.open = false;
+      openMenu.querySelector('summary')?.focus();
     } else if (appState.rtOverlayVisible) {
       closeRayTraceOverlay();
     } else if (!appState.drawerCollapsed && appState.activeTab === 'studio') {
@@ -2319,12 +2348,15 @@ function init() {
     switchTab,
     jumpCameraPreset,
     onOpticsChanged: () => { thermalCtrl?.onOpticsChanged?.(); dimsCtrl?.refresh?.(); },
+    // One operating point: the Thermal tab's drive power sets the light too.
+    getDrivePowerW: () => thermalCtrl?.state?.powerW ?? 20,
   });
   thermalCtrl = createThermalController({
     getSceneView: () => appState.sceneView,
     getOpticsPreset: () => ledOpticsCtrl?.getPreset?.(),
     jumpCameraPreset,
     onDesignChange: () => dimsCtrl?.refresh?.(),
+    onPowerChange: () => ledOpticsCtrl?.onPowerChange?.(),
   });
   dimsCtrl = createDimsController({
     getSceneView: () => appState.sceneView,
@@ -2336,6 +2368,8 @@ function init() {
   ledOpticsCtrl.init().then(maybeInitThermal);
   loadVerificationMatrix();
   mountScene3D();
+  // Phones and narrow meeting windows: start with the 3D view, drawer closed.
+  if (window.innerWidth < 700) setDrawerCollapsed(true);
 }
 
 init();

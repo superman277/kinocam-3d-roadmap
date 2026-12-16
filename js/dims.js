@@ -92,18 +92,24 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
       {name: 'Belt width', tag: 'Belt', value: m.belt_width_mm, a: [-m.belt_width_mm / 2, y0 - 40, -fl], b: [m.belt_width_mm / 2, y0 - 40, -fl], dir: [0, -1, 0], off: 8, color: COLORS[2]},
       {name: 'Station spacing VIS → NIR (optical axes)', tag: 'Spacing', value: sp, a: [0, y0, H + A + k.height_mm * .5], b: [0, y0 + sp, H + A + k.height_mm * .5], dir: [1, 0, 0], off: k.depth_x_mm / 2 + 22, color: COLORS[2]},
     ]});
-    const gantry = boxOf(view.scene.getObjectByName('Gantry_Base'));
-    const carriage = boxOf(view.scene.getObjectByName('Gantry_Z_Carriage'));
-    if (gantry && carriage) {
-      const all = {min: gantry.min.clone().min(carriage.min), max: gantry.max.clone().max(carriage.max)};
-      // Suggested enclosure around one optical head: camera + objective + LED head, +10 mm.
+    // Suggested enclosure around one optical head: camera + objective + LED head, +10 mm.
+    {
       const bar = boxOf(view.getLedHardware('UV').bar);
+      // The camera's mounting ears (15.5 mm each side in Y) are part of the head.
       const head = {min: camBox.min.clone(), max: camBox.max.clone()};
+      head.min.y -= 15.5; head.max.y += 15.5;
       if (bar) { head.min.min(bar.min); head.max.max(bar.max); }
       head.min.x = Math.min(head.min.x, -r);
       head.min.addScalar(-10); head.max.addScalar(10);
-      g.push({id: 'gantry', name: 'Gantry overall', dims: boxDims('Gantry overall', 'Gantry', all, COLORS[3])});
+      head.min.z = Math.max(0, head.min.z);       // no margin below the flour surface
       g.push({id: 'enclosure', name: 'Head enclosure (VIS, +10 mm)', dims: boxDims('Head enclosure (VIS, +10 mm)', 'Enclosure', head, '#86efac')});
+    }
+    // The suggested frame only when it is shown (Rig → Suggested mounting frame).
+    const gantry = view.isFrameVisible?.() === false ? null : boxOf(view.scene.getObjectByName('Gantry_Base'));
+    const carriage = gantry && boxOf(view.scene.getObjectByName('Gantry_Z_Carriage'));
+    if (gantry && carriage) {
+      const all = {min: gantry.min.clone().min(carriage.min), max: gantry.max.clone().max(carriage.max)};
+      g.push({id: 'gantry', name: 'Gantry overall (suggested frame)', dims: boxDims('Gantry overall', 'Gantry', all, COLORS[3])});
     }
     const bar = boxOf(view.getLedHardware('UV').bar);
     if (bar) g.push({id: 'led', name: 'LED head (installed)', dims: [

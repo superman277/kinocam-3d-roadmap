@@ -312,7 +312,9 @@ button { cursor: pointer; }
   font-weight: 500;
   color: var(--ink-2);
 }
-.adv-toggle input { display: none; }
+.adv-toggle { position: relative; }
+.adv-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.adv-toggle input:focus-visible + .adv-toggle__track { outline: 2px solid var(--accent); outline-offset: 2px; }
 .adv-toggle__track {
   position: relative;
   width: 30px;
@@ -1587,3 +1589,82 @@ button { cursor: pointer; }
 .tb-menu__note { margin: 6px 10px 4px; font-size: 10.5px; line-height: 1.4; color: var(--ink-3); max-width: 250px; }
 .th-compare-tbl { font-size: 10.5px; }
 .th-compare-tbl th, .th-compare-tbl td { padding: 4px 5px; }
+
+/* Excitation filter spec (Lighting Lab, advanced) */
+.filter-spec { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:6px 0 8px; font-size:11.5px; color:var(--ink-2); }
+.filter-spec .sel { flex:1 1 100%; }
+.filter-spec label { display:flex; align-items:center; gap:5px; }
+.filter-spec .num-input { width:58px; height:24px; }
+.filter-spec [hidden] { display:none; }
+.heat-facts .filter-facts__sub { grid-column:1 / -1; margin-top:6px; color:var(--ink-3); font-size:10.5px; text-transform:uppercase; letter-spacing:.04em; }
+
+/* Computer menu (industrial PC specification and live usage) */
+.tb-menu__pop--pc { width: min(600px, calc(100vw - 24px)); max-height: calc(100vh - 70px); overflow: auto; padding: 14px 16px 12px; }
+.pcp { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--ink-2); }
+.pcp-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.pcp-head h3 { margin: 0; font-size: 15px; color: var(--ink); letter-spacing: .01em; }
+.pcp-head p { margin: 3px 0 0; font-size: 11.5px; color: var(--ink-3); }
+.pcp-live { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; background: rgba(52, 211, 153, .1);
+  color: var(--ok); font: 600 11px var(--font-mono); white-space: nowrap; }
+.pcp-live i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 0 rgba(52, 211, 153, .6); animation: pcp-pulse 1.6s infinite; }
+@keyframes pcp-pulse { 70% { box-shadow: 0 0 0 7px rgba(52, 211, 153, 0); } 100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); } }
+.pcp-sec { margin: 8px 0 2px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3); }
+.pcp-meters { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+.pcp-meter { background: var(--bg-surface); border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px 7px; }
+.pcp-meter__head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.pcp-meter__head span { color: var(--ink-2); }
+.pcp-meter__head strong { font: 600 12.5px var(--font-mono); color: var(--ink); white-space: nowrap; }
+.pcp-meter__bar { position: relative; height: 7px; margin: 7px 0 5px; border-radius: 4px; background: #23232b; }
+.pcp-meter__bar > span { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: linear-gradient(90deg, #10b981, var(--ok)); transition: width .35s ease; }
+.pcp-warn .pcp-meter__bar > span { background: linear-gradient(90deg, #d97706, var(--warn)); }
+.pcp-bad .pcp-meter__bar > span { background: linear-gradient(90deg, #dc2626, var(--bad)); }
+.pcp-tick { position: absolute; top: -3px; bottom: -3px; width: 1px; background: rgba(244, 244, 246, .45); }
+.pcp-tick b { position: absolute; top: -14px; left: 50%; transform: translateX(-50%); font: 600 9px var(--font-mono); color: var(--ink-3); }
+.pcp-meter__foot { display: flex; justify-content: space-between; gap: 8px; font-size: 10.5px; color: var(--ink-3); }
+.pcp-meter__foot span:last-child { text-align: right; }
+.pcp-ok .pcp-meter__foot span:first-child { color: var(--ok); }
+.pcp-warn .pcp-meter__foot span:first-child { color: var(--warn); }
+.pcp-bad .pcp-meter__foot span:first-child { color: var(--bad); }
+.pcp-spec { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.pcp-spec div { display: flex; flex-direction: column; gap: 2px; padding: 8px 9px; border-radius: 7px; background: var(--bg-surface); border: 1px solid var(--border); }
+.pcp-spec span { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); font-weight: 600; }
+.pcp-spec strong { font-size: 12px; color: var(--ink); line-height: 1.3; }
+.pcp-spec em { font-style: normal; font-size: 10.5px; color: var(--ink-3); line-height: 1.3; }
+.pcp-answer { border-left: 3px solid var(--ok); background: rgba(52, 211, 153, .06); border-radius: 0 7px 7px 0; padding: 8px 12px; }
+.pcp-answer p { margin: 0 0 6px; line-height: 1.5; }
+.pcp-answer p:last-child { margin-bottom: 0; }
+.pcp-answer strong { color: var(--ink); }
+.pcp-muted { color: var(--ink-3); font-size: 10.5px; margin: 0; }
+@media (max-width: 640px) { .pcp-meters { grid-template-columns: 1fr; } .pcp-spec { grid-template-columns: 1fr 1fr; } }
+.pcp-meter__bar--ticks { margin-top: 20px; }
+
+/* Keyboard focus, everywhere */
+:where(button, summary, a, select, input, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Map windows never leave the stage on short screens (Lab and Thermal) */
+.lab-map-window { max-height: calc(100% - 24px); overflow: auto; }
+@media (max-height: 560px) {
+  .th-map-window .heat-chart { height: 72px; }
+  .lab-map-window .map-win__body { max-height: calc(100vh - var(--topbar-h) - 90px); overflow: auto; }
+}
+
+/* Narrow screens (tablets, phones, meeting windows): the drawer floats over
+   the stage instead of taking its width, and the top bar scrolls sideways. */
+@media (max-width: 900px) {
+  .topbar { grid-template-columns: auto 1fr auto; gap: 8px; padding: 0 8px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .topbar::-webkit-scrollbar { display: none; }
+  .topbar__left, .topbar__center, .topbar__right { gap: 6px; flex-shrink: 0; }
+  .wordmark__title, .win-tab__count, #backend-status-badge { display: none; }
+  .studio-layout, .studio-layout.is-collapsed { grid-template-columns: var(--rail-w) 0 1fr; position: relative; }
+  /* The floating drawer takes no grid cell: keep the stage in the last column. */
+  .studio-layout > .viewport-stage, .studio-layout > .lab-stage-col { grid-column: 3; grid-row: 1; min-width: 0; }
+  .leica-drawer { position: absolute; z-index: 30; top: 0; bottom: 0; left: var(--rail-w);
+    width: min(var(--drawer-w), calc(100vw - var(--rail-w) - 36px)); box-shadow: 12px 0 30px rgba(0, 0, 0, .5); }
+  .lab-map-window { width: min(300px, calc(100vw - var(--rail-w) - 24px)); }
+  .tb-menu__pop { position: fixed; top: calc(var(--topbar-h) + 4px); right: 8px; left: auto; max-width: calc(100vw - 16px); }
+}
+@media (max-width: 520px) {
+  :root { --rail-w: 44px; }
+  .win-tab { padding-inline: 8px; }
+  .stage-telemetry { font-size: 10px; }
+}

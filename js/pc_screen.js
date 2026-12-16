@@ -151,7 +151,7 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
     ctx.fillStyle = pulse < 60 ? '#34d399' : '#1d7a59';
     ctx.beginPath(); ctx.arc(W - 156, 21, 5, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#9aa3b2'; ctx.font = '500 13px "Consolas", monospace';
-    ctx.fillText(`LIVE  ${req ? req.fps.toFixed(0) : '–'} fps`, W - 144, 21);
+    ctx.fillText(`SIMULATED  ${req ? req.fps.toFixed(0) : '–'} fps`, W - 144, 21);
     ctx.fillText(target ? 'TARGET · ' + target.id.toUpperCase() : 'FLOUR', 400, 21);
     // VIS push-broom image with the true pixel grid, newest line on top.
     const px0 = 16, py0 = 66, pw = 600, ph = 420;
@@ -259,97 +259,4 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
     reset() { lines = []; nirLines = []; lastFrame = -1; },
     redraw() { draw(getMetrics()); },
   };
-}
-
-/** Hover card over the industrial PC: required specification, live numbers. */
-export function createPcSpecCard({getSceneView, getMetrics, getSpatialPx, isActive}) {
-  const card = document.createElement('div');
-  card.className = 'pc-spec';
-  card.setAttribute('role', 'tooltip');
-  let view = null, box = null, outline = null, host = null, hover = false, raf = 0, pending = null, t0 = 0;
-  const ray = new T.Raycaster(), ndc = new T.Vector2(), hit = new T.Vector3();
-
-  function attach(v) {
-    view = v;
-    host = v.canvas.parentElement;
-    host.appendChild(card);
-    const chassis = v.scene.getObjectByName('PC_Indus_Chassis') || v.scene.getObjectByName('External_PC_Group');
-    const d = v.getConfig().pc_indus;
-    // The chassis meshes are batched: use its configured envelope at its node.
-    chassis.updateMatrixWorld(true);
-    const c = new T.Vector3().setFromMatrixPosition(chassis.matrixWorld);
-    box = new T.Box3(new T.Vector3(c.x - d.depth_x_mm / 2 * MM, c.y - d.width_y_mm / 2 * MM, c.z - d.height_mm / 2 * MM),
-      new T.Vector3(c.x + d.depth_x_mm / 2 * MM, c.y + d.width_y_mm / 2 * MM, c.z + d.height_mm / 2 * MM));
-    const size = box.getSize(new T.Vector3()).addScalar(.006), mid = box.getCenter(new T.Vector3());
-    outline = new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(size.x, size.y, size.z)),
-      new T.LineBasicMaterial({color: 0x67e8f9, transparent: true, opacity: 0, depthTest: false, toneMapped: false}));
-    outline.position.copy(mid);
-    outline.renderOrder = 20;
-    outline.visible = false;
-    v.scene.add(outline);
-    v.canvas.addEventListener('pointermove', e => { pending = e; if (!raf) raf = requestAnimationFrame(update); });
-    v.canvas.addEventListener('pointerleave', () => setHover(false));
-    v.canvas.addEventListener('pointerdown', () => setHover(false));
-  }
-  function setHover(on, e) {
-    if (on !== hover) {
-      hover = on;
-      card.classList.toggle('is-on', on);
-      outline.visible = on;
-      if (on) { t0 = performance.now(); fill(); animate(); }
-      view?.invalidate?.();
-    }
-    if (on && e) {
-      const r = host.getBoundingClientRect();
-      const x = e.clientX - r.left, y = e.clientY - r.top;
-      card.style.left = Math.min(r.width - 330, Math.max(8, x + 18)) + 'px';
-      card.style.top = Math.min(r.height - card.offsetHeight - 8, Math.max(8, y - card.offsetHeight / 2)) + 'px';
-    }
-  }
-  function animate() {
-    if (!hover) return;
-    const t = (performance.now() - t0) / 1000;
-    outline.material.opacity = .55 + .35 * Math.sin(t * 5);
-    view?.invalidate?.();
-    requestAnimationFrame(animate);
-  }
-  function update() {
-    raf = 0;
-    const e = pending;
-    if (!e || !view || !box || !isActive()) { setHover(false); return; }
-    if (e.buttons) { setHover(false); return; }
-    const r = view.canvas.getBoundingClientRect();
-    ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
-    ray.setFromCamera(ndc, view.camera);
-    const on = Boolean(ray.ray.intersectBox(box, hit));
-    setHover(on, e);
-    if (on) fill();
-  }
-  function fill() {
-    const d = view.getConfig().pc_indus, m = getMetrics(), q = pcRequirements(m, d, getSpatialPx());
-    const bar = f => `<span class="pc-bar"><i style="width:${Math.min(100, 100 * f).toFixed(0)}%"></i></span>`;
-    card.innerHTML = `
-      <h4>Industrial PC · required specification</h4>
-      <p class="pc-sub">2 × ${(q.px / 1e6).toFixed(2)} MP cameras (${q.sensor.join(' × ')}, ${q.bits}-bit) · live cube · client feed</p>
-      <dl>
-        <span class="pc-sec">Now (${q.fps.toFixed(0)} fps) · design point ${q.design} fps</span>
-        <dt>Per camera link</dt><dd>${q.perCam.toFixed(0)} MB/s (${q.perCamDesign.toFixed(0)} at ${q.design} fps)</dd>
-        ${bar(q.perCam / 360)}
-        <dt>Both cameras</dt><dd>${q.total.toFixed(0)} MB/s · ${(q.total * 8 / 1000).toFixed(1)} Gb/s</dd>
-        <dt>Camera interface</dt><dd>${q.link}, 1 port each</dd>
-        <dt>Cube engine</dt><dd>${q.gflops.toFixed(1)} GFLOP/s sustained</dd>
-        ${bar(q.gflops / 60)}
-        <dt>Cube lines out</dt><dd>${q.spatialPx} px × ${q.bands} bands · ${q.cube.toFixed(0)} MB/s</dd>
-        <dt>VIS → NIR register</dt><dd>${q.delay.toFixed(1)} s line buffer (160 mm)</dd>
-        <span class="pc-sec">Recommended</span>
-        <dt>CPU</dt><dd>8+ performance cores, AVX2</dd>
-        <dt>GPU</dt><dd>≥ 8 GB, CUDA / OpenCL (remap + cube)</dd>
-        <dt>RAM</dt><dd>${Math.max(32, 2 * q.ramMinGB)} GB DDR5 (${q.ramMinGB} GB minimum)</dd>
-        <dt>Storage</dt><dd>2 TB NVMe Gen4 · ${q.storageMBs.toFixed(0)} MB/s raw ≈ ${q.recordMin.toFixed(0)} min</dd>
-        <dt>Client uplink</dt><dd>${q.cube > 110 ? '10' : '2.5'} GbE (cube ${q.cube.toFixed(0)} MB/s)</dd>
-        <dt>I/O</dt><dd>encoder in, 2 trigger out, isolated DIO, 24 VDC</dd>
-        <dt>Housing</dt><dd>fanless, sealed (flour dust), 0–50 °C</dd>
-      </dl>`;
-  }
-  return {attach, refresh() { if (hover) fill(); }};
 }

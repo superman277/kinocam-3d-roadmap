@@ -346,7 +346,12 @@ export class ConveyorSimulation {
   }
 
   /** Daheng's UI timer applies a tighter 100 ms limit before advance_sim. */
-  step(dt_real, physicalTravel = false) { return this.advanceSim(Math.min(0.1, dt_real),physicalTravel); }
+  /** Bounded sub-steps (0.1 s each, up to 1 s per call): slow frames keep the real belt speed. */
+  step(dt_real, physicalTravel = false) {
+    let left = Math.min(1, Math.max(0, dt_real)), out;
+    do { const d = Math.min(0.1, left); out = this.advanceSim(d, physicalTravel); left -= d; } while (left > 1e-9);
+    return out;
+  }
 
   snapshot() {
     const m = this.metrics;

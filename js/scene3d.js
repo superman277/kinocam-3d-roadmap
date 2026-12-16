@@ -501,7 +501,7 @@ function prepare(root) {
  * and ports (swapped, hidden or recoloured at run time) are left untouched.
  * Pixels are identical; only the number of draw calls and state changes drops.
  */
-function batchStatic(root, skip=/^(LED_Mount_|Bar_Hanger_|Cooling_Port_)/) {
+function batchStatic(root, skip=/^(LED_Mount_|Bar_Hanger_|Cooling_Port_|Z_Slide)/) {
   if(!root) return 0;
   root.updateMatrixWorld(true);
   const inv=new T.Matrix4().copy(root.matrixWorld).invert();
@@ -989,8 +989,10 @@ export async function createScene3D(element,options={}) {
     const factor=avg>.0185 ? .87 : stable>=5 ? 1.045 : 1;
     const next=clamp(dpr*factor,minimum,cap);
     if(Math.abs(next-dpr)>.02) {
+      // A new drawing buffer starts blank: always draw it again (paused or not).
       renderer.setPixelRatio(dpr=next);
       stable=0;
+      dirty=true;
     }
     sampleCount=frameTime=0;
   }
@@ -1034,19 +1036,24 @@ export async function createScene3D(element,options={}) {
     renderer.render(scene,camera);
     if(ledOverlay.root.visible && ledOverlay.isSmooth()) smoothFX.render(scene,camera,ledOverlay);
     hud.draw(state,w,end,inlet);
+    sceneFrames++;
     options.onFrame?.(state);
   }
+  let lastRendered=false, sceneFrames=0;
   function loop(now) {
     raf=requestAnimationFrame(loop);
     const dt=previous?Math.max(0,(now-previous)/1000):0;
     previous=now;
     if(suspended || document.hidden) {previous=0;return;}
-    adapt(dt);
     if(sim.animated || goal || h!==sim.metrics.height_mm || blend!==sim.metrics.phase-1 ||
        dirty || controls.update(0) || customHS.some(a=>a?.animated && a.root.visible) || cooler?.root.visible) {
+      // Frame times only mean something on frames that render (not while paused).
+      adapt(lastRendered?dt:0);
       dirty=false;
       render(dt);
-    }
+      lastRendered=true;
+      if(dirty){dirty=false;render(0);}     // the buffer was resized by adapt()
+    } else lastRendered=false;
   }
   const invalidate=()=>{dirty=true;};
   controls.addEventListener('change',invalidate);
@@ -1088,6 +1095,18 @@ export async function createScene3D(element,options={}) {
   });
   const installed=original.slice(),serial=[0,0];
 
+  // Suggested mounting frame (posts, rails, Z slide, camera arms and plates,
+  // LED hangers): hidden by default, the mechanical team designs the real one.
+  let frameOn=Boolean(options.showFrame);
+  const gantryBase=scene.getObjectByName('Gantry_Base'), zSlide=scene.getObjectByName('Z_Slide');
+  function applyFrame(){
+    if(gantryBase) for(const c of gantryBase.children) if(c.isMesh) c.visible=frameOn;
+    if(zSlide) zSlide.visible=frameOn;
+    for(let i=0;i<2;i++) if(hangers[i]) hangers[i].visible=frameOn && !(cutaway && i===0);
+    renderer.shadowMap.needsUpdate=true;
+    dirty=true;
+  }
+
   // Both windows share the installed hardware. Only the diagnostic cutaway
   // removes the near head and only the lab substitutes the mean-plane study.
   function applyLightingMode(){
@@ -1099,7 +1118,7 @@ export async function createScene3D(element,options={}) {
     for(let i=0;i<2;i++){
       const hidden=cutaway && i===0;
       rig.mounts[i].visible=!hidden;
-      if(hangers[i])hangers[i].visible=!hidden;
+      if(hangers[i])hangers[i].visible=frameOn && !hidden;
       paths[i].root.visible=!lab && !thermal;
       for(const name of ['IlluminationFanA','IlluminationFanB','Aperture_f4','CollectionFan'])
         paths[i].root.getObjectByName(name).visible=!hidden;
@@ -1119,6 +1138,7 @@ export async function createScene3D(element,options={}) {
     dirty=true;
   }
   applyLightingMode();
+  applyFrame();
 
   // liftMm: height of this optic's frame above the mounted default (mm). Heads
   // with refractive optics sit slightly higher to clear the flour peaks.
@@ -1251,6 +1271,33 @@ export async function createScene3D(element,options={}) {
     installed[0].add(filterGroup);
     dirty=true;
   }
+  /** A world box (mm) is on screen at a useful size (centre in view, > frac of the frame). */
+  function boxInView(min,max,frac=.12){
+    camera.updateMatrixWorld();
+    const c=xyz(...min).lerp(xyz(...max),.5).project(camera);
+    if(c.z>1 || Math.abs(c.x)>.85 || Math.abs(c.y)>.85) return false;
+    let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+    for(const p of boxCorners(min,max)){p.project(camera);x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y);}
+    return Math.max(x1-x0,y1-y0)>frac;
+  }
+  /** The LED head is on screen at a useful size (centre in view, > 6 % of the frame). */
+  function opticsInView(band='uv'){
+    const bar=installed[band==='nir'?1:0];
+    if(!bar) return false;
+    const optics=bar.getObjectByName(band==='nir'?'LED_Optics_NIR':'LED_Optics_UV')||bar.getObjectByName('LED_Optics_UV')||bar;
+    bar.updateMatrixWorld(true);
+    const b=new T.Box3().setFromObject(optics);
+    if(b.isEmpty()) return false;
+    camera.updateMatrixWorld();
+    const c=b.getCenter(new T.Vector3()).project(camera);
+    if(c.z>1 || Math.abs(c.x)>.85 || Math.abs(c.y)>.85) return false;
+    let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+    for(let k=0;k<8;k++){
+      const p=new T.Vector3(k&1?b.max.x:b.min.x,k&2?b.max.y:b.min.y,k&4?b.max.z:b.min.z).project(camera);
+      x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y);
+    }
+    return Math.max(x1-x0,y1-y0)>.12;
+  }
   function focusOptics(band='uv'){
     const bar=installed[band==='nir'?1:0];
     const optics=bar.getObjectByName(band==='nir'?'LED_Optics_NIR':'LED_Optics_UV')||bar.getObjectByName('LED_Optics_UV')||bar;
@@ -1339,7 +1386,10 @@ export async function createScene3D(element,options={}) {
     getBelt:()=>belt,
     getLedField:()=>ledOverlay.getField(),
     /** JPEG snapshots of camera presets (3D + overlay), then the view is restored. */
-    captureViews(names=['isometric'],{width=1600}={}){
+    captureViews(names=['isometric'],{width=1600,hide=[]}={}){
+      // Objects left out of the shots (for example the PC beside a station).
+      const hidden=hide.map(n=>scene.getObjectByName(n)).filter(o=>o?.visible);
+      for(const o of hidden) o.visible=false;
       // A fixed 16:9 drawing buffer for the shots (the CSS size never changes,
       // and everything is restored in the same task, before the next paint).
       const saved={position:camera.position.clone(),target:controls.target.clone(),fov:camera.fov,aspect:camera.aspect,preset,goal,
@@ -1394,10 +1444,16 @@ export async function createScene3D(element,options={}) {
       camera.aspect=saved.aspect;
       camera.position.copy(saved.position);controls.target.copy(saved.target);camera.lookAt(saved.target);camera.fov=saved.fov;camera.updateProjectionMatrix();
       preset=saved.preset;goal=saved.goal;
+      for(const o of hidden) o.visible=true;
       dirty=true;render(0);
       return out;
     },
-    setExcitationFilter,focusOptics,
+    setExcitationFilter,focusOptics,opticsInView,
+    /** Suggested aluminium mounting frame (off by default). */
+    setFrameVisible(on){frameOn=Boolean(on);applyFrame();},
+    isFrameVisible:()=>frameOn,
+    /** The VIS imaging line is on screen at a useful size (manual zoom on the belt counts). */
+    lineInView(){const w=state.belt_width_mm||40;return boxInView([-w/2,-3,0],[w/2,3,2],.3);},
     /** Test card on the belt (targets.js tile) or null for the flour. */
     setBeltTarget(canvas,sizeMM=[50,100]){
       if(beltTexture){beltTexture.dispose();beltTexture=null;}
@@ -1418,7 +1474,8 @@ export async function createScene3D(element,options={}) {
     getLedHardware(channel='UV'){const i=LIGHTS.indexOf(channel);return {mount:rig.mounts[i],bar:installed[i],heatsink:customHS[i]};},
     setHeatsinkDesign,
     invalidate(){dirty=true;},
-    stats(){return {...renderer.info.render,pixelRatio:renderer.getPixelRatio()};},
+    /** frame counts GPU passes (Smooth adds 7 per update); sceneFrames counts displayed scene updates. */
+    stats(){return {...renderer.info.render,sceneFrames,pixelRatio:renderer.getPixelRatio()};},
     isBeltCutaway(){return cutaway;},
     getCameraState:cameraState,getRenderState,getState:()=>state,
     renderFrame(seconds=0){render(seconds);return state;},
