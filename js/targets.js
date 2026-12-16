@@ -112,10 +112,45 @@ function imageTile(img) {
   return c;
 }
 
+function gridCard() {
+  const c=makeCanvas(), g=c.getContext('2d');
+  g.fillStyle='#ebece9'; g.fillRect(0,0,c.width,c.height);
+  g.translate(X(0),px(50)); g.strokeStyle='#14191b';
+  for(let i=-25;i<=25;i++){
+    const d=px(2*i);
+    g.lineWidth=px(i%5 ? .115 : .24);
+    g.beginPath(); g.moveTo(d,-px(50)); g.lineTo(d,px(50));
+    g.moveTo(-px(25),d); g.lineTo(px(25),d); g.stroke();
+  }
+  g.beginPath(); g.arc(0,0,px(.55),0,2*Math.PI); g.fillStyle='#14191b'; g.fill();
+  return c;
+}
+
+function leafCard() {
+  const c=makeCanvas(), g=c.getContext('2d');
+  g.fillStyle='#efeee7'; g.fillRect(0,0,c.width,c.height);
+  g.translate(X(0),px(50)); g.scale(PX_PER_MM,PX_PER_MM); g.rotate(-.97);
+  const blade=new Path2D('M0 16 C-8 12 -14 3 0 -18 C3 -10 17 2 0 16Z');
+  const fill=g.createLinearGradient(-9,0,9,0);
+  for(const [x,k] of [[0,'#1c4024'],[.49,'#78a641'],[.5,'#3b6735'],[1,'#93b754']]) fill.addColorStop(x,k);
+  g.fillStyle=fill; g.fill(blade);
+  g.strokeStyle='#c0d182'; g.lineWidth=.27;
+  g.beginPath(); g.moveTo(-.5,20); g.lineTo(0,-17); g.stroke();
+  g.clip(blade);
+  for(let k=0;k<22;k++) for(const sign of [-1,1]){
+    const y=15-k*1.35;
+    g.lineWidth=k%3 ? .066 : .14;
+    g.beginPath();g.moveTo(0,y);g.quadraticCurveTo(6*sign,y-3,9*sign,y-10);g.stroke();
+  }
+  return c;
+}
+
 export function createTargetLibrary() {
   const cache = new Map();
   let userImage = null;
   function make(id) {
+    if (id === 'leaf') return leafCard();
+    if (id === 'grid') return gridCard();
     if (id === 'colors') return colorMatrix();
     if (id === 'bars') return bars();
     if (id === 'star') return star();
@@ -129,7 +164,7 @@ export function createTargetLibrary() {
       const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
       const W = canvas.width, H = canvas.height;
       cache.set(id, {
-        id, canvas, sizeMM: TILE_MM, pxPerMm: PX_PER_MM,
+        id, canvas, pixels:data, sizeMM: TILE_MM, pxPerMm: PX_PER_MM,
         /** Reflectance at (x mm across, u mm along the belt), nearest texel. */
         sample(x, u, out) {
           const i = Math.max(0, Math.min(W - 1, Math.floor((x + TILE_MM[0] / 2) * PX_PER_MM)));

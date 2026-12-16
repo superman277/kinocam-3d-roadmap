@@ -348,7 +348,7 @@
                     <div class="ctrl__row">
                       <label class="ctrl__label" for="sp-speed">Exact Speed</label>
                       <div class="num-wrap">
-                        <input id="sp-speed" class="num-input" type="number" min="0.01" max="50000" step="0.5" value="30.00">
+                        <input id="sp-speed" class="num-input" type="number" min="0.01" max="50000" step="any" value="30.00">
                         <span class="num-unit">mm/s</span>
                       </div>
                     </div>
@@ -359,12 +359,14 @@
                 <summary class="fold__head"><span>Line scan</span></summary>
                 <div class="fold__body">
                   <div class="kv-row"><span>Travel during exposure</span><strong class="motion-dy" id="motion-dy"></strong></div>
+                  <div class="kv-row"><span>Δx on belt · 960 px</span><strong class="mono-val" id="motion-dx"></strong></div>
                   <div class="kv-row"><span>Line pitch</span><strong class="mono-val" id="motion-pitch"></strong></div>
                   <div class="kv-row"><span id="motion-gap"></span><strong class="mono-val" id="motion-fps"></strong></div>
                   <div class="motion-views">
                     <button class="btn-outline" type="button" id="motion-focus">Δy cutaway</button>
                     <button class="btn-outline" type="button" id="motion-reset">Full rig</button>
                   </div>
+                  <button type="button" class="btn-outline scan-toggle" id="scan-toggle" aria-controls="scan-preview" aria-expanded="false">Open scan preview ↗</button>
                   <label class="motion-option" title="When the view is on the belt, the LED head, or zoomed in on the line: the line view refits to the new Δy. Elsewhere (PC screen, overview) the view stays."><input id="motion-auto" type="checkbox" checked> Follow Δy in the line view on speed change</label>
                   <div class="ctrl adv-only">
                     <label class="ctrl__row" for="flour-sigma" title="Total top-to-bottom height difference of the flour surface">Flour height (peak-to-valley) <output id="sigma-value">5.0 mm</output></label>
@@ -380,7 +382,7 @@
                     <div class="ctrl__row">
                       <label class="ctrl__label" for="sp-exp">Exposure (t<sub>exp</sub>)</label>
                       <div class="num-wrap">
-                        <input id="sp-exp" class="num-input" type="number" min="0.01" max="5000" step="0.5" value="10.000">
+                        <input id="sp-exp" class="num-input" type="number" min="0.05" max="500" step="any" value="10.000">
                         <span class="num-unit">ms</span>
                       </div>
                     </div>
@@ -394,12 +396,18 @@
 
                   <div class="ctrl">
                     <div class="ctrl__row">
-                      <label class="ctrl__label" for="sp-fps">Camera Max FPS</label>
+                      <label class="ctrl__label" for="sp-fps">FPS cap · 0 = auto</label>
                       <div class="num-wrap">
-                        <input id="sp-fps" class="num-input" type="number" min="0" max="10000" step="10" value="100">
+                        <input id="sp-fps" class="num-input" type="number" min="0" max="10000" step="any" value="0">
                         <span class="num-unit">fps</span>
                       </div>
                     </div>
+                    <div class="ctrl__row">
+                      <label class="ctrl__label" for="spectral-rows">Spectral crop</label>
+                      <select id="spectral-rows" class="sel sel--sm" aria-label="Spectral crop for both stations"></select>
+                    </div>
+                    <div class="scan-info" id="crop-timing"></div>
+                    <small class="scan-hint">VIS + NIR · USB 3.0 · packed 12-bit. Rate estimates use calibrated crop points and ≈0.5 ms overhead. Check spectral coverage and timing on hardware.</small>
                   </div>
                 </div>
               </details>
@@ -445,9 +453,13 @@
               <details class="fold adv-only" open>
                 <summary class="fold__head"><span>Optical Metrology</span></summary>
                 <div class="fold__body">
+                  <div class="metro-row">
+                    <div class="metro-row__top"><span>Δx · across belt</span><strong id="data-dx" class="mono-val"></strong></div>
+                    <div class="metro-row__sub">960 samples · 3.125 µm at the slit</div>
+                  </div>
                   <div id="tile-dy" class="metro-row" data-state="ok">
                     <div class="metro-row__top">
-                      <span>Along-track Δy</span>
+                      <span>Exposure travel Δy</span>
                       <strong id="tile-dy-val" class="mono-val">0.30 mm</strong>
                     </div>
                     <div id="tile-dy-sub" class="metro-row__sub">300 µm · Eff. 0.88 mm</div>
@@ -463,7 +475,7 @@
 
                   <div id="tile-fps" class="metro-row" data-state="ok">
                     <div class="metro-row__top">
-                      <span>Required FPS</span>
+                      <span>Exposure-only rate</span>
                       <strong id="tile-fps-val" class="mono-val">100.0 fps</strong>
                     </div>
                     <div id="tile-fps-sub" class="metro-row__sub">10 ms line period</div>
@@ -471,8 +483,8 @@
 
                   <div id="tile-cam" class="metro-row" data-state="ok">
                     <div class="metro-row__top">
-                      <span>Camera Limit</span>
-                      <strong id="tile-cam-val" class="mono-val">Max 100 fps</strong>
+                      <span>Capture rate</span>
+                      <strong id="tile-cam-val" class="mono-val">–</strong>
                     </div>
                     <div id="tile-cam-sub" class="metro-row__sub">Zero gaps</div>
                   </div>
@@ -515,15 +527,11 @@
                 </div>
               </details>
               <details class="fold" open>
-                <summary class="fold__head"><span>True image resolution</span></summary>
+                <summary class="fold__head"><span>Spatial sampling</span></summary>
                 <div class="fold__body">
-                  <div class="ctrl__row">
-                    <label class="ctrl__label" for="target-px" title="Spatial pixels the slit covers on the sensor, along the imaged line">Pixels along the line</label>
-                    <input id="target-px-num" class="num-input" type="number" min="100" max="2000" step="10" value="500" aria-label="Pixels along the line">
-                  </div>
-                  <input id="target-px" class="slider" type="range" min="100" max="2000" step="10" value="500" aria-label="Pixels along the line">
-                  <div class="scale-row"><span>100</span><span>500</span><span>2000 px</span></div>
                   <div class="res-facts">
+                    <span>Across the slit</span><strong>960 px</strong>
+                    <span>Δx at slit · fixed</span><strong>3.125 µm</strong>
                     <span>Δx (pixel pitch on the belt)</span><strong id="res-dx">–</strong>
                     <span>Δy (line pitch, belt travel per frame)</span><strong id="res-dy">–</strong>
                     <span title="Two samples per period (Nyquist): the finest pattern that can be sampled, not a guaranteed resolved detail">Sampling limit (period = 2 × pitch)</span><strong id="res-bar">–</strong>
@@ -647,6 +655,25 @@
         <section id="viewport-stage" class="viewport-stage" aria-label="Main 3D Instrument Stage">
           <!-- Shared live Three.js WebGL2 mount (reparented seamlessly to Window 2 when Lighting Lab is open!) -->
           <div id="three-canvas-host" class="three-host" data-kinocam-viewport="true"></div>
+          <aside id="scan-preview" aria-label="Simulated line scan" hidden>
+            <header><strong>Scan preview</strong><span>Simulation</span>
+              <button type="button" id="scan-close" aria-label="Close scan preview">×</button></header>
+            <div class="scan-controls">
+              <select id="scan-target" class="sel sel--sm" aria-label="Preview target">
+                <option value="star">Siemens star</option><option value="bars">Resolution bars</option>
+                <option value="grid">2 mm grid</option><option value="leaf">Leaf</option>
+                <option value="colors">Colour chart</option><option value="image">Sample image</option>
+              </select>
+              <select id="scan-channel" class="sel sel--sm" aria-label="Line selection">
+                <option value="all">All lines</option><option value="single">One UV band</option>
+              </select>
+            </div>
+            <canvas width="960" height="576" id="scan-image" aria-label="Sampled test pattern on the belt"></canvas>
+            <table aria-label="Object plane sampling"><thead><tr><th>Axis</th><th>Pitch</th><th>Field</th></tr></thead>
+              <tbody><tr><th>Δx</th><td id="scan-dx"></td><td id="scan-fovx"></td></tr>
+              <tr><th>Δy</th><td id="scan-dy"></td><td id="scan-fovy"></td></tr></tbody></table>
+            <div id="scan-caption"></div>
+          </aside>
 
           <!-- Graceful 2D fallback when Three.js unavailable -->
           <div id="viewport-fallback" class="viewport-fallback">
@@ -692,7 +719,7 @@
           <!-- Minimal 1-Line Bottom-Left Telemetry Strip -->
           <div class="stage-telemetry">
             <span id="telemetry-simple">40 mm · 3.0 cm/s · Δy 0.30 mm</span>
-            <span id="viewport-hud-status" class="adv-only">· FOV 34.5 mm · 100 fps · Contiguous</span>
+            <span id="viewport-hud-status" class="adv-only"></span>
           </div>
         </section>
       </div>
@@ -766,9 +793,10 @@
               </div>
               <section id="study-kpis" class="lab-kpis"></section>
               <div class="lab-plane" id="lab-plane">Mean flour plane · Z = 0 mm</div>
+              <div id="lab-phase-note" class="lab-plane adv-only" hidden>UV estimates use the 365 nm line. Verify pulse overlap and filter transmission for each wavelength.</div>
 
               <details class="fold" open>
-                <summary class="fold__head"><span>Optical design</span><span class="mono-muted">UV in target</span></summary>
+                <summary class="fold__head"><span>Optical design</span><span class="mono-muted" id="lab-rank-title">UV in target</span></summary>
                 <div class="fold__body">
                   <div id="study-compare-bars" class="bar-list" role="listbox" aria-label="Optical design"></div>
                 </div>
@@ -780,7 +808,7 @@
                   <div class="ctrl__row">
                     <span class="ctrl__label" title="A cover window on each LED row: cuts the LED's visible tail that would add to the flour fluorescence">Excitation filter on the LEDs</span>
                     <label class="adv-toggle adv-toggle--compact">
-                      <input id="chk-exc-filter" type="checkbox">
+                      <input id="chk-exc-filter" type="checkbox" checked>
                       <span class="adv-toggle__track"></span>
                     </label>
                   </div>
@@ -805,16 +833,16 @@
                 <summary class="fold__head"><span>Show</span></summary>
                 <div class="fold__body">
                   <div class="chip-grid">
-                    <label class="chip-chk"><input id="chk-led-rays" type="checkbox" checked><span>Rays</span></label>
+                    <label class="chip-chk"><input id="chk-led-rays" type="checkbox" checked><span id="led-draw-label">Beam</span></label>
                     <label class="chip-chk adv-only" title="Include rays landing outside the 4 mm line and rays lost in the housing"><input id="chk-led-miss" type="checkbox" checked><span>Spill</span></label>
                     <label class="chip-chk"><input id="chk-led-irr" type="checkbox" checked><span>Heatmap</span></label>
                     <label class="chip-chk adv-only"><input id="chk-led-ko" type="checkbox"><span>Keep-Out</span></label>
                     <label class="chip-chk"><input id="chk-led-hs" type="checkbox" checked><span>Heatsinks</span></label>
                   </div>
                   <div class="ctrl__row">
-                    <span class="ctrl__label" title="Blend the traced rays into a continuous light field and interpolate the irradiance map">Smooth illumination</span>
+                    <span class="ctrl__label" title="Continuous boundary of the traced light reaching the target. Turn off to inspect individual rays.">Beam envelope</span>
                     <label class="adv-toggle adv-toggle--compact">
-                      <input id="chk-led-smooth" type="checkbox">
+                      <input id="chk-led-smooth" type="checkbox" checked>
                       <span class="adv-toggle__track"></span>
                     </label>
                   </div>
@@ -822,6 +850,7 @@
               </details>
               <details class="fold" open>
                 <summary class="fold__head"><span>Ray sample</span><span id="ray-source" class="mono-muted"></span></summary>
+                <small class="scan-hint" id="envelope-hint">Turn off Envelope to inspect individual rays. The map uses the full trace.</small>
                 <div class="fold__body">
                   <div class="ctrl">
                     <div class="ctrl__row">
@@ -900,7 +929,7 @@
         <section class="lab-stage-col" aria-label="Ray-traced 3D lighting viewport">
           <div class="lab-toolbar">
             <div class="lab-toolbar__group">
-              <label class="chip-chk" title="Continuous light field instead of discrete rays"><input id="chk-led-smooth-quick" type="checkbox"><span>Smooth</span></label>
+              <label class="chip-chk" title="Continuous light field instead of discrete rays"><input id="chk-led-smooth-quick" type="checkbox" checked><span>Envelope</span></label>
               <button id="btn-open-thermal" class="chip-chk chip-link" type="button" title="Heat propagation and holder design: Thermal tab">Thermal ↗</button>
             </div>
             <div class="lab-toolbar__group">
@@ -908,13 +937,14 @@
               <button id="btn-lab-overview" class="btn-outline btn-xs" type="button">Full Rig</button>
               <button id="btn-led-upload" class="btn-outline btn-xs adv-only" type="button" title="Swap custom LED bar .glb">Load .glb</button>
               <input id="inp-led-glb" type="file" accept=".glb,.gltf" hidden>
-              <button id="btn-lab-cycles" class="btn-primary btn-xs adv-only" type="button" title="Render this lighting view in Blender Cycles">Cycles RT</button>
+              <button id="btn-lab-cycles" class="btn-primary btn-xs adv-only" type="button" title="Render the hardware and irradiance map in Cycles. The beam envelope and filter plate are interactive overlays only.">Cycles RT</button>
             </div>
           </div>
           <!-- The live Three.js host is re-parented here in the Lighting Lab. -->
           <div id="lab-viewport-stage" class="lab-viewport-stage">
             <div class="ray-key" id="ray-key">
               <span id="lab-target">UV · target</span><span id="lab-spill">Spill</span><span id="lab-lost" style="--ray-color:#8e97a3" hidden>Lost (housing, escaped)</span>
+              <span id="lab-filter-badge" style="--ray-color:#9685ff" hidden></span>
             </div>
 
             <!-- Fixed bottom-right window: irradiance map, or heat propagation -->
@@ -1037,7 +1067,7 @@
                 </div>
               </details>
               <div class="ctrl__row heat-scale-row">
-                <span class="ctrl__label" title="Absolute: ambient to the hottest steady value. Gradient: coolest to hottest point right now, to see the heat spread from the boards into the fins.">Colour scale</span>
+                <span class="ctrl__label" title="Gradient starts at the coolest solid and spans three times the current temperature spread.">Colour scale</span>
                 <div class="seg" role="group" aria-label="Colour scale">
                   <button class="seg__btn is-active" type="button" data-th-scale="absolute">Absolute</button>
                   <button class="seg__btn" type="button" data-th-scale="gradient">Gradient</button>

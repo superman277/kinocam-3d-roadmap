@@ -230,7 +230,9 @@ function opticsRows(data, choice, beltMm, filterFor = null) {
       if (!m) continue;
       const scale = band === 'nir' ? (choice?.scale_nir ?? 1) : (choice?.scale_uv ?? 1);
       const hs = p['height_' + band], T = band === 'uv' && filterFor ? filterFor(p.id) : null;
-      rows.push({design: p.short, id: p.id, band: band.toUpperCase(), P: m.P_target_W * scale, eta: m.eta, U: m.U_minmax, Emean: m.E_mean_W_cm2 * scale,
+      const transmission = band === 'uv' && filterFor ? T : 1;
+      const meanAtBelt = transmission == null ? null : m.E_mean_W_cm2 * scale * transmission;
+      rows.push({meanAtBelt, design: p.short, id: p.id, band: band.toUpperCase(), P: m.P_target_W * scale, eta: m.eta, U: m.U_minmax, Emean: m.E_mean_W_cm2 * scale,
         Epeak: m.E_peak_W_cm2 * scale, lift: g.mount_lift_mm ?? 0, clearance: g.clearance_mm, camMargin: g.keepout?.min_margin_to_16mm_f4_cone_mm,
         valley: hs ? hs.valley[w] * scale : null, crest: hs ? hs.crest[w] * scale : null, T, after: T != null ? m.P_target_W * scale * T : null});
     }
@@ -262,13 +264,13 @@ export function buildReport(ctx) {
   d.table(['Tab', 'Group', 'Dimension', 'Value', 'Unit'], ctx.dims, [12, 22, 46, 12, 7]);
   d.heading('2. Optics and flux (UV 365 nm / NIR 980 nm, in the ' + ctx.beltMm + ' × 4 mm line)');
   d.text(`Power per head: ${ctx.powerW} W electrical (Nichia NVSU233B, 26 LEDs): ${(ctx.choice?.uv_flux_W ?? 0).toFixed(2)} W UV emitted. NIR source assumed: 26 × 980 nm LEDs in the same 3.5 mm package, 42 % wall-plug efficiency, ${(ctx.choice?.nir_flux_W ?? 0).toFixed(2)} W emitted (no datasheet yet). ` +
-    `Flour −2.5 / +2.5 mm: line power with the whole surface at the valley / crest (520 k rays each). ` +
+    `Mean irradiance includes any fitted filter. Input line power, efficiency, uniformity and valley / crest power (520 k rays each) refer to the unfiltered optic. ` +
     `Monte Carlo trace: ${(ctx.data.trace?.n_per_band / 1e6 || 2.08).toFixed(2)} M rays per band onto the mean flour plane; flour ${ctx.data.trace?.flour_pv_mm ?? 5} mm peak-to-valley; mirrors trimmed at ${ctx.data.trace?.required_clearance_mm ?? 3.5} mm, glass kept ≥ ${ctx.data.trace?.glass_clearance_mm ?? 7.5} mm above the mean flour.`, {size: 8.6});
   const fmt = v => v == null ? '–' : v.toFixed(2);
-  d.table(['Design', 'Band', 'In line (W)', fl?.on ? 'After filter (W)' : 'Filter', 'Flour −2.5 / +2.5 (W)', 'Eff.', 'Unif.', 'E mean (W/cm²)', 'Lowest part (mm)'],
+  d.table(['Design', 'Band', 'Raw (W)', fl?.on ? 'Filtered (W)' : 'Filter', '−2.5 / +2.5 mm (W)', 'Eff.', 'Unif.', 'E mean (W/cm²)', 'Lowest part (mm)'],
     optics.map(r => [r.design + (r.id === ctx.presetId ? ' (selected)' : ''), r.band, r.P.toFixed(2),
       fl?.on ? (r.band === 'UV' ? (r.after != null ? r.after.toFixed(2) + ' (' + (100 * r.T).toFixed(0) + ' %)' : 'not loaded') : 'none (NIR)') : 'off',
-      r.valley == null ? '–' : fmt(r.valley) + ' / ' + fmt(r.crest), (100 * r.eta).toFixed(0) + ' %', (100 * r.U).toFixed(0) + ' %', r.Emean.toFixed(2), r.clearance?.toFixed(2) ?? '–']),
+      r.valley == null ? '–' : fmt(r.valley) + ' / ' + fmt(r.crest), (100 * r.eta).toFixed(0) + ' %', (100 * r.U).toFixed(0) + ' %', fmt(r.meanAtBelt), r.clearance?.toFixed(2) ?? '–']),
     [24, 7, 9, 13, 15, 7, 7, 10, 10]);
   if (fl?.on && ctx.filterT) {
     d.text(`Excitation filter fitted: ${fl.label}, as a cover window on the UV LEDs. Selected optic: ${(100 * ctx.filterT.normal).toFixed(0)} % at normal incidence, ` +
@@ -285,8 +287,10 @@ export function buildReport(ctx) {
   }
   d.heading('4. Acquisition PC (required)');
   if (pc) d.table(['Item', 'Value'], [
-    ['Cameras', `2 × ${(pc.px / 1e6).toFixed(2)} MP (${pc.sensor.join(' × ')}), ${pc.bits}-bit`],
-    ['Frame rate now / design point', `${pc.fps.toFixed(0)} fps / ${pc.design} fps`],
+    ['Acquisition crop', `2 × KinoCam · ${pc.roi.join(' × ')} px · packed ${pc.bits}-bit`],
+    ['Slit / belt pitch', `3.125 µm / ${(m.dx_mm*1000).toFixed(2)} µm`],
+    ['Scan', `${m.speed_mm_s} mm/s, ${m.exp_ms} ms, pitch ${m.step_mm.toFixed(4)} mm`],
+    ['Frame rate now / crop ceiling', `${pc.fps.toFixed(2)} fps / ${pc.design} fps`],
     ['Per camera link', `${pc.perCam.toFixed(0)} MB/s now, ${pc.perCamDesign.toFixed(0)} MB/s at ${pc.design} fps`],
     ['Both cameras', `${pc.total.toFixed(0)} MB/s (${(pc.total * 8 / 1000).toFixed(1)} Gb/s)`],
     ['Camera interface', `${pc.link}, one port per camera`],
@@ -295,7 +299,7 @@ export function buildReport(ctx) {
     ['VIS → NIR registration buffer', `${pc.delay.toFixed(1)} s (160 mm)`],
     ['RAM', `${Math.max(32, 2 * pc.ramMinGB)} GB (${pc.ramMinGB} GB minimum)`],
     ['Storage', `2 TB NVMe Gen4, raw ${pc.storageMBs.toFixed(0)} MB/s ≈ ${pc.recordMin.toFixed(0)} min`],
-    ['Uplink to the client', `${pc.cube > 110 ? '10' : '2.5'} GbE`],
+    ['Uplink to the client', `${pc.cube > 290 * .85 ? '10' : '2.5'} GbE`],
     ['Housing', 'fanless, sealed against flour dust, 0–50 °C, 24 VDC, encoder + trigger I/O'],
   ], [30, 70]);
   // Keep the notes and the closing disclaimer together (no page holding the disclaimer alone).
@@ -310,17 +314,21 @@ export function buildReport(ctx) {
       [caseLine], ...(ctx.notes || []).map(n => [n])]},
     {name: 'Dimensions', widths: [14, 30, 52, 12, 8], rows: [note(['Estimates in mm, world frame (X across the belt, Y downstream, Z up from the mean flour).']), header(['Tab', 'Group', 'Dimension', 'Value', 'Unit']),
       ...ctx.dims.map(r => [r[0], r[1], r[2], Number.isFinite(parseFloat(r[3])) && !String(r[3]).includes('x') ? parseFloat(r[3]) : r[3], r[4]])]},
-    {name: 'Optics flux', widths: [30, 8, 14, 12, 14, 14, 14, 10, 10, 16, 14, 14, 16, 16], rows: [note(['Estimates from the Monte Carlo trace. ' + caseLine + '.']),
-      header(['Design', 'Band', 'In line (W)', 'Filter T', 'After filter (W)', 'Flour -2.5 mm (W)', 'Flour +2.5 mm (W)', 'Efficiency', 'Uniformity', 'E mean (W/cm2)', 'E peak (W/cm2)', 'Head lift (mm)', 'Lowest part (mm)', 'Camera margin (mm)']),
+    {name: 'Optics flux', widths: [30, 8, 14, 12, 14, 14, 14, 10, 10, 16, 14, 14, 16, 16, 23], rows: [note(['Only filtered watts and belt mean include filter loss. Other optical results use bare optics. ' + caseLine + '.']),
+      header(['Design', 'Band', 'Raw line (W)', 'Filter T', 'Filtered (W)', 'Flour -2.5 mm (W)', 'Flour +2.5 mm (W)', 'Efficiency', 'Uniformity', 'Raw E (W/cm2)', 'Raw peak (W/cm2)', 'Head lift (mm)', 'Lowest part (mm)', 'Camera margin (mm)', 'Belt mean (W/cm2)']),
       ...optics.map(r => [r.design, r.band, r.P, fl?.on ? (r.T ?? (r.band === 'UV' ? 'not loaded' : 'none')) : 'off', r.after ?? '', r.valley ?? '', r.crest ?? '',
-        r.eta, r.U, r.Emean, r.Epeak, r.lift, r.clearance ?? '', r.camMargin ?? '']),
+        r.eta, r.U, r.Emean, r.Epeak, r.lift, r.clearance ?? '', r.camMargin ?? '', r.meanAtBelt ?? '']),
       ...(fl?.on && ctx.filterT ? [[], header(['Excitation filter fitted: ' + fl.label + ' (selected optic)', '', 'Transmission']), ['Normal incidence', '', ctx.filterT.normal], ['Cover window on the LEDs', '', ctx.filterT.led], ['Exit window', '', ctx.filterT.exit]]
         : [[], ['Excitation filter: not fitted']])]},
     {name: 'Thermal', widths: [8, 30, 10, 10, 10, 12, 14, 14, 10, 14, 14], rows: [note(['Steady-state estimates, 2D model, ambient ' + (th?.ambientC ?? 25) + ' °C.']),
       header(['Head', 'Design', 'Cooling', 'Heat (W)', 'Tj (°C)', 'Holder max (°C)', 'R holder (K/W)', 'R junction-air', 'Mass (g)', 'Surface (cm2)', 'Coolant (°C)']),
       ...(th?.designs || []).map(r => [r.band.toUpperCase(), r.form.short, r.cooling, r.heatW, r.tj, r.tmax, r.rSink, r.rJA, r.mass_g, r.area_cm2, r.tWater ?? ''])]},
     {name: 'PC', widths: [34, 60], rows: [note(['Estimated requirements for 2 cameras and live cubes.']), header(['Item', 'Value']),
-      ...(pc ? [['Per camera link (MB/s, now)', pc.perCam], ['Per camera link (MB/s, design fps)', pc.perCamDesign], ['Both cameras (MB/s)', pc.total],
+      ...(pc ? [['Spatial columns', pc.roi[0]], ['Spectral rows', pc.roi[1]], ['Crop ceiling (fps)', pc.design], ['Capture (fps)', pc.fps], ['USB 3.0 ports', 2]] : []),
+      ['Belt speed (mm/s)',m.speed_mm_s],['Exposure (ms)',m.exp_ms],['Slit pitch (µm)',m.slit_dx_um],
+      ['Across belt (µm)',1000*m.dx_mm],['Line pitch (mm)',m.step_mm],['Motion (mm)',m.dy_mm],
+      ['Projected line (mm)',m.fov_x_mm],['Footprint (mm)',m.dy_eff_mm],['Unscanned (mm)',m.unsampled_mm],
+      ...(pc ? [['Per camera link (MB/s, now)', pc.perCam], ['Per camera link (MB/s, crop ceiling)', pc.perCamDesign], ['Both cameras (MB/s)', pc.total],
         ['Camera interface', pc.link], ['Cube engine (GFLOP/s)', pc.gflops], ['Cube lines out (MB/s)', pc.cube], ['Spectral bands', pc.bands],
         ['VIS-NIR buffer (s)', pc.delay], ['RAM minimum (GB)', pc.ramMinGB], ['Raw recording on 2 TB (min)', pc.recordMin]] : [])]},
   ];

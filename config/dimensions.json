@@ -11,7 +11,7 @@
   "kinocam": {
     "reference": "KinoCam",
     "depth_x_mm": 50, "width_y_mm": 50, "height_mm": 140,
-    "max_fps": 100
+    "interface": "USB 3.0"
   },
   "objective": {
     "reference": "Thorlabs MVL16M23",
@@ -45,7 +45,7 @@
     "center_x_mm": -80, "clearance_from_outlet_mm": 43,
     "monitor_width_mm": 360, "monitor_height_mm": 225, "monitor_depth_mm": 24,
     "stand_height_mm": 48, "monitor_yaw_deg": -13,
-    "sensor_mp": 2.07, "sensor_px": [1920, 1080], "bit_depth": 12, "design_fps": 60, "spatial_px": 500
+    "roi_px": [960, 1080], "bit_depth": 12, "design_fps": 60, "spatial_px": 960
   },
   "gantry": {
     "backset_mm": 100, "post_width_mm": 32, "beam_depth_mm": 25,

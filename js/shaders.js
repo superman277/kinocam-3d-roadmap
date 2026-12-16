@@ -155,15 +155,15 @@ const stripFragment = /* glsl */`
     #include <colorspace_fragment>
   }`;
 
-/** One draw call for up to 28 history strips, 28 gaps and the active exposure. */
+/** Two 28-exposure histories plus gaps and active sweep in one draw. */
 function stripBatch(parent,surface) {
   const quad = new T.PlaneGeometry(1,1,40,4);
   const geo = new T.InstancedBufferGeometry();
   geo.setIndex(quad.index);
   geo.setAttribute('position',quad.attributes.position);
   geo.setAttribute('uv',quad.attributes.uv);
-  const bounds = new T.InstancedBufferAttribute(new Float32Array(64*4),4);
-  const ink = new T.InstancedBufferAttribute(new Float32Array(64*3),3);
+  const bounds = new T.InstancedBufferAttribute(new Float32Array(128*4),4);
+  const ink = new T.InstancedBufferAttribute(new Float32Array(128*3),3);
   geo.setAttribute('bounds',bounds.setUsage(T.DynamicDrawUsage));
   geo.setAttribute('ink',ink.setUsage(T.DynamicDrawUsage));
   const width = uniform(0);
@@ -188,11 +188,12 @@ function stripBatch(parent,surface) {
     width.value = span;
     const cyan = '#05CBE8';
     for (const slice of s.slices) {
-      const fade = Math.max(.23,1-.7*slice.y0_mm/(.62*s.ruler_mm));
+      const fade = Math.max(.23,1-.7*slice.y0_mm/(1.24*s.ruler_mm));
       push(slice.y0_mm,slice.y1_mm,displayPhase2 ? slice.color : cyan,.67*fade,0);
     }
-    if (s.limited) for (const gap of s.gaps)
-      push(gap.y0_mm,gap.y1_mm,gap.color,.96,1);
+    // The projected slit covers half its width on either side of the sweep.
+    for (const gap of s.gaps)
+      push(gap.y0_mm+s.dy_slit_mm/2,gap.y1_mm-s.dy_slit_mm/2,gap.color,.96,1);
     if (s.exposure_open) push(0,s.sweep_mm,displayPhase2 ? s.active_uv_color : cyan,.98,0);
     geo.instanceCount = n;
     bounds.needsUpdate = ink.needsUpdate = true;
@@ -387,7 +388,7 @@ export function parseRayFile(buffer, step = 0.005) {
 /**
  * Interactive 3D overlays from Claude's uv_line_sim Monte Carlo ray-trace:
  *  - Traced target & spill ray paths in KinoCam mm coordinates (lines or a
- *    smooth additive light field), their last point draped on the flour relief
+ *    continuous percentile envelope), their last point draped on the flour relief
  *  - 2D Inferno belt irradiance heatmap draped on the same moving flour as the
  *    instrument (bicubic, optional display smoothing) + 4 mm target frame
  *  - Translucent cyan camera keep-out wedge
@@ -439,7 +440,6 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
   const rayFragment = /* glsl */`
     uniform vec3 tint;
     uniform float intensity;
-    uniform float soft;
     varying float offset;
     varying float weight;
     varying float along;
@@ -447,24 +447,15 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
       float d = offset * offset;
       float a;
       vec3 c;
-      if (soft > .5) {
-        // Smooth mode: every recorded path as a thin, faint line summed in a
-        // float buffer, then blurred (createSmoothRayFX). Density of paths,
-        // not ribbon width, makes the continuous light field.
-        a = intensity * weight * exp(-2.2 * d);
-        c = tint;
-      } else {
-        float core = exp(-19. * d);
-        float halo = exp(-4.2 * d);
-        a = intensity * weight * (.84 * core + .23 * halo);
-        c = mix(tint, vec3(1.), .26 * core);
-      }
+      float core = exp(-16. * d);
+      float halo = exp(-4.2 * d);
+      a = intensity * weight * (.89 * core + .24 * halo);
+      c = mix(tint, vec3(1.), .28 * core);
       gl_FragColor = vec4(c, a);
       #include <colorspace_fragment>
     }`;
   function rayMaterial(ink) {
-    return effect(rayFragment, {...surface, tint: ink, viewport, intensity: uniform(.48), halfWidth: uniform(4.2),
-      soft: uniform(0)}, rayVertex);
+    return effect(rayFragment, {...surface, tint: ink, viewport, intensity: uniform(.7), halfWidth: uniform(5.1)}, rayVertex);
   }
   const hitMat = rayMaterial(tint), missMat = rayMaterial(color('#71bde6')), lostMat = rayMaterial(color('#8e97a3'));
   let hitLines, missLines, lostLines, presetData;
@@ -491,24 +482,93 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     root.add(mesh);
     return mesh;
   }
+  // A continuous surface for each row, reconstructed from successful paths.
+  // Intersect the actual polyline segments with planes perpendicular to the
+  // row-to-target axis. The central 96% transverse interval rejects outliers.
+  // This is a geometric envelope, not a second radiometry calculation.
+  const beams=new T.Group();
+  beams.name='Beam_Envelopes';
+  root.add(beams);
+  const beamMat=effect(`
+    uniform vec3 tint;
+    varying float progress;
+    varying float edge;
+    void main(){
+      vec3 ink=mix(tint,vec3(1.),.10+.16*edge+.09*progress);
+      gl_FragColor=vec4(ink,.29+.20*edge+.10*progress);
+      #include <colorspace_fragment>
+    }`,{...surface,tint},`
+    ${bedGLSL}
+    varying float progress;
+    varying float edge;
+    void main(){
+      vec3 p=position;
+      progress=uv.x;
+      p.z+=smoothstep(.72,1.,progress)*relief(p.xy).x;
+      vec4 v=modelViewMatrix*vec4(p,1.);
+      edge=pow(1.-abs(dot(normalize(normalMatrix*normal),normalize(v.xyz))),2.);
+      gl_Position=projectionMatrix*v;
+    }`);
+  function clearBeams(){
+    for(const o of beams.children)o.geometry.dispose();
+    beams.clear();
+  }
+  function envelope(paths,sign){
+    const row=paths.filter(p=>sign*p[1]>0);
+    if(!row.length)return;
+    const y=row.reduce((v,p)=>v+p[1],0)/row.length;
+    const z=row.reduce((v,p)=>v+p[2],0)/row.length;
+    const length=Math.hypot(y,z);
+    if(length<.01)return;
+    const uy=y/length, uz=z/length, sections=20, sides=32;
+    const bins=Array.from({length:sections+1},()=>[]);
+    for(const p of row){
+      for(let j=3;j<p.length;j+=3){
+        const u=p[j-2]*uy+p[j-1]*uz, v=p[j+1]*uy+p[j+2]*uz;
+        if(u-v<1e-6)continue;
+        const start=Math.max(1,Math.ceil(sections*(1-u/length)));
+        for(let i=start;i<sections && length*(1-i/sections)>=v;i++){
+          const f=(u-length*(1-i/sections))/(u-v);
+          bins[i].push((p[j-2]+f*(p[j+1]-p[j-2]))*uz-(p[j-1]+f*(p[j+2]-p[j-1]))*uy);
+        }
+      }
+    }
+    const rings=bins.map((b,i)=>{
+      if(i===0)return [-.72,.72];
+      if(i===sections)return [-2,2];
+      b.sort((a,b)=>a-b);
+      return b.length?[b[Math.floor(.02*b.length)],b[Math.floor(.98*b.length)]]:[-1,1];
+    });
+    const pos=[],uv=[],idx=[];
+    for(let i=0;i<=sections;i++){
+      const t=i/sections, axial=length*(1-t), span=25*(1-t)+state.width*.5*t;
+      const [lo,hi]=rings[i].map((v,k)=>i===0||i===sections?v:(rings[i-1][k]+2*v+rings[i+1][k])*.25);
+      for(let j=0;j<sides;j++){
+        const a=j*2*Math.PI/sides;
+        const square=v=>Math.sign(v)*Math.pow(Math.abs(v),.32);
+        const q=(lo+hi)*.5+Math.max(.15,(hi-lo)*.5)*square(Math.sin(a));
+        const end=T.MathUtils.smoothstep(t,.76,1);
+        pos.push(span*square(Math.cos(a)),axial*uy+q*(uz+(1-uz)*end),axial*uz-q*uy*(1-end));
+        uv.push(t,j/sides);
+        if(i>0){
+          const a0=(i-1)*sides+j,a1=(i-1)*sides+(j+1)%sides;
+          idx.push(a0,a1,a0+sides,a1,a1+sides,a0+sides);
+        }
+      }
+    }
+    const g=new T.BufferGeometry();
+    g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+    g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+    g.setIndex(idx);g.computeVertexNormals();
+    const mesh=new T.Mesh(g,beamMat);
+    mesh.name=sign>0?'Envelope_A':'Envelope_B';
+    mesh.renderOrder=7; mesh.frustumCulled=false; beams.add(mesh);
+  }
   function styleRays() {
-    const soft = state.smooth;
-    // One brightness per ray for every fate, so the picture keeps the real
-    // proportions of line, outside and lost rays (a uniform emission sample).
-    const nAll = Math.max(1, [hitLines, missLines, lostLines].reduce((s, l) => s + (l?.userData.paths || 0), 0));
-    const nHit = Math.max(1, hitLines?.userData.paths || 1);
-    for (const [mat, lines, dim] of [[hitMat, hitLines, 1], [missMat, missLines, .62], [lostMat, lostLines, .5]]) {
-      const u = mat.uniforms;
-      u.soft.value = soft ? 1 : 0;
-      // Smooth: float accumulation (createSmoothRayFX), so a
-      // ray's weight is a share of the total light, not a display opacity.
-      u.halfWidth.value = soft ? 1.7 : 4.2;
-      u.intensity.value = soft
-        ? 240 / nHit * dim
-        : Math.min(.99, 8.5 / Math.sqrt(nAll)) * dim;
-      const blending = soft ? T.AdditiveBlending : T.NormalBlending;
-      if (mat.blending !== blending) { mat.blending = blending; mat.needsUpdate = true; }
-      lines?.layers.set(soft ? 1 : 0);
+    const n=Math.max(1,root.userData.displayed);
+    for(const [mat,dim] of [[hitMat,1],[missMat,.64],[lostMat,.4]]){
+      mat.uniforms.halfWidth.value=5.1;
+      mat.uniforms.intensity.value=Math.max(.31,Math.min(1,17/Math.sqrt(n)))*dim;
     }
   }
   // Uniform is a balanced *display* sample across both rows and 13 packages.
@@ -540,34 +600,36 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     for (const lines of [hitLines, missLines, lostLines]) if (lines) { lines.removeFromParent(); lines.geometry.dispose(); }
     const rays = raySource();
     const fits = p => Math.abs(p[p.length - 3]) <= state.width / 2;
-    let hitSel, missSel, lostSel = [], mapHit, mapMiss;
+    hitLines=missLines=lostLines=null;
+    clearBeams();
+    const hits=(rays?.hit || []).filter(fits);
+    const spill=(rays?.miss || []).filter(fits);
+    rayField=computeRayField(hits,spill);
+    uploadField();
+    root.userData.displayed=0;
+    if(state.smooth) {
+      envelope(hits,1); envelope(hits,-1);
+      return;
+    }
+    let hitSel, missSel, lostSel=[];
     if (rays?.uniform) {
       // Unbiased sample in emission order: N rays are the first N emitted,
       // whatever they do (line, outside it, lost), so the picture follows the
       // source's real angular emission and the real share of each fate.
       const inLine = p => p.fate === 0 && fits(p);
       const pop = state.missRays ? rays.uniform : rays.uniform.filter(inLine);
-      const drawn = state.smooth ? pop : sample(pop, state.count);
+      const drawn = sample(pop,state.count);
       hitSel = drawn.filter(inLine);
       missSel = drawn.filter(p => p.fate === 1 || (p.fate === 0 && !fits(p)));
       lostSel = drawn.filter(p => p.fate === 2);
-      // The map uses the drawn line hits; Smooth adds every recorded line hit.
-      mapHit = state.smooth ? rays.hit.filter(fits) : hitSel;
-      mapMiss = missSel.filter(fits);
     } else {
-      const hit = (rays?.hit || []).filter(fits);
-      const spill = state.missRays ? (rays?.miss || []).filter(fits) : [];
-      const count = state.smooth ? hit.length + spill.length : state.count;
-      const nSpill = state.smooth ? spill.length
-        : Math.min(spill.length, Math.max(Math.round(count * .22), count - hit.length));
-      hitSel = sample(hit, count - nSpill); missSel = sample(spill, nSpill);
-      mapHit = hitSel; mapMiss = missSel;
+      const outside=state.missRays?spill:[];
+      const nSpill=Math.min(outside.length,Math.max(Math.round(state.count*.22),state.count-hits.length));
+      hitSel=sample(hits,state.count-nSpill); missSel=sample(outside,nSpill);
     }
     hitLines = buildLineSegments(hitSel, hitMat, 'MC_Rays_Hit');
     missLines = buildLineSegments(missSel, missMat, 'MC_Rays_Spill');
     lostLines = buildLineSegments(lostSel, lostMat, 'MC_Rays_Lost');
-    rayField = computeRayField(mapHit, mapMiss);
-    uploadField();
     root.userData.displayed = hitLines.userData.paths + missLines.userData.paths + lostLines.userData.paths;
     styleRays();
   }
@@ -658,58 +720,43 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
   }
   updateTargetFrame(40);
 
-  /**
-   * Irradiance map from the displayed paths: each path lands with a power
-   * share of the full trace (target strip and spill normalised separately on
-   * the 2.08 M-ray map), times its filter transmission. Fewer rays give the
-   * Monte Carlo noise you would expect; all recorded rays converge on the
-   * full-trace map.
-   */
-  let rayField = null, emapInfo = null;
-  function computeRayField(hitSel, missSel) {
-    if (!emapInfo) return null;
-    const {e, nx, ny, values} = emapInfo;
-    const dx = (e.x1 - e.x0) / nx, dy = (e.y1 - e.y0) / ny, dA = dx * dy / 100;   // cm^2 per bin
-    let pStrip = 0, pRest = 0;
-    for (let ix = 0; ix < nx; ix++) for (let iy = 0; iy < ny; iy++) {
-      const xc = e.x0 + (ix + .5) * dx, yc = e.y0 + (iy + .5) * dy;
-      if (Math.abs(yc) > state.width / 2) continue;   // same span as the displayed paths
-      const p = values[ix * ny + iy] * e.vmax_W_cm2 * dA;
-      if (Math.abs(xc) <= 2) pStrip += p; else pRest += p;
-    }
-    const weight = state.rayWeight, scale = state.powerScale;
-    const acc = new Float32Array(nx * ny);
-    let pTarget = 0, pTarget0 = 0, tSum = 0;
-    const land = (paths, w) => {
-      for (const p of paths) {
-        const X = p[p.length - 3], Y = p[p.length - 2];
-        const t = weight ? weight(p) : 1;
-        const ix = Math.floor((Y - e.x0) / dx), iy = Math.floor((-X - e.y0) / dy);
-        if (ix >= 0 && ix < nx && iy >= 0 && iy < ny) acc[ix * ny + iy] += w * t;
-        if (paths === hitSel && Math.abs(X) <= state.width / 2) { pTarget += w * t; pTarget0 += w; tSum += t; }
+  // Radiometry is independent of ray display density. The precomputed full
+  // trace supplies irradiance. Estimate the UV plate's angular transmission
+  // separately inside/outside the strip using all available paths.
+  let rayField=null, emapInfo=null;
+  function computeRayField(hits,spill) {
+    if(!emapInfo)return null;
+    const {e,nx,ny,values}=emapInfo;
+    const mean=(paths,fallback)=>state.rayWeight && paths.length?
+      paths.reduce((p,path)=>p+state.rayWeight(path),0)/paths.length:fallback;
+    const meanT=mean(hits,1), spillT=mean(spill,meanT);
+    const dx=(e.x1-e.x0)/nx,dy=(e.y1-e.y0)/ny;
+    const v=new Float32Array(values.length);
+    let p0=0,peak=0;
+    for(let i=0;i<nx;i++)for(let j=0;j<ny;j++){
+      const k=i*ny+j, strip=Math.abs(e.x0+(i+.5)*dx)<=2;
+      const E=values[k]*e.vmax_W_cm2*state.powerScale;
+      v[k]=E*(strip?meanT:spillT);
+      if(Math.abs(e.y0+(j+.5)*dy)<=state.width/2) {
+        if(strip)p0+=E*dx*dy/100;
+        peak=Math.max(peak,v[k]);
       }
-    };
-    land(hitSel, hitSel.length ? pStrip * scale / hitSel.length : 0);
-    if (missSel.length) land(missSel, pRest * scale / missSel.length);
-    for (let k = 0; k < acc.length; k++) acc[k] /= dA;
-    const field = smoothField(acc, nx, ny, state.smooth ? 2.4 : 1.6, false);
-    let peak = 0;
-    for (const v of field) peak = Math.max(peak, v);
-    const norm = new Float32Array(field.length);
-    for (let k = 0; k < field.length; k++) norm[k] = peak > 0 ? field[k] / peak : 0;
-    return {nx, ny, x0: e.x0, x1: e.x1, y0: e.y0, y1: e.y1, values: norm, peak_W_cm2: peak,
-      P_target_W: pTarget, P_target_unfiltered_W: pTarget0, meanT: hitSel.length ? tSum / Math.max(1, hitSel.filter(p => Math.abs(p[p.length - 3]) <= state.width / 2).length) : 1,
-      rays: hitSel.length + missSel.length};
+    }
+    const field=smoothField(v,nx,ny,1.35,false);
+    for(let k=0;k<field.length;k++)field[k]=peak>0?Math.min(1,field[k]/peak):0;
+    return {nx,ny,values:field,peak_W_cm2:peak,P_target_W:p0*meanT,
+      P_target_unfiltered_W:p0,meanT,preset:presetData.id,band:state.band,
+      x0:e.x0,x1:e.x1,y0:e.y0,y1:e.y1};
   }
   function uploadField() {
     if (!irrField || !irrTex) return;
     const {nx, ny, values} = irrField;
-    const v = rayField ? rayField.values : state.smooth ? (irrField.smooth ??= smoothField(values, nx, ny, 1.1)) : values;
+    const v = rayField?.values ?? values;
     const data = irrTex.image.data;
     for (let ix = 0; ix < nx; ix++) for (let col = 0; col < ny; col++)
       data[ix * ny + col] = Math.round(255 * v[ix * ny + ny - 1 - col]);
     irrTex.needsUpdate = true;
-    heat.bicubic.value = state.smooth ? 1 : 0;
+    heat.bicubic.value = 1;
   }
 
   // 3. Camera Keep-Out Wedge: |Y| < 1.5 + 0.06 * Z (mm), X in [-26, +26] mm, Z in [0.1, 44] mm
@@ -772,7 +819,7 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
   }
 
   const state = {rayWeight: null, powerScale: 1, rays: true, missRays: false, irradiance: true, keepout: false, width: 40, count: 128,
-    uniform: true, band: 'uv', smooth: false, raySet: null};
+    uniform: true, band: 'uv', smooth: true, raySet: null};
   const style = {showRays: 'rays', showMissRays: 'missRays', showIrradiance: 'irradiance',
     showKeepout: 'keepout', uniformRays: 'uniform', rayCount: 'count', band: 'band', beltWidthMm: 'width',
     smooth: 'smooth', raySet: 'raySet', rayWeight: 'rayWeight', powerScale: 'powerScale'};
@@ -780,30 +827,29 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     root,
     setPreset(p) { this.setOptions({preset: p}); },
     setViewport(w, h) { viewport.value.set(w, h); },
-    /** Smooth light field active: rays live on layer 1 and need createSmoothRayFX. */
-    isSmooth: () => state.smooth && state.rays && Boolean(hitLines || missLines),
-    /** Irradiance map built from the displayed paths (see computeRayField). */
+    isSmooth: () => state.smooth && state.rays,
+    /** Complete trace, with a display-only low-pass filter. */
     getField: () => rayField,
     getViewport: () => viewport.value,
     setStation(yMm) { surface.station.value = yMm; root.position.y = yMm * MM; },
     setOptions(opts = {}) {
-      let reload = opts.preset && opts.preset !== presetData, redraw = false, restyle = false;
+      let reload = opts.preset && opts.preset !== presetData, redraw = false;
       for (const [name, key] of Object.entries(style)) {
         if (opts[name] === undefined || opts[name] === state[key]) continue;
         state[key] = opts[name];
         if (key === 'band') reload = true;
         if (key === 'width') updateTargetFrame(state.width);
-        if (key === 'smooth') { restyle = true; uploadField(); }
         if (key === 'missRays' || key === 'count' || key === 'uniform' || key === 'width' || key === 'raySet' ||
             key === 'rayWeight' || key === 'powerScale' || key === 'smooth') redraw = true;
       }
       if (reload) setPreset(opts.preset || presetData);
       if (redraw || reload) rebuild();
-      else if (restyle) styleRays();
-      if (hitLines) hitLines.visible = state.rays;
-      if (missLines) missLines.visible = state.rays && state.missRays;
-      if (lostLines) lostLines.visible = state.rays && state.missRays;
-      irrGroup.visible = state.irradiance;
+      const light = state.rays && state.powerScale>0;
+      beams.visible=light && state.smooth;
+      if (hitLines) hitLines.visible = light;
+      if (missLines) missLines.visible = light && state.missRays;
+      if (lostLines) lostLines.visible = light && state.missRays;
+      irrGroup.visible = state.irradiance && state.powerScale>0;
       koGroup.visible = state.keepout;
       return state.rays ? root.userData.displayed || 0 : 0;
     },
@@ -811,6 +857,7 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
       tint.value.set(state.band === 'nir' ? '#ff634a' : hex || '#9166ff');
     },
     dispose() {
+      clearBeams(); beamMat.dispose();
       if (hitLines) hitLines.geometry.dispose();
       if (missLines) missLines.geometry.dispose();
       if (lostLines) lostLines.geometry.dispose();
@@ -819,141 +866,6 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
       hitMat.dispose(); missMat.dispose(); lostMat.dispose(); heatMat.dispose(); lut.dispose();
       targetBoxGeo.dispose(); frameMat.dispose();
       koGeo.dispose(); koMat.dispose();
-    },
-  };
-}
-
-/**
- * Continuous light-field rendering for the traced rays. The rays (layer 1) are
- * summed additively into a float buffer that holds the scene's
- * depth (so hardware still occludes them), then composited with a hue-
- * preserving Reinhard curve: dense regions saturate to the band colour instead
- * of clipping to white, sparse ones stay continuous.
- */
-export function createSmoothRayFX(renderer) {
-  const rt = new T.WebGLRenderTarget(2, 2, {type: T.HalfFloatType, depthBuffer: true, samples: 0});
-  rt.texture.minFilter = rt.texture.magFilter = T.LinearFilter;
-  // Separable Gaussian at half resolution (ping-pong): turns the dense bundle
-  // of thin paths into a continuous light field without visible line structure.
-  const half = () => new T.WebGLRenderTarget(2, 2, {type: T.HalfFloatType, depthBuffer: false});
-  const blurA = half(), blurB = half();
-  for (const t of [blurA, blurB]) t.texture.minFilter = t.texture.magFilter = T.LinearFilter;
-  const depthOnly = new T.MeshBasicMaterial({colorWrite: false, side: T.DoubleSide});
-  const quadCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const fullVert = `varying vec2 vUV; void main(){ vUV = uv; gl_Position = vec4(position.xy, 0., 1.); }`;
-  const blurMat = new T.ShaderMaterial({
-    uniforms: {src: uniform(null), dir: uniform(new T.Vector2())},
-    vertexShader: fullVert,
-    fragmentShader: /* glsl */`
-      uniform sampler2D src;
-      uniform vec2 dir;      // one texel along the blur axis
-      varying vec2 vUV;
-      void main(){
-        // 9 taps folded into 5 bilinear fetches, sigma ~ 2 texels.
-        vec3 c = texture2D(src, vUV).rgb * .2270270270;
-        c += (texture2D(src, vUV + dir * 1.3846153846).rgb + texture2D(src, vUV - dir * 1.3846153846).rgb) * .3162162162;
-        c += (texture2D(src, vUV + dir * 3.2307692308).rgb + texture2D(src, vUV - dir * 3.2307692308).rgb) * .0702702703;
-        gl_FragColor = vec4(c, 1.);
-      }`,
-    depthTest: false, depthWrite: false, toneMapped: false,
-  });
-  const compMat = new T.ShaderMaterial({
-    uniforms: {light: uniform(rt.texture), soft: uniform(blurA.texture), gain: uniform(1)},
-    vertexShader: fullVert,
-    fragmentShader: /* glsl */`
-      uniform sampler2D light;
-      uniform sampler2D soft;
-      uniform float gain;
-      varying vec2 vUV;
-      void main(){
-        // Mostly the blurred field, with a little of the sharp one so the
-        // beam edges and the focal line on the flour stay crisp.
-        vec3 a = (.88 * texture2D(soft, vUV).rgb + .12 * texture2D(light, vUV).rgb) * gain;
-        float m = max(a.r, max(a.g, a.b));
-        if (m < 1e-4) discard;
-        // Exposure curve on the brightest channel, hue kept: light saturates
-        // to the band colour, only the densest core whitens slightly.
-        float e = 1. - exp(-1.6 * m);
-        vec3 c = a / m * e;
-        c = mix(c, vec3(e), .16 * smoothstep(.75, 1., e));
-        gl_FragColor = vec4(c, 1.);
-        #include <colorspace_fragment>
-      }`,
-    blending: T.AdditiveBlending, transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
-  });
-  const quad = new T.Mesh(new T.PlaneGeometry(2, 2), compMat);
-  const quadScene = new T.Scene();
-  quadScene.add(quad);
-  function pass(material, target) {
-    quad.material = material;
-    renderer.setRenderTarget(target);
-    renderer.render(quadScene, quadCam);
-  }
-  const size = new T.Vector2(), clear = new T.Color(), saved = new T.Vector2();
-  return {
-    render(scene, camera, overlay) {
-      renderer.getDrawingBufferSize(size);
-      // Full resolution: a half-size depth buffer left stair-steps along the reflector edges.
-      const w = Math.max(2, size.x), h = Math.max(2, size.y);
-      if (rt.width !== w || rt.height !== h) {
-        rt.setSize(w, h);
-        blurA.setSize(Math.max(2, w >> 1), Math.max(2, h >> 1));
-        blurB.setSize(Math.max(2, w >> 1), Math.max(2, h >> 1));
-      }
-      const prevTarget = renderer.getRenderTarget(), prevAuto = renderer.autoClear;
-      const prevAlpha = renderer.getClearAlpha();
-      renderer.getClearColor(clear);
-      const layers = camera.layers.mask;
-      const bg = scene.background;
-      // 1. Depth of the opaque scene (overlays hidden), no colour.
-      renderer.setRenderTarget(rt);
-      renderer.setClearColor(0x000000, 0);
-      renderer.clear(true, true, true);
-      scene.background = null;
-      overlay.root.visible = false;
-      // Glass and other see-through parts must not hide the rays inside them.
-      const seeThrough = [];
-      scene.traverseVisible(o => {
-        if (o.isMesh && [o.material].flat().some(m => m?.transparent)) seeThrough.push(o);
-      });
-      for (const o of seeThrough) o.visible = false;
-      scene.overrideMaterial = depthOnly;
-      camera.layers.set(0);
-      renderer.render(scene, camera);
-      scene.overrideMaterial = null;
-      for (const o of seeThrough) o.visible = true;
-      overlay.root.visible = true;
-      // 2. Rays only, additive, depth-tested against step 1.
-      renderer.autoClear = false;
-      saved.copy(overlay.getViewport());
-      overlay.setViewport(w, h);
-      camera.layers.set(1);
-      renderer.render(scene, camera);
-      overlay.setViewport(saved.x, saved.y);
-      camera.layers.mask = layers;
-      scene.background = bg;
-      // 3. Blur: full-res accumulation -> half-res X -> half-res Y.
-      renderer.autoClear = true;
-      // Two separable iterations (sigma ~6 px at full resolution in total).
-      let src = rt.texture;
-      for (const k of [3, 2]) {
-        blurMat.uniforms.src.value = src;
-        blurMat.uniforms.dir.value.set(k / w, 0);
-        pass(blurMat, blurB);
-        blurMat.uniforms.src.value = blurB.texture;
-        blurMat.uniforms.dir.value.set(0, k / h);
-        pass(blurMat, blurA);
-        src = blurA.texture;
-      }
-      // 4. Composite over the frame that is already on screen.
-      renderer.autoClear = false;
-      pass(compMat, prevTarget);
-      renderer.autoClear = prevAuto;
-      renderer.setClearColor(clear, prevAlpha);
-    },
-    dispose() {
-      rt.dispose(); blurA.dispose(); blurB.dispose(); depthOnly.dispose();
-      quad.geometry.dispose(); blurMat.dispose(); compMat.dispose();
     },
   };
 }

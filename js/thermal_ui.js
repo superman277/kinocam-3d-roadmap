@@ -204,7 +204,9 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     if (state.scale === 'gradient') {
       let a = Infinity, b = -Infinity;
       for (const n of run.model.solidIdx) { const v = s.field[n]; if (v < a) a = v; if (v > b) b = v; }
-      lo = Math.floor(a * 10) / 10; hi = Math.max(lo + .2, Math.ceil(b * 10) / 10);
+      // Anchor the cold end. The same 3× span drives the legend, section and holder.
+      lo = a;
+      hi = lo + 3 * Math.max(.2, b - a);
     }
     state.view?.setRange(lo, hi);
     state.view?.update(s.field);

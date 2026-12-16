@@ -27,7 +27,7 @@
       "category": "Cameras",
       "item": "VIS & NIR Cameras (KinoCam)",
       "status": "Phase 1 (Mid-Feb)",
-      "specification": "We provide two inline cameras — one VIS and one NIR (KinoCam, up to 100 fps), without front objectives. Adjustable height 20–40 cm above belt.",
+      "specification": "We provide two inline cameras — one VIS and one NIR (KinoCam, USB 3.0, crop-dependent frame rate), without front objectives. Adjustable height 20–40 cm above belt.",
       "notes": "Internal camera/optics setup will be finalized during our radiometric tests."
     },
     {

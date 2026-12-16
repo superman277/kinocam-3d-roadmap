@@ -10,7 +10,7 @@
 
 import {
   ConveyorSimulation,
-  DEFAULTS,
+  DEFAULTS, LINE_PX, CROP_FPS,
   RULER_PRESETS_MM,
   SLIDERS,
   SLOWMO,
@@ -23,6 +23,7 @@ import { createLedOpticsController } from './led_optics_ui.js';
 import { createThermalController } from './thermal_ui.js';
 import { createDimsController } from './dims.js';
 import { createTargetLibrary } from './targets.js';
+import { createScanPreview } from './scan_preview.js';
 import { createPcScreen, pcRequirements } from './pc_screen.js';
 import { renderPcPanel } from './pc_panel.js';
 import { filterLabel } from './filters.js';
@@ -73,7 +74,7 @@ const FALLBACK_VERIFICATION_DATA = {
       category: 'Cameras',
       item: 'VIS & NIR Cameras (KinoCam)',
       status: 'Phase 1 (Mid-Feb)',
-      specification: 'We provide two inline cameras — one VIS and one NIR (KinoCam, up to 100 fps), without front objectives. Adjustable height 20–40 cm above belt.',
+      specification: 'We provide two inline cameras — one VIS and one NIR (KinoCam, USB 3.0, crop-dependent frame rate), without front objectives. Adjustable height 20–40 cm above belt.',
       notes: 'Internal camera/optics setup will be finalized during our radiometric tests.',
     },
     {
@@ -244,7 +245,7 @@ function $(id) {
 /* ==========================================================================
    MAIN CONTROLLER STATE
    ========================================================================== */
-const sim = new ConveyorSimulation({ ...DEFAULTS });
+const sim = new ConveyorSimulation({ ...DEFAULTS, usb:true, extendedHistory:true });
 
 const appState = {
   activeTab: 'studio',
@@ -458,6 +459,7 @@ function setAdvancedMode(enabled) {
   if (dom.chkAdvancedMode) dom.chkAdvancedMode.checked = appState.advancedMode;
   appState.sceneView?.setSimpleHud?.(!appState.advancedMode);
   paintSpeed(sim.metrics.speed_mm_s);
+  if (!appState.advancedMode) ledOpticsCtrl?.leaveAdvanced?.();
   if (!appState.advancedMode && appState.activeDrawer === 'render') {
     openDrawer('rig');
   }
@@ -588,7 +590,8 @@ let ledOpticsCtrl = null, thermalCtrl = null, dimsCtrl = null;
    TEST TARGETS, LIVE PC SCREEN, PC SPECIFICATION
    ========================================================================== */
 const targetLib = createTargetLibrary();
-const targetState = {id: 'flour', spatialPx: 500, flourPv: 5};
+const targetState = {id: 'flour', spatialPx: LINE_PX, flourPv: 5};
+const scan = createScanPreview(targetLib, () => sim.metrics);
 const pcScreen = createPcScreen({
   getMetrics: () => appState.sceneView?.getState?.() || sim.snapshot(),
   getTarget: () => targetLib.get(targetState.id),
@@ -619,6 +622,8 @@ $('menu-pc')?.addEventListener('toggle', () => {
 function setTarget(id) {
   const view = appState.sceneView;
   const prev = targetState.id;
+  $('flour-sigma').disabled = id !== 'flour';
+  $('sigma-value').textContent = id==='flour'?Number($('flour-sigma').value).toFixed(1)+' mm':'Flat target';
   targetState.id = id;
   for (const b of document.querySelectorAll('[data-target]')) b.classList.toggle('is-active', b.dataset.target === id);
   const t = targetLib.get(id);
@@ -631,28 +636,21 @@ function setTarget(id) {
   }
   pcScreen.reset();
   updateResolutionReadouts();
+  scan.update();
   if (id !== 'flour') faceScreen();
 }
 function faceScreen() {
   appState.sceneView?.setPreset?.('screen');
   setActiveCamPresetMenu('screen');
 }
-function setSpatialPx(n) {
-  targetState.spatialPx = Math.max(100, Math.min(2000, Math.round(n / 10) * 10));
-  $('target-px').value = String(targetState.spatialPx);
-  $('target-px').style.setProperty('--fill', (100 * (targetState.spatialPx - 100) / 1900) + '%');
-  $('target-px-num').value = String(targetState.spatialPx);
-  pcScreen.reset();
-  updateResolutionReadouts();
-}
 function updateResolutionReadouts(metrics) {
   const m = metrics?.fov_x_mm ? metrics : appState.sceneView?.getState?.() || sim.metrics;
   if (!$('res-dx') || !m?.fov_x_mm) return;
   const dx = m.fov_x_mm / targetState.spatialPx;
   const fps = Math.min(1 / Math.max(m.period_s, 1e-6), m.cam_max_fps || 1e9);
-  const um = v => v < 1 ? (v * 1000).toFixed(0) + ' µm' : v.toFixed(2) + ' mm';
+  const um = v => v < .001 ? (v * 1000).toPrecision(2) + ' µm' : v < 1 ? (v * 1000).toFixed(1) + ' µm' : v.toFixed(2) + ' mm';
   $('res-dx').textContent = um(dx);
-  $('res-dy').textContent = `${um(m.step_mm)} (footprint ${um(m.dy_eff_mm)})`;
+  $('res-dy').textContent = um(m.step_mm);
   $('res-bar').textContent = `${um(2 * dx)} across · ${um(2 * m.step_mm)} along`;
   if ($('res-foot')) $('res-foot').textContent = `${um(m.dy_eff_mm)} (slit ${um(m.dy_slit_mm ?? m.dy_eff_mm - m.dy_mm)} + motion ${um(m.dy_mm)})`;
   $('res-line').textContent = `${m.fov_x_mm.toFixed(1)} mm · ${fps.toFixed(0)} fps`;
@@ -664,7 +662,7 @@ async function exportReport(kind) {
   try {
     if (status) status.textContent = 'Solving every design and capturing the views…';
     await new Promise(r => setTimeout(r, 30));
-    const m = view.getState?.() || sim.snapshot();
+    const m = sim.metrics;
     const lab = ledOpticsCtrl.getState();
     const thermal = await thermalCtrl?.getReportData?.();
     const pc = pcRequirements(m, view.getConfig().pc_indus, targetState.spatialPx);
@@ -679,16 +677,18 @@ async function exportReport(kind) {
     const des = thermalCtrl?.getDesign?.();
     const notes = [
       `Holder: ${des?.form?.label || ''}, cooling ${des?.cooling || ''}. Optic: ${ledOpticsCtrl.getPreset()?.label || ''}.`,
-      'Flour: 3 mm mean layer with 5 mm peak-to-valley relief (0.5 to 5.5 mm above the belt). Mirrors trimmed 3.5 mm above the mean flour; glass (rods, lenses) kept at least 7.5 mm above it.',
+      `Flour reference for the optical study is a 3 mm layer with 5 mm peak-to-valley relief (0.5 to 5.5 mm above the belt). The displayed relief is ${(view.getFlourPV?.() ?? 5).toFixed(1)} mm. Nominal minimum clearances above the mean are 3.5 mm for mirrors and 7.5 mm for glass.`,
       'NIR LEDs: no datasheet yet. Assumed 26 × 980 nm LEDs in the NVSU233B footprint and emission pattern, 42 % wall-plug efficiency (8.4 W optical at 20 W).',
       `Excitation filter model: ${filterLabel()}; dielectric coatings shift blue with angle (effective index 1.85), coloured glass does not; LED 365 nm / 9 nm FWHM; transmission integrated per traced ray at its angle of incidence.`,
       'Light and heat use the same drive power per head (set in the Thermal tab) and the same wall-plug efficiency; 0 W gives no light and no heat.',
       'Thermal model: 2D cross-section (uniform along the line), natural convection by channel correlations, generic 30 mm fan curve, generic 120 mm radiator (0.11 K/W).',
-      'PC sizing assumes 1920 × 1080 12-bit sensors, ' + targetState.spatialPx + ' spatial pixels along the line and 4× spectral binning.',
+      `Two dedicated USB 3.0 controllers. Crop ${pc.roi.join(' × ')} px, packed 12-bit, 4× software spectral binning. Confirm dispersion and timing in testing. Slit Δx 3.125 µm, belt Δx ${(1000*m.dx_mm).toFixed(2)} µm.`,
+      `Estimated line pitch ${m.step_mm.toFixed(4)} mm, including ${m.dy_mm.toFixed(4)} mm travel over ${m.exp_ms} ms. Projected slit plus motion spans ${m.dy_eff_mm.toFixed(4)} mm. Cycle spacing per UV band ${(m.cycle_pitch_mm ?? m.step_mm).toFixed(4)} mm.`,
+      'UV estimates refer to 365 nm. Confirm spectral crop, four-wavelength transmission, rolling exposure synchronisation and sustained USB rates on the assembled stations.',
       'T-Light box taken as 60 (X) × 80 (Y) × 40 (Z) mm; KinoCam body 50 × 50 × 140 mm without the objective.',
     ];
     // With the filter fitted, every optic's own transmission goes in the table (their rays load first).
-    if (lab.filter) await ledOpticsCtrl.rankWithFilter?.();
+    if (lab.filter) await ledOpticsCtrl.rankWithFilter?.(true);
     const {pdf, xlsx} = buildReport({data: lab.data, choice: ledOpticsCtrl.getChoice(), beltMm: m.belt_width_mm, presetId: lab.presetId,
       filterT: lab.filter ? lab.filterT : null, filter: {on: Boolean(lab.filter), label: filterLabel(), band: lab.band}, filterFor: ledOpticsCtrl.filterFor,
       powerW: thermalCtrl?.state?.powerW ?? 20, dims: dimsCtrl?.allTables?.() || [], thermal, pc, metrics: m, snapshots, notes});
@@ -830,11 +830,12 @@ function wireTargets() {
     try {
       await targetLib.setImage(f);
       $('target-image-name').textContent = f.name;
+      $('scan-target').querySelector('[value=image]').textContent = 'Loaded image';
       setTarget('image');
     } catch (err) { $('target-image-name').textContent = 'could not read that image'; }
   });
-  $('target-px')?.addEventListener('input', e => setSpatialPx(Number(e.target.value)));
-  $('target-px-num')?.addEventListener('change', e => setSpatialPx(Number(e.target.value)));
+  for (const n of Object.keys(CROP_FPS)) $('spectral-rows').add(new Option(LINE_PX + ' × ' + n, n));
+  $('spectral-rows').addEventListener('change', e => applyParams({spectral_rows:+e.target.value}));
   $('btn-face-screen')?.addEventListener('click', faceScreen);
 }
 /** The holder design needs both the scene and the optics profiles. */
@@ -871,16 +872,26 @@ function motionView(preset) {
 
 
 function applyParams(patch, { syncControls = false } = {}) {
-  const prevPhase = sim.metrics.phase, oldSpeed = sim.metrics.speed_mm_s;
+  const before = sim.metrics;
+  const prevPhase = before.phase, oldSpeed = before.speed_mm_s;
+  if (patch.cam_max_fps != null && patch.requested_fps == null)
+    patch = {...patch, requested_fps: patch.cam_max_fps};
   const metrics = appState.sceneView?.setParams
     ? appState.sceneView.setParams(patch)
     : sim.setParams(patch);
+  if (metrics.step_mm !== before.step_mm || metrics.dy_mm !== before.dy_mm ||
+      metrics.height_mm !== before.height_mm || metrics.belt_width_mm !== before.belt_width_mm ||
+      metrics.phase !== prevPhase) pcScreen.reset();
   // Looking at the line (belt or LED view, or zoomed in on it by hand), a speed
   // change shows the new Δy: line view, ruler fitted to Δy. Looking at the PC
   // screen or anywhere else, the view stays.
-  if (oldSpeed !== metrics.speed_mm_s && appState.activeTab === 'studio' && $('motion-auto').checked &&
+  if (oldSpeed !== metrics.speed_mm_s && appState.activeTab === 'studio' && !appState.sceneView?.isBeltCutaway?.() && $('motion-auto').checked &&
       (['belt', 'led'].includes(appState.cameraPreset) || appState.sceneView?.lineInView?.() || appState.sceneView?.opticsInView?.('uv'))) {
     motionView('belt');
+    const fitted = appState.sceneView?.fitRulerToDy?.();
+    if (fitted) ensureRulerOption(fitted);
+  } else if (oldSpeed !== metrics.speed_mm_s && appState.activeTab === 'studio' &&
+      appState.cameraPreset === 'belt' && $('motion-auto').checked) {
     const fitted = appState.sceneView?.fitRulerToDy?.();
     if (fitted) ensureRulerOption(fitted);
   }
@@ -919,8 +930,8 @@ function syncControlsFromMetrics(m) {
     dom.spExp.value = m.exp_ms < 10 ? m.exp_ms.toFixed(3) : m.exp_ms.toFixed(2);
     dom.slExp.value = String(toSlider(m.exp_ms, SLIDERS.exp_ms[0], SLIDERS.exp_ms[1]));
 
-    // Camera max FPS
-    dom.spFps.value = String(Math.round(m.cam_max_fps));
+    dom.spFps.value = String(m.requested_fps || 0);
+    $('spectral-rows').value = String(m.spectral_rows);
 
     // Ruler dropdown
     ensureRulerOption(m.ruler_mm);
@@ -955,6 +966,7 @@ function updatePhaseUI(phase) {
   dom.btnPhase2.setAttribute('aria-pressed', String(isP2));
 
   if (dom.tileP2Uv) dom.tileP2Uv.hidden = !isP2;
+  $('lab-phase-note').hidden = !isP2;
   if (isP2) {
     updateActiveUvPill(sim.active_uv_nm);
   }
@@ -970,12 +982,17 @@ function updateActiveUvPill(uvNm) {
 
 function updateReadouts(m) {
   queueMicrotask(() => updateResolutionReadouts(m));
+  scan.update();
+  $('motion-dx').textContent = (m.dx_mm * 1000).toFixed(2) + ' µm';
+  $('data-dx').textContent = $('motion-dx').textContent;
+  $('crop-timing').textContent = m.readout_fps.toFixed(2) + ' fps crop ceiling · ' +
+    (1 / m.period_s).toFixed(2) + ' fps active';
   paintSpeed(m.speed_mm_s);
   $('motion-dy').textContent = 'Δy  ' + fmtMm(m.dy_mm);
   $('motion-pitch').textContent = fmtMm(m.step_mm);
   $('motion-fps').textContent = (1/m.period_s).toFixed(1)+' fps';
-  $('motion-gap').textContent = m.limited ? fmtMm(m.gap_mm)+' gap' : 'Contiguous';
-  $('motion-gap').classList.toggle('has-gap',m.limited);
+  $('motion-gap').textContent = m.unsampled_mm > 0 ? fmtMm(m.unsampled_mm)+' unscanned' : 'Continuous coverage';
+  $('motion-gap').classList.toggle('has-gap', m.unsampled_mm > 0);
   const inTarget = m.speed_mm_s >= SPEED_TARGET_MIN_MM_S && m.speed_mm_s <= SPEED_TARGET_MAX_MM_S;
   dom.lblSpeedCms.textContent = `${(m.speed_mm_s / 10).toFixed(2)} cm/s`;
   if (dom.speedZoneBadge) {
@@ -987,7 +1004,7 @@ function updateReadouts(m) {
   updateHeightPresetHighlights(m.height_mm);
 
   const pct = m.belt_coverage_pct;
-  const slitState = pct < 98.0 ? 'warn' : 'ok';
+  const slitState = pct < 100 ? 'warn' : 'ok';
 
   // Simple Mode Client Readouts (clean, zero formulas)
   if (dom.simpleCoverageVal) {
@@ -995,11 +1012,11 @@ function updateReadouts(m) {
     dom.simpleCoverageVal.className = `kpi-line__val ${slitState === 'warn' ? 'is-warn' : 'is-ok'}`;
   }
   if (dom.simpleStepVal) {
-    dom.simpleStepVal.textContent = fmtMm(m.dy_mm);
+    dom.simpleStepVal.textContent = fmtMm(m.step_mm);
   }
   if (dom.simpleStatusVal) {
-    dom.simpleStatusVal.textContent = m.limited ? 'Gaps detected' : 'Contiguous';
-    dom.simpleStatusVal.className = `kpi-line__val ${m.limited ? 'is-bad' : 'is-ok'}`;
+    dom.simpleStatusVal.textContent = m.unsampled_mm > 0 ? 'Gaps detected' : 'Contiguous';
+    dom.simpleStatusVal.className = `kpi-line__val ${m.unsampled_mm > 0 ? 'is-bad' : 'is-ok'}`;
   }
   if (dom.telemetrySimple) {
     dom.telemetrySimple.textContent =
@@ -1019,19 +1036,10 @@ function updateReadouts(m) {
   dom.tileFpsVal.textContent = fmtFps(m.req_fps);
   dom.tileFpsSub.textContent = `${fmtMs(m.exp_ms)} line period`;
 
-  if (m.cam_max_fps <= 0) {
-    dom.tileCam.dataset.state = '';
-    dom.tileCamVal.textContent = 'Uncapped';
-    dom.tileCamSub.textContent = 'No FPS limit';
-  } else if (!m.limited) {
-    dom.tileCam.dataset.state = 'ok';
-    dom.tileCamVal.textContent = `${fmtTrim(m.cam_max_fps, 0)} fps`;
-    dom.tileCamSub.textContent = 'Contiguous · 0 gaps';
-  } else {
-    dom.tileCam.dataset.state = 'bad';
-    dom.tileCamVal.textContent = `${fmtTrim(m.cam_max_fps, 0)} fps · Gap`;
-    dom.tileCamSub.textContent = `Gap ${fmtMm(m.gap_mm)} (need ${fmtFps(m.req_fps)})`;
-  }
+  dom.tileCam.dataset.state = m.unsampled_mm > 0 ? 'bad' : 'ok';
+  dom.tileCamVal.textContent = (1/m.period_s).toFixed(2) + ' fps';
+  dom.tileCamSub.textContent = (m.unsampled_mm > 0 ? fmtMm(m.unsampled_mm)+' uncovered' : 'Full Y coverage') +
+    ' · shutter idle ' + fmtMs(Math.max(0, 1000*m.period_s - m.exp_ms));
 
   if (m.phase === 2 && m.cycle_pitch_mm !== null) {
     dom.tileP2Val.textContent = fmtMm(m.cycle_pitch_mm);
@@ -1039,10 +1047,10 @@ function updateReadouts(m) {
   }
 
   if (dom.viewportHudStatus) {
-    dom.viewportHudStatus.classList.toggle('is-warn', m.limited);
+    dom.viewportHudStatus.classList.toggle('is-warn', m.unsampled_mm > 0);
     dom.viewportHudStatus.textContent =
-      `· FOV ${m.fov_x_mm.toFixed(1)} mm · ${fmtFps(m.req_fps)} · ` +
-      (m.limited ? `Gaps (${fmtTrim(m.cam_max_fps, 0)} fps max)` : 'Contiguous');
+      `· FOV ${m.fov_x_mm.toFixed(1)} mm · ${fmtFps(1/m.period_s)} · ` +
+      (m.unsampled_mm > 0 ? 'Unscanned intervals' : 'Continuous coverage');
   }
 }
 
@@ -1140,6 +1148,7 @@ function attachSceneView(view) {
   dom.viewportFallback.hidden = true;
   view.setParams?.(sim.metrics);
   view.setAnimated?.(sim.animated);
+  view.setFrameVisible?.($('chk-frame').checked);
   view.setSimpleHud?.(!appState.advancedMode);
   view.setLightingMode?.(appState.activeTab === 'optics' ? 'raytraced' : appState.activeTab === 'thermal' ? 'thermal' : 'simple');
   (view.setFlourPV || view.setFlourSigma)?.call(view, Number($('flour-sigma').value));
@@ -1151,8 +1160,6 @@ function attachSceneView(view) {
   try {
     pcScreen.attach(view);
     if ($('menu-pc')?.open) refreshPcPanel();
-    const px = view.getConfig?.()?.pc_indus?.spatial_px;
-    if (px) setSpatialPx(px);
     if (targetState.id !== 'flour') setTarget(targetState.id);
   } catch (err) { console.warn('KinoCam: PC screen unavailable', err); }
 }
@@ -1195,7 +1202,7 @@ function startFallbackLoop() {
     appState.fallbackRaf = requestAnimationFrame(tick);
     const dt = appState.fallbackPrevTs ? Math.min(0.1, (now - appState.fallbackPrevTs) / 1000) : 0;
     appState.fallbackPrevTs = now;
-    const snap = dt > 0 ? sim.step(dt) : sim.snapshot();
+    const snap = dt > 0 ? sim.step(dt,true) : sim.snapshot();
     handleSimFrame(snap);
     drawFallbackFrame(snap);
   };
@@ -1354,8 +1361,9 @@ function drawFallbackFrame(s) {
   // Unscanned red gaps when FPS-limited
   if (s.limited) {
     for (const gap of s.gaps) {
-      const x0 = slitX + gap.y0_mm * mmToPx;
-      const x1 = slitX + gap.y1_mm * mmToPx;
+      const x0 = slitX + (gap.y0_mm + s.dy_slit_mm / 2) * mmToPx;
+      const x1 = slitX + (gap.y1_mm - s.dy_slit_mm / 2) * mmToPx;
+      if (x1 <= x0) continue;
       if (x0 > beltRectX + beltRectW) continue;
       const wPx = Math.max(1.5, Math.min(beltRectX + beltRectW, x1) - x0);
       ctx.fillStyle = 'rgba(255, 95, 95, 0.72)';
@@ -1572,7 +1580,7 @@ async function triggerCyclesRender() {
     belt_width_mm: m.belt_width_mm,
     phase: m.phase,
     belt_mm: snap.belt_mm,
-    flour_pv_mm: Number($('flour-sigma').value),
+    flour_pv_mm: appState.sceneView?.getFlourPV?.() ?? Number($('flour-sigma').value),
     belt_cutaway: appState.sceneView?.isBeltCutaway?.() ?? false,
     show_frame: appState.sceneView?.isFrameVisible?.() ?? false,
     dy_mm: m.dy_mm,
@@ -2086,7 +2094,7 @@ function wireControls() {
 
   dom.spHeight.addEventListener('input', () => {
     if (appState.syncingControls) return;
-    const rawCm = Number(dom.spHeight.value);
+    const rawCm = dom.spHeight.valueAsNumber;
     if (!Number.isFinite(rawCm)) return;
     const hMm = clamp(rawCm * 10, 200, 400);
     appState.syncingControls = true;
@@ -2095,7 +2103,7 @@ function wireControls() {
     applyParams({ height_mm: hMm });
   });
 
-  dom.spHeight.addEventListener('change', () => {
+  dom.spHeight.addEventListener('blur', () => {
     dom.spHeight.value = (sim.metrics.height_mm / 10).toFixed(1);
   });
 
@@ -2174,20 +2182,20 @@ function wireControls() {
     if (appState.syncingControls) return;
     const raw = Number(dom.spExp.value);
     if (!Number.isFinite(raw) || raw <= 0) return;
-    const exp = clamp(raw, 0.01, 5000);
+    const exp = clamp(raw, ...SLIDERS.exp_ms);
     appState.syncingControls = true;
     dom.slExp.value = String(toSlider(exp, SLIDERS.exp_ms[0], SLIDERS.exp_ms[1]));
     appState.syncingControls = false;
     applyParams({ exp_ms: exp });
   });
 
-  // Camera Max FPS (default 100 fps, editable)
+  dom.spExp.addEventListener('blur', () => { dom.spExp.value = String(sim.metrics.exp_ms); });
   dom.spFps.addEventListener('input', () => {
-    if (appState.syncingControls) return;
-    const raw = Number(dom.spFps.value);
-    if (!Number.isFinite(raw) || raw < 0) return;
-    applyParams({ cam_max_fps: clamp(raw, 0, 10000) });
+    const raw = dom.spFps.valueAsNumber;
+    if (!appState.syncingControls && Number.isFinite(raw) && raw >= 0)
+      applyParams({ requested_fps: clamp(raw, 0, 10000) });
   });
+  dom.spFps.addEventListener('blur', () => { dom.spFps.value = String(sim.metrics.requested_fps || 0); });
 
   // Belt Ruler Dropdown + Fit Δy + Pause/Play + Reset 3D
   dom.cmbRuler.addEventListener('change', () => {

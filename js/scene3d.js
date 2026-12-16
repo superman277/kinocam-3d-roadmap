@@ -22,7 +22,7 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {ConveyorSimulation, projectSlit} from './physics_engine.js';
 import {createHeatsinkAssembly, createRemoteCooler} from './heatsink3d.js';
 import {holderEnvelope} from './holder.js';
-import {createOpticalPath, createBeltDetail, createLedOpticsOverlay, createSmoothRayFX, studioFloor, createStudioEnvironment} from './shaders.js';
+import {createOpticalPath, createBeltDetail, createLedOpticsOverlay, studioFloor, createStudioEnvironment} from './shaders.js';
 
 const mm = .001;
 const vec = (x,y,z) => new T.Vector3(x,y,z);
@@ -46,12 +46,12 @@ const defaults = {
   station_spacing_mm: 160,
   height_mm: 200,
   belt_width_mm: 40,
-  kinocam: {"reference":"KinoCam","depth_x_mm":50,"width_y_mm":50,"height_mm":140,"max_fps":100},
+  kinocam: {"reference":"KinoCam","depth_x_mm":50,"width_y_mm":50,"height_mm":140,"interface":"USB 3.0"},
   objective: {"reference":"Thorlabs MVL16M23","focal_length_mm":16,"f_number":4,"grating_diameter_mm":5,"slit_length_mm":3,"slit_width_mm":0.05,"barrel_diameter_mm":33.5,"pupil_to_mount_mm":36.6},
   led_bar: {"mount_mode":"belt_close","default_optics":"side_ellipse_sheet","nichia_part":"Nichia NVSU233B U365","length_x_mm":52,"width_y_mm":44,"height_mm":22,"cylindrical_lens_diameter_mm":4,"diodes":26,"mount_lift_mm":0,"flour_margin_mm":1,"min_clearance_mm":3.5,"led_window_height_mm":20.53,"clearance_mm":3.54,"row_tilt_deg":35,"offset_y_mm":-14.63,"drop_from_pupil_mm":179.47,"cooling_port_diameter_mm":8,"uv_nm":[365,375,385,395],"nir_nm":980},
   t_light: {"reference":"GoyaLab T-Light (Electrical LED Driver)","depth_x_mm":60,"width_y_mm":80,"height_mm":40,"max_power_w":20,"units_per_bar":[1,1],"stack_gap_mm":6,"clearance_from_inlet_mm":94,"center_x_mm":46},
   t_link: {"depth_x_mm":74,"width_y_mm":84,"height_mm":32},
-  pc_indus: {"depth_x_mm":210,"width_y_mm":260,"height_mm":118,"center_x_mm":-80,"clearance_from_outlet_mm":43,"monitor_width_mm":360,"monitor_height_mm":225,"monitor_depth_mm":24,"stand_height_mm":48,"monitor_yaw_deg":-13,"sensor_mp":2.07,"sensor_px":[1920,1080],"bit_depth":12,"design_fps":60,"spatial_px":500},
+  pc_indus: {"depth_x_mm":210,"width_y_mm":260,"height_mm":118,"center_x_mm":-80,"clearance_from_outlet_mm":43,"monitor_width_mm":360,"monitor_height_mm":225,"monitor_depth_mm":24,"stand_height_mm":48,"monitor_yaw_deg":-13,"roi_px":[960,1080],"bit_depth":12,"design_fps":60,"spatial_px":960},
   gantry: {"backset_mm":100,"post_width_mm":32,"beam_depth_mm":25,"beam_height_mm":40,"post_outset_mm":115,"slide_width_mm":22},
   conveyor: {"end_allowance_mm":204,"roller_diameter_mm":42,"belt_thickness_mm":2,"flour_thickness_mm":3,"flour_pv_mm":5,"rail_width_mm":9,"rail_height_mm":31,"rail_gap_mm":2,"floor_z_mm":-83,"foot_span_mm":164},
 };
@@ -501,7 +501,7 @@ function prepare(root) {
  * and ports (swapped, hidden or recoloured at run time) are left untouched.
  * Pixels are identical; only the number of draw calls and state changes drops.
  */
-function batchStatic(root, skip=/^(LED_Mount_|Bar_Hanger_|Cooling_Port_|Z_Slide)/) {
+function batchStatic(root, skip=/^(LED_Mount_|Bar_Hanger_|Cooling_Port_|Z_Slide|Gantry_Cable_Ties|Slide$|Arm$|Hanger$|Cam_Cables_|Speed_IO_|TLink_.*Cable)/) {
   if(!root) return 0;
   root.updateMatrixWorld(true);
   const inv=new T.Matrix4().copy(root.matrixWorld).invert();
@@ -684,10 +684,11 @@ function viewPose(id, d, state, aspect) {
   if(id==='led') {
     // Close-up looking along the 52 mm belt-coupled UV illuminator, reflectors/rods, and traced rays.
     fov=30;
-    const yy=state.labBand==='nir'?S:0, k=state.ledScale||1;   // larger heatsink / fan assemblies
-    aim=xyz(0,yy,30+12*(k-1));
-    const dist=k*Math.max(94,130/aspect)/(2*Math.tan(fov*Math.PI/360));
-    return {aim,position:aim.clone().addScaledVector(vec(1,-.21,.325).normalize(),dist*mm),fov};
+    const yy=state.labBand==='nir'?S:0, k=state.ledScale||1;
+    const lab=state.opticalDetail;
+    aim=xyz(0,yy+(lab?7:0),lab?15:30+12*(k-1));
+    const dist=(lab?Math.max(76,112/aspect):k*Math.max(94,130/aspect))/(2*Math.tan(fov*Math.PI/360));
+    return {aim,position:aim.clone().addScaledVector(vec(1,lab?-.36:-.21,lab ? .40 : .325).normalize(),dist*mm),fov};
   }
   if(id==='front') {
     dir=vec(1,-.075,.14);
@@ -858,7 +859,6 @@ export async function createScene3D(element,options={}) {
   // The lab draws its heatmap and rays on the very same moving flour bed.
   const ledOverlay=createLedOpticsOverlay(0,{bed:belt.bed});
   scene.add(ledOverlay.root);
-  const smoothFX=createSmoothRayFX(renderer);
   // Peak-to-valley flour height (mm). Old configs stored an RMS sigma instead.
   const c0=d.conveyor;
   let pv=c0.flour_pv_mm ?? (c0.flour_sigma_mm!=null ? c0.flour_sigma_mm/0.9117634013*4.2959620498 : 5);
@@ -866,6 +866,11 @@ export async function createScene3D(element,options={}) {
   let lightingMode='simple',labHeatsinks=true;
   const bufferSize=new T.Vector2();
   const hangers=LIGHTS.map(k=>scene.getObjectByName('Bar_Hanger_'+k));
+  const supports=[], harness=[];
+  scene.traverse(o=>{
+    if (/^(Gantry_Cable_Ties|Slide|Arm|Hanger)$/.test(o.name)) supports.push(o);
+    if (/^(SPI_Power_Cables|Cam_Cables_T1_T2|Speed_IO_Cable|TLink_24V_Cable|TLink_Trig_Cables)$/.test(o.name)) harness.push(o);
+  });
   const previousPosition=container.style.position;
   if(getComputedStyle(container).position==='static') container.style.position='relative';
   const oldStyle=canvas.getAttribute('style');
@@ -918,7 +923,7 @@ export async function createScene3D(element,options={}) {
     if(!preset) return;
     const band=lightingMode!=='simple'?labBand:'uv';
     const ledScale=Math.min(1.9,Math.max(1,(customHS[band==='nir'?1:0]?.span||0)/72));
-    goal=viewPose(preset,dims,{...sim.metrics,labBand:band,ledScale,monitor:scene.getObjectByName('PC_Monitor_Hypercube')},camera.aspect);
+    goal=viewPose(preset,dims,{...sim.metrics,labBand:band,opticalDetail:lightingMode==='raytraced',ledScale,monitor:scene.getObjectByName('PC_Monitor_Hypercube')},camera.aspect);
     if(immediate) { setPose(goal); goal=null; }
   }
   function setPreset(name,immediate=false) {
@@ -937,11 +942,10 @@ export async function createScene3D(element,options={}) {
     reframe(immediate);
     if(immediate) render(0);
   }
-  // Orbiting away from the Δy cutaway restores the near (VIS) LED head.
-  // Otherwise it stayed hidden until another preset was picked.
+  // A pointer-down cancels the camera tween, not the inspection. Restore the
+  // near head only after leaving the line, or on an explicit view change.
   function manual(){
     preset=null;goal=null;
-    if(cutaway){cutaway=false;applyLightingMode();}
     options.onPreset?.('manual');
   }
   controls.addEventListener('start',manual);
@@ -1008,7 +1012,10 @@ export async function createScene3D(element,options={}) {
     blend=clamp(blend+dt*(s.phase===2?3.5:-3.5),0,1);
     const fade=blend*blend*(3-2*blend);
     const projection=h===s.height_mm?s:projectSlit(h,w);
-    if (projection!==s) Object.assign(s,projection,{dy_eff_mm:s.dy_mm+projection.dy_slit_mm});
+    if (projection!==s) Object.assign(s,projection,{
+      dx_mm:projection.fov_x_mm/s.spatial_px,dy_eff_mm:s.dy_mm+projection.dy_slit_mm,
+      unsampled_mm:Math.max(0,s.gap_mm-projection.dy_slit_mm)
+    });
     state=s;
     rig.update(h,w,fade,s);
     if(prevH!==h||prevBlend!==blend||prevW!==w)renderer.shadowMap.needsUpdate=true;
@@ -1033,8 +1040,12 @@ export async function createScene3D(element,options={}) {
     controls.update();
     camera.near=clamp(camera.position.distanceTo(controls.target)*.035,.00025,.1);
     camera.updateProjectionMatrix();
+    if(cutaway && !preset && (controls.target.distanceTo(camera.position)>.45 ||
+        !boxInView([-state.belt_width_mm/2,-3,0],[state.belt_width_mm/2,3,2],.145))){
+      cutaway=false;
+      applyLightingMode();
+    }
     renderer.render(scene,camera);
-    if(ledOverlay.root.visible && ledOverlay.isSmooth()) smoothFX.render(scene,camera,ledOverlay);
     hud.draw(state,w,end,inlet);
     sceneFrames++;
     options.onFrame?.(state);
@@ -1102,6 +1113,7 @@ export async function createScene3D(element,options={}) {
   function applyFrame(){
     if(gantryBase) for(const c of gantryBase.children) if(c.isMesh) c.visible=frameOn;
     if(zSlide) zSlide.visible=frameOn;
+    for(const o of supports) o.visible=frameOn && lightingMode!=='raytraced';
     for(let i=0;i<2;i++) if(hangers[i]) hangers[i].visible=frameOn && !(cutaway && i===0);
     renderer.shadowMap.needsUpdate=true;
     dirty=true;
@@ -1114,6 +1126,8 @@ export async function createScene3D(element,options={}) {
     rig.setHeatsinksVisible(!lab||labHeatsinks);
     for(const a of customHS)if(a)a.root.visible=!lab||labHeatsinks;
     if(cooler)cooler.root.visible=hsSpec?.cooling==='water';
+    applyFrame();
+    for(const o of harness) o.visible=!lab;
     ghostHolder(lab);
     for(let i=0;i<2;i++){
       const hidden=cutaway && i===0;
@@ -1129,9 +1143,9 @@ export async function createScene3D(element,options={}) {
   }
   function setLightingMode(mode) {
     lightingMode=['raytraced','thermal'].includes(mode)?mode:'simple';
-    cutaway=lightingMode==='simple' && preset==='belt';
+    cutaway=lightingMode==='simple' && (preset==='belt' || (!preset && cutaway));
     applyLightingMode();
-    ghostOptics(lightingMode==='raytraced' && ledOverlay.isSmooth());
+    ghostOptics(lightingMode==='raytraced');
   }
   function setSimpleHud(on) {
     hud.setSimple(on);
@@ -1159,6 +1173,9 @@ export async function createScene3D(element,options={}) {
       if(!bar.getObjectByName('LED_Bar_'+channel))bar.name='LED_Bar_'+channel;
       prepare(bar);
     }
+    // Restore the original materials before disposing or caching an old bar.
+    ghostOptics(false);
+    ghostHolder(false);
     if(ports[i])ports[i].visible=!bar.getObjectByName('Cooling_Port_'+channel) && hsSpec?.form.kind!=='mono';
     if(bar!==original[i])bar.position.z=liftMm*mm;
     installed[i].removeFromParent();
@@ -1170,6 +1187,7 @@ export async function createScene3D(element,options={}) {
     updateCooler();
     rig.refreshEmitters();
     applyLightingMode();
+    ghostOptics(lightingMode==='raytraced');
     return true;
   }
   function hsSignature(i){
@@ -1228,15 +1246,15 @@ export async function createScene3D(element,options={}) {
     }
     dirty=true;
     const shown=ledOverlay.setOptions(opts);
-    ghostOptics(lightingMode==='raytraced' && ledOverlay.isSmooth());
+    ghostOptics(lightingMode==='raytraced');
     return shown;
   }
   // Lighting Lab: the holder / heatsink turns to glass so the optics read.
   function ghostHolder(on){
-    for(const [o,mat] of holderGhosts){o.material.dispose();o.material=mat;}
+    for(const [o,mat] of holderGhosts){for(const g of [o.material].flat())g.dispose();o.material=mat;}
     holderGhosts.clear();
     if(!on) return;
-    const glassy=old=>{const g=old.clone();Object.assign(g,{transparent:true,opacity:.14,depthWrite:false});return g;};
+    const glassy=old=>{const g=old.clone();Object.assign(g,{transparent:true,opacity:.085,depthWrite:false});return g;};
     for(let i=0;i<2;i++){
       const roots=[customHS[i]?.root,installed[i]].filter(Boolean);
       for(const r of roots) r.traverse(o=>{
@@ -1254,8 +1272,8 @@ export async function createScene3D(element,options={}) {
     if(!on || !tm){dirty=true;return;}
     filterGroup=new T.Group();
     filterGroup.name='Excitation_Filter_UV';
-    const mat=new T.MeshPhysicalMaterial({color:0xc4b5fd,metalness:0,roughness:.04,transparent:true,opacity:.42,
-      iridescence:1,iridescenceIOR:1.8,iridescenceThicknessRange:[180,420],depthWrite:false,side:T.DoubleSide,name:'Dielectric band-pass 365/40'});
+    const mat=new T.MeshPhysicalMaterial({color:0x604aff,emissive:0x281473,metalness:.18,roughness:.19,transparent:true,opacity:.8,
+      iridescence:.6,iridescenceIOR:1.8,iridescenceThicknessRange:[180,420],depthWrite:false,side:T.DoubleSide,name:'UV excitation plate'});
     const [ax,az]=tm.a,[tx,tz]=tm.t,F=[tm.F1[0],tm.F1[1]-liftMm];
     for(const s of [1,-1]){
       // Plate 54 x 7.6 x 0.7 mm, 0.4 mm in front of the LED windows, parallel to the board.
@@ -1265,7 +1283,11 @@ export async function createScene3D(element,options={}) {
       const cy=F[0]+u*tx+w*ax, cz=F[1]+u*tz+w*az;
       m.position.set(0,s*cy*mm,cz*mm);
       m.rotation.x=s*Math.atan2(ax,-az);
-      m.renderOrder=8;
+      m.name='UV_Filter_Plate_'+(s>0?'A':'B');
+      const rim=new T.LineSegments(new T.EdgesGeometry(g),
+        new T.LineBasicMaterial({color:0xc2b2ff,transparent:true,opacity:.95,depthWrite:false}));
+      m.renderOrder=10; rim.renderOrder=11;
+      m.add(rim);
       filterGroup.add(m);
     }
     installed[0].add(filterGroup);
@@ -1306,8 +1328,7 @@ export async function createScene3D(element,options={}) {
     if(b.isEmpty()) return;
     api.frameBox(b.min.clone().multiplyScalar(1000).toArray(),b.max.clone().multiplyScalar(1000).toArray(),[1,-.32,.36]);
   }
-  // Light-field view: reflectors, end mirrors and rods turn to glass so the
-  // light inside them is visible; the solid finish returns with the rays.
+  // Keep the optic legible in both the discrete and envelope modes.
   function ghostOptics(on){
     on=Boolean(on);
     if(on===ghostOn && (!on || [...ghosted.keys()].every(o=>o.parent)))return;
@@ -1317,7 +1338,7 @@ export async function createScene3D(element,options={}) {
     if(on) for(const bar of installed) bar.traverse(o=>{
       if(!o.isMesh || !/^LED_Optics_/.test(o.parent?.name||o.name))return;
       const old=o.material, g=old.clone();
-      Object.assign(g,{transparent:true,opacity:.2,depthWrite:false,side:T.DoubleSide});
+      Object.assign(g,{transparent:true,opacity:.55,depthWrite:false,side:T.DoubleSide});
       g.envMapIntensity=(old.envMapIntensity??1)*1.6;
       ghosted.set(o,old);
       o.material=g;
@@ -1340,7 +1361,7 @@ export async function createScene3D(element,options={}) {
     controls.removeEventListener('start',manual);
     canvas.removeEventListener('dblclick',resetView);
     controls.dispose();
-    ledOverlay.dispose();smoothFX.dispose();
+    ledOverlay.dispose();
     for(const a of customHS)a?.dispose();
     cooler?.dispose();
     for(let i=0;i<2;i++) {
@@ -1474,7 +1495,6 @@ export async function createScene3D(element,options={}) {
     getLedHardware(channel='UV'){const i=LIGHTS.indexOf(channel);return {mount:rig.mounts[i],bar:installed[i],heatsink:customHS[i]};},
     setHeatsinkDesign,
     invalidate(){dirty=true;},
-    /** frame counts GPU passes (Smooth adds 7 per update); sceneFrames counts displayed scene updates. */
     stats(){return {...renderer.info.render,sceneFrames,pixelRatio:renderer.getPixelRatio()};},
     isBeltCutaway(){return cutaway;},
     getCameraState:cameraState,getRenderState,getState:()=>state,

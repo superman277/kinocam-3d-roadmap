@@ -7,11 +7,10 @@
  * or test card) under the VIS slit: N pixels across the imaged line (pitch
  * dx = line length / N) and the frame's footprint along the belt (dy: slit
  * width image + travel during the exposure, line pitch = travel per frame).
- * Every pixel averages its footprint (supersampled), so the true resolution
- * is what you see, pixel for pixel (nearest-neighbour display).
+ * The monitor uses two-point quadrature on each axis of the sampling model.
+ * The larger motion preview integrates the full line-spread function.
  *
- * Spec card: hovering the PC shows what it needs to acquire two 2 MP
- * cameras, build both hyperspectral cubes live and feed the client.
+ * The monitor and computer menu share the same cropped USB stream.
  */
 import * as T from 'three';
 
@@ -20,22 +19,22 @@ const MAX_LINES = 1600;
 const MM = .001;
 
 /** Requirements of the acquisition PC for the current settings. */
-export function pcRequirements(m, pc, spatialPx) {
-  const [sx, sy] = pc.sensor_px || [1920, 1080];
+export function pcRequirements(m, pc = {}, spatialPx = m.spatial_px ?? 960) {
+  const sx = spatialPx, sy = m.spectral_rows ?? pc.roi_px?.[1] ?? 1080;
   const px = sx * sy, bits = pc.bit_depth || 12, cams = 2;
   const fps = Math.min(1 / Math.max(m.period_s, 1e-6), m.cam_max_fps || 1e9);
-  const design = pc.design_fps || 60;
+  const design = m.readout_fps ?? pc.design_fps ?? 60;
   const rate = f => px * f * bits / 8 / 1e6;             // MB/s per camera, packed
   const perCam = rate(fps), total = perCam * cams, perCamDesign = rate(design);
-  const bands = Math.round(sy / 4);                      // 4x spectral binning on the sensor rows
+  const bands = Math.round(sy / 4);                      // 4x spectral binning in software after USB transfer
   const cube = spatialPx * bands * 2 * fps * cams / 1e6; // MB/s of calibrated cube lines (uint16)
   const gflops = px * fps * cams * 30 / 1e9;             // dark, flat, smile/keystone remap, binning
   const delay = 160 / Math.max(m.speed_mm_s, 1e-6);      // s between VIS and NIR seeing the same flour
-  const link = perCam > 115 ? (perCam > 360 ? '10GigE (CoaXPress)' : 'USB3 Vision or 5GigE') : 'GigE Vision';
+  const link = 'USB 3.0';
   return {px, bits, fps, design, perCam, total, perCamDesign, totalDesign: perCamDesign * cams, bands, cube, gflops, delay,
     // Ring buffers (2 s raw per camera) + VIS/NIR registration buffer + OS, app and GPU staging.
     link, ramMinGB: Math.max(16, Math.ceil((total * 2 + cube * Math.max(delay, 1) + 6000) / 1000 / 8) * 8),
-    storageMBs: total, recordMin: 2e6 / Math.max(total, 1) / 60, spatialPx, sensor: [sx, sy]};
+    storageMBs: total, recordMin: 2e6 / Math.max(total, 1e-6) / 60, spatialPx, roi: [sx, sy]};
 }
 
 function flourShade(x, u, out) {
@@ -60,7 +59,7 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
   const off = document.createElement('canvas'), octx = off.getContext('2d');
   const offN = document.createElement('canvas'), octxN = offN.getContext('2d');
   let view = null, mesh = null, belt = null, pcInfo = null, spacing = 160;
-  let lines = [], nirLines = [], lineN = 0, lastFrame = -1, lastBelt = 0, lastDraw = 0, frames = 0, pulse = 0;
+  let lines = [], nirLines = [], lineN = 0, lastFrame = -1, lastDraw = 0, frames = 0, pulse = 0;
   const tmp = [0, 0, 0];
 
   function attach(v) {
@@ -84,18 +83,21 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
 
   function sampleLine(m, travel, yStation, nir) {
     const N = getSpatialPx(), fov = m.fov_x_mm, dx = fov / N;
-    const foot = Math.max(m.dy_eff_mm, .02);
+    // Independent rectangular apertures for the slit and shutter travel.
+    const q = 1 / Math.sqrt(12), slit = m.dy_slit_mm * q, motion = m.dy_mm * q;
     const target = getTarget();
     const row = new Uint8ClampedArray(N * 4);
     const u0 = belt ? belt.beltCoord(yStation, travel) : yStation - travel;
     for (let i = 0; i < N; i++) {
       let r = 0, g = 0, b = 0;
-      for (let sx = 0; sx < 2; sx++) for (let sy = 0; sy < 3; sy++) {
-        const x = -fov / 2 + (i + (sx + .5) / 2) * dx, u = u0 + (sy / 2 - .5) * foot;
+      for (let sx = -1; sx <= 1; sx += 2) for (let k = 0; k < 4; k++) {
+        const x = -fov / 2 + (i + .5 + sx * q) * dx;
+        const u = u0 + (k & 1 ? slit : -slit) + (k & 2 ? motion : -motion);
+        if (Math.abs(x) > m.belt_width_mm / 2) continue;
         if (target) target.sample(x, u, tmp); else flourShade(x, u, tmp);
         r += tmp[0]; g += tmp[1]; b += tmp[2];
       }
-      r /= 6; g /= 6; b /= 6;
+      r /= 8; g /= 8; b /= 8;
       if (!nir && !target) {
         // Flour seen through the VIS camera under 365 nm: blue-white fluorescence.
         const v = (r + g + b) / 2.4;
@@ -117,17 +119,16 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
     frames++;
     pulse = (pulse + 1) % 120;
     if (lineN !== getSpatialPx()) { lines = []; nirLines = []; lineN = getSpatialPx(); }
-    if (lastFrame < 0) { lastFrame = s.frame_index; lastBelt = s.belt_mm; }
-    const n = Math.min(48, s.frame_index - lastFrame);
-    for (let k = 1; k <= n; k++) {
-      const travel = lastBelt + (s.belt_mm - lastBelt) * k / n;
+    // Sample completed exposures at their actual centres, independent of display FPS.
+    if (s.frame_index < lastFrame) { lines = []; nirLines = []; lastFrame = -1; }
+    for (const slice of s.slices) {
+      if (slice.frame_index <= lastFrame) continue;
+      const travel = (slice.lead_mm + slice.trail_mm) / 2;
       lines.unshift(sampleLine(s, travel, 0, false));
       nirLines.unshift(sampleLine(s, travel, spacing, true));
+      lastFrame = slice.frame_index;
     }
-    if (n > 0) {
-      lastFrame = s.frame_index; lastBelt = s.belt_mm;
-      if (lines.length > MAX_LINES) { lines.length = MAX_LINES; nirLines.length = MAX_LINES; }
-    } else if (s.frame_index < lastFrame) { lastFrame = s.frame_index; lastBelt = s.belt_mm; }
+    if (lines.length > MAX_LINES) { lines.length = MAX_LINES; nirLines.length = MAX_LINES; }
     const now = performance.now();
     if (now - lastDraw > 50) { lastDraw = now; draw(s); }
   }
@@ -161,11 +162,12 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
     blit(off, octx, lines, N, count);
     ctx.fillStyle = '#000'; ctx.fillRect(px0, py0, pw, ph);
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(off, 0, 0, N, count, px0, py0, pw, count * lineH);
+    const rows = Math.min(count, ph / lineH);
+    if (rows > 0) ctx.drawImage(off, 0, 0, N, rows, px0, py0, pw, rows * lineH);
     ctx.imageSmoothingEnabled = true;
     ctx.strokeStyle = '#2a3140'; ctx.lineWidth = 1; ctx.strokeRect(px0 + .5, py0 + .5, pw - 1, ph - 1);
     ctx.fillStyle = '#c9d1dd'; ctx.font = '600 13px "Segoe UI", sans-serif';
-    ctx.fillText('VIS 365 nm  ·  push-broom image', px0, 54);
+    ctx.fillText(s.phase===2 ? 'VIS · 4 UV · interleaved' : 'VIS · 365 nm', px0, 54);
     ctx.fillStyle = '#8b95a5'; ctx.font = '12px Consolas, monospace';
     ctx.fillText(`${N} px × ${count} lines  ·  Δx ${(fov / N * 1000).toFixed(0)} µm  ·  Δy ${(s.step_mm * 1000).toFixed(0)} µm`, px0 + 290, 54);
     // 10 mm scale bar and pixel inset
@@ -181,7 +183,8 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
     blit(offN, octxN, nirLines, N, nCount);
     ctx.fillStyle = '#000'; ctx.fillRect(rx, py0, rw, nh);
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(offN, 0, 0, N, nCount, rx, py0, rw, nCount * lineH * rw / pw);
+    const nirH = lineH * rw / pw, nRows = Math.min(nCount, nh / nirH);
+    if (nRows > 0) ctx.drawImage(offN, 0, 0, N, nRows, rx, py0, rw, nRows * nirH);
     ctx.imageSmoothingEnabled = true;
     ctx.strokeStyle = '#2a3140'; ctx.strokeRect(rx + .5, py0 + .5, rw - 1, nh - 1);
     // Spectra of the centre pixel of the newest lines. VIS: fluorescence of
@@ -232,8 +235,8 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
       let y = sy0 + sh + 36;
       ctx.fillStyle = '#c9d1dd'; ctx.font = '600 13px "Segoe UI", sans-serif'; ctx.fillText('Acquisition', rx, y); y += 20;
       const rows = [
-        ['Camera links', `${req.total.toFixed(0)} MB/s`, req.total / 720],
-        ['Cube engine (GPU)', `${req.gflops.toFixed(1)} GFLOP/s`, req.gflops / 60],
+        ['Camera links', `${req.total.toFixed(0)} MB/s`, req.total / 760],
+        ['Cube engine (GPU)', `${req.gflops.toFixed(1)} GFLOP/s`, req.gflops / 2400],
         ['Cube out → client', `${req.cube.toFixed(0)} MB/s`, req.cube / 290],
       ];
       ctx.font = '12px Consolas, monospace';
@@ -256,7 +259,7 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
 
   return {
     texture, attach, onFrame,
-    reset() { lines = []; nirLines = []; lastFrame = -1; },
+    reset() { lines = []; nirLines = []; lastFrame = (getMetrics()?.frame_index ?? 0) - 1; lastDraw = 0; },
     redraw() { draw(getMetrics()); },
   };
 }

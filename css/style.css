@@ -1668,3 +1668,28 @@ button { cursor: pointer; }
   .win-tab { padding-inline: 8px; }
   .stage-telemetry { font-size: 10px; }
 }
+
+.scan-toggle { width:100%; margin-top:8px; }
+.scan-toggle[aria-expanded=true] { border-color:#58999a; color:#98e9e9; }
+.scan-info,.scan-hint { display:block; font-size:11px; line-height:1.55; margin:6px 0; color:#aab1bf; }
+.scan-info { color:#b3edec; font-variant-numeric:tabular-nums; }
+#spectral-rows { width:auto; }
+#scan-preview {
+  position:absolute; bottom:40px; right:14px; z-index:18; width:min(356px,calc(100% - 28px));
+  max-height:calc(100% - 96px); overflow:auto; background:#14161af7; border:1px solid #444850;
+  color:#e7eaef; border-radius:10px; padding:12px; box-shadow:0 12px 32px #0005;
+  font-size:12px; font-variant-numeric:tabular-nums;
+}
+#scan-preview header,.scan-controls { display:flex; align-items:center; gap:9px; margin-bottom:9px; }
+#scan-preview header span { color:#8ddfdc; font-size:10px; letter-spacing:.05em; text-transform:uppercase; }
+#scan-close { margin-left:auto; background:none; color:inherit; border:0; cursor:pointer; font-size:19px; line-height:1; }
+.scan-controls select { flex:1; min-width:0; width:auto; }
+#scan-image { display:block; width:100%; height:auto; border-radius:4px; background:#181b20; }
+#scan-preview table { width:100%; margin:6px 0; border-collapse:collapse; }
+#scan-preview td,#scan-preview th { padding:4px 0; text-align:right; font-size:12px; border-bottom:1px solid #ffffff0f; }
+#scan-preview th:first-child { text-align:left; }
+#scan-preview thead th,#scan-caption { color:#b0b6c1; font-weight:400; font-size:11px; line-height:1.4; }
+#scan-preview tbody th { color:#99e4ea; }
+#envelope-hint { padding:0 12px; }
+@media(max-height:720px){ #scan-preview { width:min(305px,calc(100% - 28px)); } }
+

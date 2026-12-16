@@ -76,7 +76,11 @@
     "motor_voltage_enabled": false
   },
   "camera": {
-    "model": "KinoCam (SO T-Trace)",
+    "model": "KinoCam",
+    "interface": "USB 3.0", "relay_magnification": 0.64,
+    "spatial_samples": 960, "slit_pitch_um": 3.125,
+    "spectral_rows_default": 1080, "pixel_format": "Mono12p",
+    "timing": "Viewer uses crop and exposure timing. cam_max_fps_default is the legacy schematic reference.",
     "cam_max_fps_default": 100.0,
     "fps_limit_tolerance": 1.02,
     "exposure_ms": {

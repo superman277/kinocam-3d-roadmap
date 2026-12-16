@@ -42,6 +42,25 @@ export const SLIDERS = Object.freeze({
 export const SLIDER_STEPS = 1000;
 const LENGTH = 11.4, ACTIVE = 9.6, RADIUS = 0.34, RIB = 0.95;
 const END = LENGTH / 2 - 0.06, HISTORY = 28;
+
+// The relay images the long axis of the entrance slit onto the spatial columns.
+// These six *operating crops* are manufacturer calculator results (2026-12-16):
+// USB 3.0, packed 12-bit, 960 columns, no binning, auto depth, 50 µs exposure.
+// The row count along dispersion must be confirmed by spectral calibration.
+export const SLIT_PITCH_UM = 2 / (16 / 25);
+export const LINE_PX = Math.round(3 * 1000 / SLIT_PITCH_UM);
+export const CROP_FPS = Object.freeze({512:137.31, 768:137.31, 1024:114.14, 1080:108.79, 1536:78.72, 2048:60.08});
+export const DEFAULT_ROWS = 1080;
+export function acquisition(expMs, rows = DEFAULT_ROWS, userCap = 0) {
+  const readout = CROP_FPS[rows];
+  if (!readout || !(expMs > 0) || !Number.isFinite(expMs)) throw new RangeError('Invalid acquisition settings');
+  // Overlapped exposures. The observed exposure overhead is about 0.50 ms.
+  // Keep the calculator's rounded results at the checked exposure settings.
+  const reference = {10:95.23, 20:48.79, 50:19.81, 100:9.95};
+  const ceiling = Math.min(readout, reference[expMs] ?? 1000 / (expMs + .5));
+  return {spectral_rows:+rows, readout_fps:readout, crop_fps:ceiling,
+    cam_max_fps:Math.min(ceiling, userCap > 0 ? userCap : Infinity)};
+}
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(x, lo));
 function finite(x, name) {
   if (!Number.isFinite(x)) throw new TypeError(name + ' must be a finite number');
@@ -125,6 +144,8 @@ export function computeMetrics(values = {}) {
   return {
     ...p, ...projection, t_exp_s, dy_mm, dy_eff_mm: projection.dy_slit_mm + dy_mm,
     req_fps, limited, period_s, step_mm, gap_mm: Math.max(0, step_mm - dy_mm),
+    dx_mm: projection.fov_x_mm / LINE_PX, slit_dx_um: SLIT_PITCH_UM, spatial_px: LINE_PX,
+    unsampled_mm: Math.max(0, step_mm - dy_mm - projection.dy_slit_mm),
     high_fps: SLOWMO / Math.max(period_s, 1e-6) > 10,
     cycle_pitch_mm: p.phase === 2 ? UV_CHANNELS.length * step_mm : null,
     inter_wavelength_shift_mm: p.phase === 2 ? step_mm : null,
@@ -192,7 +213,11 @@ export class ConveyorSimulation {
 
   constructor(options = {}) {
     this.animated = true;
-    this.metrics = Object.freeze(computeMetrics(options));
+    // The WebGL view retains two history windows. The reference schematic
+    // and external users keep the original 28-slice window.
+    this.windows = options.extendedHistory ? 2 : 1;
+    this.acquisition = options.usb ? acquisition(options.exp_ms ?? DEFAULTS.exp_ms, options.spectral_rows) : null;
+    this.metrics = Object.freeze({...computeMetrics({...options, ...this.acquisition}), ...this.acquisition});
     this.reset();
   }
 
@@ -216,7 +241,7 @@ export class ConveyorSimulation {
     const {dy_mm, step_mm, ruler_mm} = this.metrics;
     this._slices = [];
     if (step_mm <= 1e-6 || dy_mm <= 1e-6) return;
-    for (let k = 1; k * step_mm < ruler_mm * 0.62 && k <= 12; k++) {
+    for (let k = 1; k * step_mm < ruler_mm * 0.62 * this.windows && k <= 12 * this.windows; k++) {
       const trail = this.exp_lead_mm - (k * step_mm - dy_mm);
       this._slices.push(this._slice(trail - dy_mm, trail, this.frame_index - k));
     }
@@ -226,7 +251,14 @@ export class ConveyorSimulation {
   /** Partial live edits preserve belt travel. Switching phase starts at 365 nm. */
   setParams(patch) {
     const prev = this.metrics;
-    const m = Object.freeze(computeMetrics(params(patch, prev)));
+    const p = params(patch, prev);
+    if (this.acquisition) {
+      this.acquisition = acquisition(p.exp_ms, patch.spectral_rows ?? prev.spectral_rows,
+        patch.requested_fps ?? prev.requested_fps ?? 0);
+      this.acquisition.requested_fps = patch.requested_fps ?? prev.requested_fps ?? 0;
+      p.cam_max_fps = this.acquisition.cam_max_fps;
+    }
+    const m = Object.freeze({...computeMetrics(p), ...this.acquisition});
     this.metrics = m;
     const {period_s, t_exp_s, speed_mm_s, dy_mm, high_fps} = m;
     if (prev.phase !== m.phase) {
@@ -256,6 +288,8 @@ export class ConveyorSimulation {
   fitRulerToDy() {
     const ruler_mm = fitRulerToDy(this.metrics.dy_mm);
     this.metrics = Object.freeze({...this.metrics, ruler_mm});
+    // Changing only the drawing scale must not restart an acquisition.
+    if (this.acquisition) return ruler_mm;
     this.exp_lead_mm = this._fastLead = this.belt_mm;
     this.cycle_t = this._fastTime = 0;
     this._fast = [];
@@ -293,7 +327,7 @@ export class ConveyorSimulation {
         break;
       }
     }
-    this._slices = this._slices.filter(s => this.belt_mm - s.trail_mm <= maxTravel).slice(-HISTORY);
+    this._slices = this._slices.filter(s => this.belt_mm - s.trail_mm <= maxTravel).slice(-HISTORY * this.windows);
   }
 
   // Daheng uses a modulo preview above 10 displayed cycles/s. Keep a separate
@@ -315,14 +349,14 @@ export class ConveyorSimulation {
     const origin = this.belt_mm - d - prev * v;
     const first = prev < t_exp_s ? 0 : 1;
     const last = starts - (this._fastTime < t_exp_s ? 1 : 0);
-    for (let k = Math.max(first, last - HISTORY + 1); k <= last; k++) {
+    for (let k = Math.max(first, last - HISTORY * this.windows + 1); k <= last; k++) {
       const a = k === 0 ? this._fastLead : origin + k * period * v;
       const b = origin + (k * period + t_exp_s) * v;
       if (b > a) this._fast.push(this._slice(a, b, this.frame_index + k));
     }
     if (starts) this._fastLead = this.belt_mm - this._fastTime * v;
     this.frame_index += starts;
-    this._fast = this._fast.filter(s => this.belt_mm - s.trail_mm <= maxTravel).slice(-HISTORY);
+    this._fast = this._fast.filter(s => this.belt_mm - s.trail_mm <= maxTravel).slice(-HISTORY * this.windows);
     this.exp_lead_mm = this.belt_mm;
     this._slices = [];
   }
@@ -339,15 +373,16 @@ export class ConveyorSimulation {
     const d = Math.min(m.speed_mm_s * SLOWMO, physicalTravel ? Infinity : cap) * dt;
     this.belt_mm += d;
     this.roller_rad = (this.roller_rad + d * wu / RADIUS) % (2 * Math.PI);
-    const maxTravel = (LENGTH / 2 + 0.5) / Math.max(wu, 1e-6);
+    const maxTravel = this.windows * (LENGTH / 2 + 0.5) / Math.max(wu, 1e-6);
     if (m.high_fps) this._advanceFast(dt * SLOWMO, d, maxTravel);
     else this._advanceSlow(dt * SLOWMO, d, maxTravel);
     return this.snapshot();
   }
 
-  /** Daheng's UI timer applies a tighter 100 ms limit before advance_sim. */
-  /** Bounded sub-steps (0.1 s each, up to 1 s per call): slow frames keep the real belt speed. */
+  // Match the reference timer for the schematic. Real travel uses bounded
+  // substeps to preserve distance across slow display frames.
   step(dt_real, physicalTravel = false) {
+    if (!physicalTravel) return this.advanceSim(Math.min(.1, dt_real));
     let left = Math.min(1, Math.max(0, dt_real)), out;
     do { const d = Math.min(0.1, left); out = this.advanceSim(d, physicalTravel); left -= d; } while (left > 1e-9);
     return out;
