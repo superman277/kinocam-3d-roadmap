@@ -1,81 +1,125 @@
 /**
  * Paints a thermal solution (thermal.js) onto the installed LED head in the
- * 3D viewport: heatsink, MCPCB and LED packages get per-vertex colours from the
- * field, everything else in the head is dimmed. detach() restores materials.
+ * 3D viewport. The solved cross-section field is uploaded as a texture over
+ * the solver grid (Y across the line, Z up; |Y| by symmetry) and every hot
+ * surface reads it per pixel in the holder frame, with bicubic filtering:
+ * the colour resolution is the solver's (0.5 or 0.25 mm), independent of how
+ * coarse the meshes are. Cells outside the solid hold their nearest solid
+ * neighbour, so edges never sample air. detach() restores the materials.
  */
 import * as T from 'three';
-import {makeFieldSampler, turbo} from './thermal.js';
+import {turbo} from './thermal.js';
 
-const MM = .001;
-const HOT = /heatsink|housing|pcb|ceramic|tim/i;
+const HOT = /heatsink|housing|pcb|ceramic|tim|Custom_Holder|Custom_Heatsink/i;
+const COLD = /optic|emitter|glow|die|reflector|mirror|lens|rod|carrier|fastener|hex_socket|fan|hood|fitting|collet|hose|airflow|coolant|bend/i;
+
+let lutTexture = null;
+function turboLUT() {
+  if (lutTexture) return lutTexture;
+  const data = new Uint8Array(256 * 4);
+  for (let i = 0; i < 256; i++) {
+    const [r, g, b] = turbo(i / 255);
+    data.set([Math.round(255 * r), Math.round(255 * g), Math.round(255 * b), 255], 4 * i);
+  }
+  lutTexture = new T.DataTexture(data, 256, 1);
+  lutTexture.colorSpace = T.SRGBColorSpace;
+  lutTexture.magFilter = lutTexture.minFilter = T.LinearFilter;
+  lutTexture.needsUpdate = true;
+  return lutTexture;
+}
 
 export function attachThermalView(view, channel, model, liftMm = 0) {
   const {bar} = view.getLedHardware(channel);
   if (!bar) throw new Error('No LED head installed');
   bar.updateMatrixWorld(true);
-  const toBar = new T.Matrix4().copy(bar.matrixWorld).invert();
-  const sampler = makeFieldSampler(model, liftMm);
-  const material = new T.MeshStandardMaterial({vertexColors: true, roughness: .46, metalness: .08, envMapIntensity: .55});
+  const {nx, nz, y0, z0, res, nearest, N} = model;
+  const data = new Uint8Array(nx * nz);
+  const field = new T.DataTexture(data, nx, nz, T.RedFormat, T.UnsignedByteType);
+  field.magFilter = field.minFilter = T.LinearFilter;
+  field.wrapS = field.wrapT = T.ClampToEdgeWrapping;
+  field.unpackAlignment = 1;
+  field.needsUpdate = true;
+  const uniforms = {
+    fieldMap: {value: field}, lut: {value: turboLUT()},
+    toBar: {value: new T.Matrix4().copy(bar.matrixWorld).invert()},
+    grid: {value: new T.Vector4(y0, z0, nx * res, nz * res)},
+    texel: {value: new T.Vector2(1 / nx, 1 / nz)},
+    lift: {value: liftMm},
+  };
+  const material = new T.MeshStandardMaterial({roughness: .46, metalness: .08, envMapIntensity: .55});
   material.name = 'Thermal map';
-  // Read the colour map at full strength regardless of the studio lighting.
   material.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\n  totalEmissiveRadiance += vColor.rgb * .4;');
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform mat4 toBar;\nuniform float lift;\nvarying vec2 vSection;')
+      .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+        vec4 barP = toBar * modelMatrix * vec4(transformed, 1.);
+        vSection = vec2(abs(barP.y), barP.z) * 1000. + vec2(0., lift);`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform sampler2D fieldMap;
+        uniform sampler2D lut;
+        uniform vec4 grid;
+        uniform vec2 texel;
+        varying vec2 vSection;
+        // Cubic B-spline from four bilinear taps (Sigg & Hadwiger).
+        float cubicField(vec2 uv){
+          vec2 st = uv / texel - .5;
+          vec2 i = floor(st), f = st - i;
+          vec2 w0 = (1. - f) * (1. - f) * (1. - f) / 6.;
+          vec2 w1 = (4. - 6. * f * f + 3. * f * f * f) / 6.;
+          vec2 w2 = (1. + 3. * f + 3. * f * f - 3. * f * f * f) / 6.;
+          vec2 w3 = f * f * f / 6.;
+          vec2 g0 = w0 + w1, g1 = w2 + w3;
+          vec2 h0 = (i - 1. + w1 / g0 + .5) * texel;
+          vec2 h1 = (i + 1. + w3 / g1 + .5) * texel;
+          return g0.y * (g0.x * texture2D(fieldMap, h0).r + g1.x * texture2D(fieldMap, vec2(h1.x, h0.y)).r)
+               + g1.y * (g0.x * texture2D(fieldMap, vec2(h0.x, h1.y)).r + g1.x * texture2D(fieldMap, h1).r);
+        }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec2 suv = clamp((vSection - grid.xy) / grid.zw, texel * .5, 1. - texel * .5);
+        vec3 heatCol = texture2D(lut, vec2(clamp(cubicField(suv), 0., 1.), .5)).rgb;
+        diffuseColor.rgb = heatCol;`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance += heatCol * .42;`);
   };
   const ghost = new T.MeshStandardMaterial({color: 0x2a2d35, roughness: .6, metalness: .2, transparent: true,
     opacity: .28, depthWrite: false});
   const targets = [], dimmed = [];
-  const point = new T.Vector3(), m = new T.Matrix4();
   const shown = o => { for (let p = o; p && p !== bar; p = p.parent) if (!p.visible) return false; return true; };
   bar.traverse(o => {
     if (!o.isMesh || !shown(o)) return;
     const names = [o.name, o.parent?.name, ...[o.material].flat().map(x => x?.name)].join(' ');
-    // The central optics carrier and the screws are not part of the solved
-    // conduction path (they would only show a clamped, misleading value).
-    if (!HOT.test(names) || /optic|emitter|glow|die|reflector|mirror|lens|rod|carrier|fastener|hex_socket/i.test(names)) {
+    if (!HOT.test(names) || COLD.test(names)) {
+      // Moving parts and see-through items keep their own material.
+      if (/fan|hood|airflow|coolant|hose|bend|fitting|collet/i.test(names)) return;
       dimmed.push([o, o.material]);
       o.material = ghost;
       return;
     }
-    const geo = o.geometry, pos = geo.attributes.position, n = pos.count;
-    m.multiplyMatrices(toBar, o.matrixWorld);
-    const xc = new Float32Array(n), zc = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      point.fromBufferAttribute(pos, i).applyMatrix4(m).divideScalar(MM);
-      xc[i] = point.y; zc[i] = point.z;   // KinoCam Y = across the line, Z = up
-    }
-    const old = geo.getAttribute('color');
-    const colors = new T.BufferAttribute(new Float32Array(3 * n), 3);
-    colors.setUsage(T.DynamicDrawUsage);
-    geo.setAttribute('color', colors);
-    targets.push({mesh: o, material: o.material, geo, xc, zc, colors, old});
+    targets.push([o, o.material]);
     o.material = material;
   });
   let range = [20, 80];
-  const rgb = new T.Color();
   return {
-    vertexCount: targets.reduce((s, t) => s + t.xc.length, 0),
-    setRange(lo, hi) { range = [lo, Math.max(lo + 1, hi)]; },
-    update(field) {
-      const [lo, hi] = range, span = hi - lo;
-      for (const t of targets) {
-        const arr = t.colors.array;
-        for (let i = 0; i < t.xc.length; i++) {
-          const [r, g, b] = turbo((sampler(field, t.xc[i], t.zc[i]) - lo) / span);
-          rgb.setRGB(r, g, b, T.SRGBColorSpace);   // stored linear
-          arr[3 * i] = rgb.r; arr[3 * i + 1] = rgb.g; arr[3 * i + 2] = rgb.b;
-        }
-        t.colors.needsUpdate = true;
+    meshCount: targets.length,
+    setRange(lo, hi) { range = [lo, Math.max(lo + .2, hi)]; },
+    /** values: Float32Array over the model grid (deg C). */
+    update(values) {
+      const [lo, hi] = range, k = 255 / (hi - lo);
+      for (let n = 0; n < N; n++) {
+        const m = nearest[n];
+        const v = m >= 0 ? values[m] : lo;
+        data[n] = Math.max(0, Math.min(255, Math.round((v - lo) * k)));
       }
+      field.needsUpdate = true;
+      uniforms.toBar.value.copy(bar.matrixWorld).invert();
       view.invalidate?.();
     },
     detach() {
-      for (const t of targets) {
-        t.mesh.material = t.material;
-        if (t.old) t.geo.setAttribute('color', t.old); else t.geo.deleteAttribute('color');
-      }
+      for (const [o, mat] of targets) o.material = mat;
       for (const [o, mat] of dimmed) o.material = mat;
-      material.dispose(); ghost.dispose();
+      material.dispose(); ghost.dispose(); field.dispose();
       view.invalidate?.();
     },
   };

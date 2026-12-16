@@ -428,10 +428,11 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
       float a;
       vec3 c;
       if (soft > .5) {
-        // Smooth mode: a wide Gaussian footprint per ray, summed additively,
-        // reads as a continuous sheet of light rather than discrete rays.
-        a = intensity * weight * exp(-3.2 * d);
-        c = mix(tint, vec3(1.), .18);
+        // Smooth mode: every recorded path as a thin, faint line summed in a
+        // float buffer, then blurred (createSmoothRayFX). Density of paths,
+        // not ribbon width, makes the continuous light field.
+        a = intensity * weight * exp(-2.2 * d);
+        c = tint;
       } else {
         float core = exp(-19. * d);
         float halo = exp(-4.2 * d);
@@ -478,9 +479,9 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
       u.soft.value = soft ? 1 : 0;
       // Smooth: float accumulation (createSmoothRayFX), so a
       // ray's weight is a share of the total light, not a display opacity.
-      u.halfWidth.value = soft ? 9 : 4.2;
+      u.halfWidth.value = soft ? 1.7 : 4.2;
       u.intensity.value = soft
-        ? 26 / n * (spill ? .5 : 1)
+        ? 240 / n * (spill ? .3 : 1)
         : Math.min(.99, 8.5 / Math.sqrt(n)) * (spill ? .66 : 1);
       const blending = soft ? T.AdditiveBlending : T.NormalBlending;
       if (mat.blending !== blending) { mat.blending = blending; mat.needsUpdate = true; }
@@ -518,8 +519,12 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     const fits = p => Math.abs(p[p.length - 3]) <= state.width / 2;
     const hit = (rays?.hit || []).filter(fits);
     const spill = state.missRays ? (rays?.miss || []).filter(fits) : [];
-    const nSpill = Math.min(spill.length, Math.max(Math.round(state.count * .22), state.count - hit.length));
-    hitLines = buildLineSegments(sample(hit, state.count - nSpill), hitMat, 'MC_Rays_Hit');
+    // The light field always uses the whole recorded population: a few
+    // hundred blended paths only read as streaks.
+    const count = state.smooth ? hit.length + spill.length : state.count;
+    const nSpill = state.smooth ? spill.length
+      : Math.min(spill.length, Math.max(Math.round(count * .22), count - hit.length));
+    hitLines = buildLineSegments(sample(hit, count - nSpill), hitMat, 'MC_Rays_Hit');
     missLines = buildLineSegments(sample(spill, nSpill), missMat, 'MC_Rays_Spill');
     root.userData.displayed = hitLines.userData.paths + missLines.userData.paths;
     styleRays();
@@ -737,34 +742,73 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
 export function createSmoothRayFX(renderer) {
   const rt = new T.WebGLRenderTarget(2, 2, {type: T.HalfFloatType, depthBuffer: true, samples: 0});
   rt.texture.minFilter = rt.texture.magFilter = T.LinearFilter;
+  // Separable Gaussian at half resolution (ping-pong): turns the dense bundle
+  // of thin paths into a continuous light field without visible line structure.
+  const half = () => new T.WebGLRenderTarget(2, 2, {type: T.HalfFloatType, depthBuffer: false});
+  const blurA = half(), blurB = half();
+  for (const t of [blurA, blurB]) t.texture.minFilter = t.texture.magFilter = T.LinearFilter;
   const depthOnly = new T.MeshBasicMaterial({colorWrite: false, side: T.DoubleSide});
   const quadCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const quad = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({
-    uniforms: {light: uniform(rt.texture), gain: uniform(1)},
-    vertexShader: `varying vec2 vUV; void main(){ vUV = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
+  const fullVert = `varying vec2 vUV; void main(){ vUV = uv; gl_Position = vec4(position.xy, 0., 1.); }`;
+  const blurMat = new T.ShaderMaterial({
+    uniforms: {src: uniform(null), dir: uniform(new T.Vector2())},
+    vertexShader: fullVert,
+    fragmentShader: /* glsl */`
+      uniform sampler2D src;
+      uniform vec2 dir;      // one texel along the blur axis
+      varying vec2 vUV;
+      void main(){
+        // 9 taps folded into 5 bilinear fetches, sigma ~ 2 texels.
+        vec3 c = texture2D(src, vUV).rgb * .2270270270;
+        c += (texture2D(src, vUV + dir * 1.3846153846).rgb + texture2D(src, vUV - dir * 1.3846153846).rgb) * .3162162162;
+        c += (texture2D(src, vUV + dir * 3.2307692308).rgb + texture2D(src, vUV - dir * 3.2307692308).rgb) * .0702702703;
+        gl_FragColor = vec4(c, 1.);
+      }`,
+    depthTest: false, depthWrite: false, toneMapped: false,
+  });
+  const compMat = new T.ShaderMaterial({
+    uniforms: {light: uniform(rt.texture), soft: uniform(blurA.texture), gain: uniform(1)},
+    vertexShader: fullVert,
     fragmentShader: /* glsl */`
       uniform sampler2D light;
+      uniform sampler2D soft;
       uniform float gain;
       varying vec2 vUV;
       void main(){
-        vec3 a = texture2D(light, vUV).rgb * gain;
+        // Mostly the blurred field, with a little of the sharp one so the
+        // beam edges and the focal line on the flour stay crisp.
+        vec3 a = (.88 * texture2D(soft, vUV).rgb + .12 * texture2D(light, vUV).rgb) * gain;
         float m = max(a.r, max(a.g, a.b));
-        vec3 c = a / (1. + m) * .95;             // hue-preserving compression
-        c += .05 * smoothstep(2., 12., m) * vec3(1.); // faint white core where the beam is densest
+        if (m < 1e-4) discard;
+        // Exposure curve on the brightest channel, hue kept: light saturates
+        // to the band colour, only the densest core whitens slightly.
+        float e = 1. - exp(-1.6 * m);
+        vec3 c = a / m * e;
+        c = mix(c, vec3(e), .16 * smoothstep(.75, 1., e));
         gl_FragColor = vec4(c, 1.);
         #include <colorspace_fragment>
       }`,
     blending: T.AdditiveBlending, transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
-  }));
+  });
+  const quad = new T.Mesh(new T.PlaneGeometry(2, 2), compMat);
   const quadScene = new T.Scene();
   quadScene.add(quad);
+  function pass(material, target) {
+    quad.material = material;
+    renderer.setRenderTarget(target);
+    renderer.render(quadScene, quadCam);
+  }
   const size = new T.Vector2(), clear = new T.Color(), saved = new T.Vector2();
   return {
     render(scene, camera, overlay) {
       renderer.getDrawingBufferSize(size);
       // Full resolution: a half-size depth buffer left stair-steps along the reflector edges.
       const w = Math.max(2, size.x), h = Math.max(2, size.y);
-      if (rt.width !== w || rt.height !== h) rt.setSize(w, h);
+      if (rt.width !== w || rt.height !== h) {
+        rt.setSize(w, h);
+        blurA.setSize(Math.max(2, w >> 1), Math.max(2, h >> 1));
+        blurB.setSize(Math.max(2, w >> 1), Math.max(2, h >> 1));
+      }
       const prevTarget = renderer.getRenderTarget(), prevAuto = renderer.autoClear;
       const prevAlpha = renderer.getClearAlpha();
       renderer.getClearColor(clear);
@@ -797,13 +841,29 @@ export function createSmoothRayFX(renderer) {
       overlay.setViewport(saved.x, saved.y);
       camera.layers.mask = layers;
       scene.background = bg;
-      // 3. Composite over the frame that is already on screen.
-      renderer.setRenderTarget(prevTarget);
-      renderer.render(quadScene, quadCam);
+      // 3. Blur: full-res accumulation -> half-res X -> half-res Y.
+      renderer.autoClear = true;
+      // Two separable iterations (sigma ~6 px at full resolution in total).
+      let src = rt.texture;
+      for (const k of [3, 2]) {
+        blurMat.uniforms.src.value = src;
+        blurMat.uniforms.dir.value.set(k / w, 0);
+        pass(blurMat, blurB);
+        blurMat.uniforms.src.value = blurB.texture;
+        blurMat.uniforms.dir.value.set(0, k / h);
+        pass(blurMat, blurA);
+        src = blurA.texture;
+      }
+      // 4. Composite over the frame that is already on screen.
+      renderer.autoClear = false;
+      pass(compMat, prevTarget);
       renderer.autoClear = prevAuto;
       renderer.setClearColor(clear, prevAlpha);
     },
-    dispose() { rt.dispose(); depthOnly.dispose(); quad.geometry.dispose(); quad.material.dispose(); },
+    dispose() {
+      rt.dispose(); blurA.dispose(); blurB.dispose(); depthOnly.dispose();
+      quad.geometry.dispose(); blurMat.dispose(); compMat.dispose();
+    },
   };
 }
 
@@ -812,7 +872,9 @@ export function createSmoothRayFX(renderer) {
 export function createBeltDetail(center,length,thickness=16){
   const bed=uniform(new T.Vector3(0,length,5));
   const uniforms={bed, station:uniform(center), sizeMM:uniform(new T.Vector2(40,length)),
-    travel:uniform(0), thickness:uniform(thickness)};
+    travel:uniform(0), thickness:uniform(thickness),
+    // Printed test card instead of the flour (targets.js), tile in mm.
+    targetMap:uniform(null), targetOn:uniform(0), targetSize:uniform(new T.Vector2(50,100))};
   const group=new T.Group();
   group.position.set(0,center*MM,0);
   group.scale.setScalar(MM);
@@ -839,6 +901,9 @@ export function createBeltDetail(center,length,thickness=16){
     uniform float travel;
     uniform float side;
     uniform float station;
+    uniform sampler2D targetMap;
+    uniform float targetOn;
+    uniform vec2 targetSize;
     float hash(vec2 p){
       vec3 p3=fract(p.xyx*vec3(.1031,.11369,.13787));
       p3+=dot(p3,p3.yzx+19.19);
@@ -867,6 +932,15 @@ export function createBeltDetail(center,length,thickness=16){
       light*=trough*(1.-.36*stripe*(1.-smoothstep(.6,2.,aa)));
       light*=mix(1.,.51+.28*smoothstep(-16.,3.,vPos.z),side);
       vec3 col=vec3(.91,.823,.68)*light;
+      if(targetOn>.5){
+        // Card on the belt: u = belt coordinate (moves with the belt).
+        vec2 q=vPos.xy-vec2(0.,travel);
+        float lit=.6+.48*max(0.,dot(normalize(vNorm),normalize(vec3(.44,-.68,.78))));
+        if(side<.5){
+          vec2 tuv=vec2(vPos.x/targetSize.x+.5,1.-fract(q.y/targetSize.y));
+          col=texture2D(targetMap,tuv).rgb*lit;
+        } else col=vec3(.86,.85,.82)*lit*mix(1.,.51+.28*smoothstep(-16.,3.,vPos.z),side);
+      }
       gl_FragColor=vec4(col,1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -892,7 +966,15 @@ export function createBeltDetail(center,length,thickness=16){
   const geo=new T.BufferGeometry();
   geo.setAttribute('position',new T.Float32BufferAttribute(pts,3));
   geo.setIndex(idx);geo.computeVertexNormals();add(geo,1);
-  return {mesh:group,bed,update(width,travel,sigma){
+  return {mesh:group,bed,center,length,
+    /** Belt coordinate (mm) of the point at world Y = y (mm) for a belt travel. */
+    beltCoord:(y,travel)=>y-center-travel%14000,
+    setTarget(texture,sizeMM=[50,100]){
+      uniforms.targetMap.value=texture||null;
+      uniforms.targetOn.value=texture?1:0;
+      uniforms.targetSize.value.set(sizeMM[0],sizeMM[1]);
+    },
+    update(width,travel,sigma){
     uniforms.sizeMM.value.set(width,length);
     uniforms.travel.value=travel%14000;
     bed.value.set(travel%length,length,sigma);

@@ -16,4 +16,4 @@ on first open and fetches optic models and ray files only when they are selected
 Blender Cycles rendering needs the local server (`launch.bat`), so a hosted copy
 runs in Static Mode with the pre-rendered 4K stills.
 
-Built 2026-12-16 06:41:02.
+Built 2026-12-16 11:09:55.

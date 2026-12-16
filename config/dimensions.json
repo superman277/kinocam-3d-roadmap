@@ -1,7 +1,7 @@
 {
   "units": "mm",
   "axes": "+X across belt, +Y downstream, +Z up. Origin on flour under VIS. Dimensions follow local X, Y, Z.",
-  "status": "KinoCam (150x40x40 mm), Thorlabs MVL16M23 (16 mm f/1.4 @ f/4), and GoyaLab T-Light (84x74x28 mm, electrical driver variant) hardware envelopes.",
+  "status": "KinoCam body without objective (140 x 50 x 50 mm), Thorlabs MVL16M23 (16 mm f/1.4 @ f/4), GoyaLab T-Light (60 x 40 x 80 mm box, electrical driver variant) and a fanless GPU industrial PC hardware envelopes.",
   "station_spacing_mm": 160,
   "height_mm": 200,
   "height_range_mm": [200, 400],
@@ -10,7 +10,7 @@
   "belt_width_options_mm": [40, 50],
   "kinocam": {
     "reference": "KinoCam",
-    "depth_x_mm": 40, "width_y_mm": 40, "height_mm": 150,
+    "depth_x_mm": 50, "width_y_mm": 50, "height_mm": 140,
     "max_fps": 100
   },
   "objective": {
@@ -34,16 +34,18 @@
   },
   "t_light": {
     "reference": "GoyaLab T-Light (Electrical LED Driver)",
-    "depth_x_mm": 74, "width_y_mm": 84, "height_mm": 28,
+    "depth_x_mm": 60, "width_y_mm": 80, "height_mm": 40,
     "max_power_w": 20, "units_per_bar": [1, 1],
     "stack_gap_mm": 6, "clearance_from_inlet_mm": 94, "center_x_mm": 46
   },
   "t_link": {"depth_x_mm": 74, "width_y_mm": 84, "height_mm": 32},
   "pc_indus": {
-    "depth_x_mm": 158, "width_y_mm": 215, "height_mm": 115,
-    "center_x_mm": -66, "clearance_from_outlet_mm": 43,
-    "monitor_width_mm": 272, "monitor_height_mm": 169, "monitor_depth_mm": 17,
-    "stand_height_mm": 32, "monitor_yaw_deg": -13
+    "reference": "Fanless GPU industrial box PC (2 camera links, encoder + trigger I/O)",
+    "depth_x_mm": 210, "width_y_mm": 260, "height_mm": 118,
+    "center_x_mm": -80, "clearance_from_outlet_mm": 43,
+    "monitor_width_mm": 360, "monitor_height_mm": 225, "monitor_depth_mm": 24,
+    "stand_height_mm": 48, "monitor_yaw_deg": -13,
+    "sensor_mp": 2.07, "sensor_px": [1920, 1080], "bit_depth": 12, "design_fps": 60, "spatial_px": 500
   },
   "gantry": {
     "backset_mm": 100, "post_width_mm": 32, "beam_depth_mm": 25,
@@ -51,7 +53,7 @@
   },
   "conveyor": {
     "end_allowance_mm": 204, "roller_diameter_mm": 42, "belt_thickness_mm": 2,
-    "flour_thickness_mm": 16, "flour_pv_mm": 5, "rail_width_mm": 9, "rail_height_mm": 31,
+    "flour_thickness_mm": 3, "flour_pv_mm": 5, "rail_width_mm": 9, "rail_height_mm": 31,
     "rail_gap_mm": 2, "floor_z_mm": -83, "foot_span_mm": 164
   },
   "cabling": {"data_diameter_mm": 6, "spi_diameter_mm": 4.5, "io_diameter_mm": 4, "trigger_diameter_mm": 3.6},

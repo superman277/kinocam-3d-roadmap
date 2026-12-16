@@ -20,6 +20,10 @@ import {
   toSlider,
 } from './physics_engine.js';
 import { createLedOpticsController } from './led_optics_ui.js';
+import { createThermalController } from './thermal_ui.js';
+import { createDimsController } from './dims.js';
+import { createTargetLibrary } from './targets.js';
+import { createPcScreen, createPcSpecCard } from './pc_screen.js';
 
 const DEFAULT_SHEET_URL =
   'https://docs.google.com/spreadsheets/d/1OKvaHnzRDPgl_QShqen0bXhV_-IW65CeumdWnQP373c/edit';
@@ -299,6 +303,8 @@ const DRAWER_TITLES = {
   rig: 'Rig',
   motion: 'Motion',
   metrics: 'Data',
+  target: 'Test target',
+  dims: 'Dimensions',
   render: 'Cycles',
 };
 
@@ -308,6 +314,8 @@ const dom = {
   panelStudio: $('panel-studio'),
   panelMatrix: $('panel-matrix'),
   panelOptics: $('panel-optics'),
+  panelThermal: $('panel-thermal'),
+  thermalViewportStage: $('thermal-viewport-stage'),
   matrixCountPill: $('matrix-count-pill'),
   backendStatusBadge: $('backend-status-badge'),
   backendStatusText: $('backend-status-text'),
@@ -328,6 +336,8 @@ const dom = {
     rig: $('drawer-rig'),
     motion: $('drawer-motion'),
     metrics: $('drawer-metrics'),
+    target: $('drawer-target'),
+    dims: $('drawer-dims'),
     render: $('drawer-render'),
   },
 
@@ -526,6 +536,7 @@ function switchTab(tabName) {
   const isStudio = tabName === 'studio';
   const isMatrix = tabName === 'matrix';
   const isOptics = tabName === 'optics';
+  const isThermal = tabName === 'thermal';
 
   for (const btn of dom.tabButtons) {
     const active = btn.dataset.tab === tabName;
@@ -541,12 +552,18 @@ function switchTab(tabName) {
     dom.panelOptics.classList.toggle('is-active', isOptics);
     dom.panelOptics.hidden = !isOptics;
   }
+  if (dom.panelThermal) {
+    dom.panelThermal.classList.toggle('is-active', isThermal);
+    dom.panelThermal.hidden = !isThermal;
+  }
 
   if (prevTab === 'optics' && !isOptics) ledOpticsCtrl?.onLeaveLab?.();
+  if (prevTab === 'thermal' && !isThermal) thermalCtrl?.onLeave?.();
+  dimsCtrl?.onTab?.(tabName);
   if (isStudio) {
     mountViewportInto(dom.viewportStage);
     appState.sceneView?.setLightingMode?.('simple');
-    if (prevTab === 'optics') {
+    if (prevTab === 'optics' || prevTab === 'thermal') {
       appState.sceneView?.setPreset?.('isometric');
       setActiveCamPresetMenu('isometric');
     }
@@ -566,10 +583,94 @@ function switchTab(tabName) {
     requestAnimationFrame(() => {
       appState.sceneView?.resize?.();
     });
+  } else if (isThermal) {
+    mountViewportInto(dom.thermalViewportStage);
+    appState.sceneView?.setLightingMode?.('thermal');
+    if (prevTab !== 'thermal') appState.sceneView?.setPreset?.('led');
+    thermalCtrl?.onEnter?.();
+    requestAnimationFrame(() => appState.sceneView?.resize?.());
   }
 }
 
-let ledOpticsCtrl = null;
+let ledOpticsCtrl = null, thermalCtrl = null, dimsCtrl = null;
+
+/* ==========================================================================
+   TEST TARGETS, LIVE PC SCREEN, PC SPECIFICATION
+   ========================================================================== */
+const targetLib = createTargetLibrary();
+const targetState = {id: 'flour', spatialPx: 500, flourPv: 5};
+const pcScreen = createPcScreen({
+  getMetrics: () => appState.sceneView?.getState?.() || sim.snapshot(),
+  getTarget: () => targetLib.get(targetState.id),
+  getSpatialPx: () => targetState.spatialPx,
+});
+const pcSpec = createPcSpecCard({
+  getSceneView: () => appState.sceneView,
+  getMetrics: () => appState.sceneView?.getState?.() || sim.snapshot(),
+  getSpatialPx: () => targetState.spatialPx,
+  isActive: () => appState.activeTab === 'studio',
+});
+function setTarget(id) {
+  const view = appState.sceneView;
+  const prev = targetState.id;
+  targetState.id = id;
+  for (const b of document.querySelectorAll('[data-target]')) b.classList.toggle('is-active', b.dataset.target === id);
+  const t = targetLib.get(id);
+  if ($('target-sub')) $('target-sub').textContent = t ? id : 'flour';
+  if (view) {
+    // A printed card is flat: the flour relief returns with the flour.
+    if (prev === 'flour' && id !== 'flour') targetState.flourPv = view.getFlourPV?.() ?? 5;
+    view.setFlourPV?.(id === 'flour' ? targetState.flourPv : 0);
+    view.setBeltTarget?.(t ? t.canvas : null, t?.sizeMM);
+  }
+  pcScreen.reset();
+  updateResolutionReadouts();
+  if (id !== 'flour') faceScreen();
+}
+function faceScreen() {
+  appState.sceneView?.setPreset?.('screen');
+  setActiveCamPresetMenu('screen');
+}
+function setSpatialPx(n) {
+  targetState.spatialPx = Math.max(100, Math.min(2000, Math.round(n / 10) * 10));
+  $('target-px').value = String(targetState.spatialPx);
+  $('target-px').style.setProperty('--fill', (100 * (targetState.spatialPx - 100) / 1900) + '%');
+  $('target-px-num').value = String(targetState.spatialPx);
+  pcScreen.reset();
+  updateResolutionReadouts();
+}
+function updateResolutionReadouts(metrics) {
+  const m = metrics?.fov_x_mm ? metrics : appState.sceneView?.getState?.() || sim.metrics;
+  if (!$('res-dx') || !m?.fov_x_mm) return;
+  const dx = m.fov_x_mm / targetState.spatialPx;
+  const fps = Math.min(1 / Math.max(m.period_s, 1e-6), m.cam_max_fps || 1e9);
+  const um = v => v < 1 ? (v * 1000).toFixed(0) + ' µm' : v.toFixed(2) + ' mm';
+  $('res-dx').textContent = um(dx);
+  $('res-dy').textContent = `${um(m.step_mm)} (footprint ${um(m.dy_eff_mm)})`;
+  $('res-bar').textContent = `${um(2 * dx)} across · ${um(2 * m.step_mm)} along`;
+  $('res-line').textContent = `${m.fov_x_mm.toFixed(1)} mm · ${fps.toFixed(0)} fps`;
+}
+function wireTargets() {
+  for (const b of document.querySelectorAll('[data-target]')) b.addEventListener('click', () => setTarget(b.dataset.target));
+  $('btn-target-image')?.addEventListener('click', () => $('inp-target-image').click());
+  $('inp-target-image')?.addEventListener('change', async e => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    try {
+      await targetLib.setImage(f);
+      $('target-image-name').textContent = f.name;
+      setTarget('image');
+    } catch (err) { $('target-image-name').textContent = 'could not read that image'; }
+  });
+  $('target-px')?.addEventListener('input', e => setSpatialPx(Number(e.target.value)));
+  $('target-px-num')?.addEventListener('change', e => setSpatialPx(Number(e.target.value)));
+  $('btn-face-screen')?.addEventListener('click', faceScreen);
+}
+/** The holder design needs both the scene and the optics profiles. */
+function maybeInitThermal() {
+  if (!appState.sceneView || !ledOpticsCtrl?.getPreset?.()) return;
+  thermalCtrl?.onSceneReady?.(ledOpticsCtrl.getChoice?.()?.P_el_W);
+}
 
 /* ==========================================================================
    SIMULATION & READOUT SYNC
@@ -690,6 +791,7 @@ function updateActiveUvPill(uvNm) {
 }
 
 function updateReadouts(m) {
+  queueMicrotask(() => updateResolutionReadouts(m));
   paintSpeed(m.speed_mm_s);
   $('motion-dy').textContent = 'Δy  ' + fmtMm(m.dy_mm);
   $('motion-pitch').textContent = fmtMm(m.step_mm);
@@ -789,6 +891,7 @@ function handleSimFrame(snapshot) {
   if (snapshot.phase === 2) {
     updateActiveUvPill(snapshot.active_uv_nm);
   }
+  pcScreen.onFrame(snapshot);
   for (const fn of appState.frameListeners) {
     try {
       fn(snapshot);
@@ -860,11 +963,20 @@ function attachSceneView(view) {
   view.setParams?.(sim.metrics);
   view.setAnimated?.(sim.animated);
   view.setSimpleHud?.(!appState.advancedMode);
-  view.setLightingMode?.(appState.activeTab === 'optics' ? 'raytraced' : 'simple');
+  view.setLightingMode?.(appState.activeTab === 'optics' ? 'raytraced' : appState.activeTab === 'thermal' ? 'thermal' : 'simple');
   (view.setFlourPV || view.setFlourSigma)?.call(view, Number($('flour-sigma').value));
   if(appState.activeTab==='optics')view.setPreset?.('led',true);
   view.resize?.();
   ledOpticsCtrl?.onSceneReady();
+  maybeInitThermal();
+  dimsCtrl?.onSceneReady?.(view);
+  try {
+    pcScreen.attach(view);
+    pcSpec.attach(view);
+    const px = view.getConfig?.()?.pc_indus?.spatial_px;
+    if (px) setSpatialPx(px);
+    if (targetState.id !== 'flour') setTarget(targetState.id);
+  } catch (err) { console.warn('KinoCam: PC screen unavailable', err); }
 }
 
 function getCurrentCameraState() {
@@ -2054,21 +2166,36 @@ function init() {
   }
 
   wireControls();
+  wireTargets();
   syncControlsFromMetrics(sim.metrics);
   updatePhaseUI(sim.metrics.phase);
   updateReadouts(sim.metrics);
 
+  const jumpCameraPreset = (presetName) => {
+    appState.sceneView?.setPreset?.(presetName);
+    setActiveCamPresetMenu(presetName);
+  };
   ledOpticsCtrl = createLedOpticsController({
     getSceneView: () => appState.sceneView,
     getBeltWidthMm: () => sim.metrics.belt_width_mm,
     switchTab,
-    jumpCameraPreset: (presetName) => {
-      appState.sceneView?.setPreset?.(presetName);
-      setActiveCamPresetMenu(presetName);
-    },
+    jumpCameraPreset,
+    onOpticsChanged: () => { thermalCtrl?.onOpticsChanged?.(); dimsCtrl?.refresh?.(); },
+  });
+  thermalCtrl = createThermalController({
+    getSceneView: () => appState.sceneView,
+    getOpticsPreset: () => ledOpticsCtrl?.getPreset?.(),
+    jumpCameraPreset,
+    onDesignChange: () => dimsCtrl?.refresh?.(),
+  });
+  dimsCtrl = createDimsController({
+    getSceneView: () => appState.sceneView,
+    getMetrics: () => appState.sceneView?.getState?.() || sim.metrics,
+    getDesign: () => thermalCtrl?.getDesign?.(),
+    getOpticsPreset: () => ledOpticsCtrl?.getPreset?.(),
   });
   checkCyclesHealth();
-  ledOpticsCtrl.init();
+  ledOpticsCtrl.init().then(maybeInitThermal);
   loadVerificationMatrix();
   mountScene3D();
 }

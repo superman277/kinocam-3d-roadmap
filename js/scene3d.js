@@ -20,7 +20,8 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {ConveyorSimulation, projectSlit} from './physics_engine.js';
-import {createHeatsinkAssembly} from './heatsink3d.js';
+import {createHeatsinkAssembly, createRemoteCooler} from './heatsink3d.js';
+import {holderEnvelope} from './holder.js';
 import {createOpticalPath, createBeltDetail, createLedOpticsOverlay, createSmoothRayFX, studioFloor, createStudioEnvironment} from './shaders.js';
 
 const mm = .001;
@@ -36,7 +37,7 @@ const configURLs = [new URL('../config/dimensions.json',import.meta.url),new URL
 const LIGHTS = ['UV','NIR'];
 export const CAMERA_PRESETS = Object.freeze({
   isometric:'Isometric',front:'Front Optics',belt:'Belt Δy Cutaway',led:'LED Close-Up',top:'Top Plan',
-  power:'T-Light & Sync',camera:'KinoCam Detail',
+  power:'T-Light & Sync',camera:'KinoCam Detail',screen:'PC Screen',
 });
 
 // Snapshot for a static web/ bundle with no config route. Prefer supplied JSON
@@ -45,14 +46,14 @@ const defaults = {
   station_spacing_mm: 160,
   height_mm: 200,
   belt_width_mm: 40,
-  kinocam: {"reference":"KinoCam","depth_x_mm":40,"width_y_mm":40,"height_mm":150,"max_fps":100},
+  kinocam: {"reference":"KinoCam","depth_x_mm":50,"width_y_mm":50,"height_mm":140,"max_fps":100},
   objective: {"reference":"Thorlabs MVL16M23","focal_length_mm":16,"f_number":4,"grating_diameter_mm":5,"slit_length_mm":3,"slit_width_mm":0.05,"barrel_diameter_mm":33.5,"pupil_to_mount_mm":36.6},
   led_bar: {"mount_mode":"belt_close","default_optics":"side_ellipse_sheet","nichia_part":"Nichia NVSU233B U365","length_x_mm":52,"width_y_mm":44,"height_mm":22,"cylindrical_lens_diameter_mm":4,"diodes":26,"mount_lift_mm":0,"flour_margin_mm":1,"min_clearance_mm":3.5,"led_window_height_mm":20.53,"clearance_mm":3.54,"row_tilt_deg":35,"offset_y_mm":-14.63,"drop_from_pupil_mm":179.47,"cooling_port_diameter_mm":8,"uv_nm":[365,375,385,395],"nir_nm":980},
-  t_light: {"reference":"GoyaLab T-Light (Electrical LED Driver)","depth_x_mm":74,"width_y_mm":84,"height_mm":28,"max_power_w":20,"units_per_bar":[1,1],"stack_gap_mm":6,"clearance_from_inlet_mm":94,"center_x_mm":46},
+  t_light: {"reference":"GoyaLab T-Light (Electrical LED Driver)","depth_x_mm":60,"width_y_mm":80,"height_mm":40,"max_power_w":20,"units_per_bar":[1,1],"stack_gap_mm":6,"clearance_from_inlet_mm":94,"center_x_mm":46},
   t_link: {"depth_x_mm":74,"width_y_mm":84,"height_mm":32},
-  pc_indus: {"depth_x_mm":158,"width_y_mm":215,"height_mm":115,"center_x_mm":-66,"clearance_from_outlet_mm":43,"monitor_width_mm":272,"monitor_height_mm":169,"monitor_depth_mm":17,"stand_height_mm":32,"monitor_yaw_deg":-13},
+  pc_indus: {"depth_x_mm":210,"width_y_mm":260,"height_mm":118,"center_x_mm":-80,"clearance_from_outlet_mm":43,"monitor_width_mm":360,"monitor_height_mm":225,"monitor_depth_mm":24,"stand_height_mm":48,"monitor_yaw_deg":-13,"sensor_mp":2.07,"sensor_px":[1920,1080],"bit_depth":12,"design_fps":60,"spatial_px":500},
   gantry: {"backset_mm":100,"post_width_mm":32,"beam_depth_mm":25,"beam_height_mm":40,"post_outset_mm":115,"slide_width_mm":22},
-  conveyor: {"end_allowance_mm":204,"roller_diameter_mm":42,"belt_thickness_mm":2,"flour_thickness_mm":16,"flour_pv_mm":5,"rail_width_mm":9,"rail_height_mm":31,"rail_gap_mm":2,"floor_z_mm":-83,"foot_span_mm":164},
+  conveyor: {"end_allowance_mm":204,"roller_diameter_mm":42,"belt_thickness_mm":2,"flour_thickness_mm":3,"flour_pv_mm":5,"rail_width_mm":9,"rail_height_mm":31,"rail_gap_mm":2,"floor_z_mm":-83,"foot_span_mm":164},
 };
 const modules = [
   ['gantry.glb','Gantry_Z_Carriage','Station1_VIS','Station2_NIR','KinoCam_VIS','KinoCam_NIR',
@@ -273,9 +274,32 @@ function annotations(canvas, camera) {
     }
     ctx.restore();
   }
-  let simpleHud=true;
+  let simpleHud=true,mode='simple',dims=[],dimsVersion=0;
+  // Engineering dimension: extension lines from a and b, offset along dir by
+  // off (mm), dimension line with arrows, value chip in the middle.
+  function drawDim(dm){
+    const off=dm.off??10, dir=dm.dir||[0,0,1], col=dm.color||'#7dd3fc';
+    const a=dm.a, b=dm.b;
+    const ao=[a[0]+dir[0]*off,a[1]+dir[1]*off,a[2]+dir[2]*off], bo=[b[0]+dir[0]*off,b[1]+dir[1]*off,b[2]+dir[2]*off];
+    const pa=project(...a), pb=project(...b), qa=project(...ao), qb=project(...bo);
+    if([pa,pb,qa,qb].some(p=>p[2]>1 || p[2]<-1)) return;
+    const len=Math.hypot(qb[0]-qa[0],qb[1]-qa[1]);
+    if(len<6) return;
+    const ext=(p,q)=>{const dx=q[0]-p[0],dy=q[1]-p[1],l=Math.hypot(dx,dy)||1;return [q[0]+dx/l*4,q[1]+dy/l*4];};
+    ctx.globalAlpha=.85;
+    if(off){line(pa,ext(pa,qa),'rgba(10,12,16,.7)',2.4);line(pa,ext(pa,qa),col,.9);line(pb,ext(pb,qb),'rgba(10,12,16,.7)',2.4);line(pb,ext(pb,qb),col,.9);}
+    ctx.globalAlpha=1;
+    line(qa,qb,'rgba(10,12,16,.75)',3.2);line(qa,qb,col,1.3);
+    const ang=Math.atan2(qb[1]-qa[1],qb[0]-qa[0]);
+    if(len>26){arrow(qa,ang+Math.PI,col);arrow(qb,ang,col);}
+    const mx=(qa[0]+qb[0])/2,my=(qa[1]+qb[1])/2;
+    chip(mx,my,dm.text,col,'rgba(255,255,255,.18)',true);
+  }
+  function drawDims(){ for(const dm of dims) drawDim(dm); }
   return {
+    setDims(list){ dims=list||[]; dimsVersion++; last=''; },
     setSimple(on){ simpleHud=Boolean(on); last=''; },
+    setMode(m){ mode=m; last=''; },
     resize(w,h){
       const dpr=clamp(window.devicePixelRatio || 1,1.5,2);
       width=w; height=h;
@@ -284,10 +308,13 @@ function annotations(canvas, camera) {
       last='';
     },
     draw(s,W,end,inlet){
-      const signature=[W,s.dy_mm,s.ruler_mm,camera.fov,width,height,simpleHud].join('|');
+      const signature=[W,s.dy_mm,s.ruler_mm,s.fov_x_mm,camera.fov,width,height,simpleHud,mode,dimsVersion].join('|');
       if(last===signature && matrix.equals(camera.matrixWorld)) return;
       last=signature; matrix.copy(camera.matrixWorld);
       ctx.clearRect(0,0,width,height);
+      ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineCap='round';
+      drawDims();
+      if(mode!=='simple') return;
       ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineCap='round';
       const side=camera.position.x<0?-1:1, x=side*W/2;
       const origin=project(0,0,0), edge=project(x,0,0);
@@ -321,6 +348,22 @@ function annotations(canvas, camera) {
               ctx.strokeText(label,t[0],t[1]);ctx.fillStyle='#e4e4e7';ctx.fillText(label,t[0],t[1]);
             }
             prev=p;
+          }
+        }
+        // Imaging line: the slit footprint along X on the flour, same style as dy.
+        {
+          const hx=s.fov_x_mm/2, lift=zoom>64 ? 1.2 : 3;
+          const la=project(-hx,0,lift), lb=project(hx,0,lift);
+          if(la[2]<1 && lb[2]<1 && Math.hypot(lb[0]-la[0],lb[1]-la[1])>24){
+            const cyan='#67e8f9';
+            for(const xx of [-hx,hx]){const m=project(xx,-(zoom>64?1.2:4),lift),n=project(xx,zoom>64?1.2:4,lift);line(m,n,dark,3);line(m,n,cyan,1.3);}
+            line(la,lb,dark,3.4);line(la,lb,cyan,1.4);
+            const ang=Math.atan2(lb[1]-la[1],lb[0]-la[0]);
+            arrow(la,ang+Math.PI,cyan);arrow(lb,ang,cyan);
+            const cx=(la[0]+lb[0])/2, cy=(la[1]+lb[1])/2;
+            const ty=cy-(cy<46?-22:22);
+            line([cx,cy],[cx,ty],cyan,1);
+            chip(cx,ty,'Line  '+s.fov_x_mm.toFixed(1)+' mm',cyan,'rgba(103,232,249,.5)');
           }
         }
         const offset=zoom>64 ? 7 : 22;
@@ -513,7 +556,10 @@ function indexRig(scene,d) {
   function setHeatsinksVisible(on){
     heatsinksOn=Boolean(on);
     for(const m of mounts) if(m) m.traverse(o=>{
-      if(/Heatsink/i.test(o.name) && !/^Custom_/.test(o.name)) o.visible=heatsinksOn && !glbHeatsinkHidden;
+      if(/^Custom_/.test(o.name)) return;
+      if(/Heatsink/i.test(o.name)) o.visible=heatsinksOn && !glbHeatsinkHidden;
+      // The integrated holder's end plates replace the drawn optics carrier.
+      else if(o.isMesh && /Optics_Carrier_Frame/.test([o.material].flat().map(x=>x?.name).join(' '))) o.visible=!glbHeatsinkHidden;
     });
   }
   function setGlbHeatsinkHidden(hidden){glbHeatsinkHidden=Boolean(hidden);setHeatsinksVisible(heatsinksOn);}
@@ -578,6 +624,17 @@ function viewPose(id, d, state, aspect) {
     fov=29;
     const size=driver?Math.max(units*129,312/aspect):Math.max(244,(S+90)/aspect);
     return {aim,position:aim.clone().addScaledVector(dir.normalize(),size*mm/(2*Math.tan(fov*Math.PI/360))),fov};
+  }
+  if(id==='screen' && state.monitor) {
+    // Square on to the live screen, its width filling ~80 % of the view.
+    const p=d.pc_indus, m=state.monitor;
+    m.updateMatrixWorld(true);
+    aim=new T.Vector3().setFromMatrixPosition(m.matrixWorld);
+    const normal=new T.Vector3(1,0,0).transformDirection(m.matrixWorld).setZ(0).normalize();
+    fov=26;
+    const half=Math.max(p.monitor_height_mm*.62,p.monitor_width_mm*.62/aspect)*mm;
+    const dist=half/Math.tan(fov*Math.PI/360);
+    return {aim,position:aim.clone().addScaledVector(normal,dist).add(vec(0,0,dist*.04)),fov};
   }
   if(id==='belt') {
     // At small ruler spans keep both belt edges and the full slit in view.
@@ -780,8 +837,8 @@ export async function createScene3D(element,options={}) {
   const hud=annotations(overlay,camera);
 
   let dirty=true,width=1,height=1,raf=0,previous=0,disposed=false,suspended=false;
-  const customHS=[null,null];   // procedural heatsink (+ fan) assemblies per LED bar
-  let hsSpec=null;
+  const customHS=[null,null];   // procedural holder / fan assemblies per LED bar
+  let hsSpec=null,cooler=null,beltTexture=null;
   let state=sim.snapshot(),h=state.height_mm,blend=state.phase-1;
   let preset=null,goal=null,frameTime=0,sampleCount=0;
   let cap=1,dpr=1,minimum=1,stable=0;
@@ -796,9 +853,9 @@ export async function createScene3D(element,options={}) {
   }
   function reframe(immediate=false) {
     if(!preset) return;
-    const band=lightingMode==='raytraced'?labBand:'uv';
+    const band=lightingMode!=='simple'?labBand:'uv';
     const ledScale=Math.min(1.9,Math.max(1,(customHS[band==='nir'?1:0]?.span||0)/72));
-    goal=viewPose(preset,dims,{...sim.metrics,labBand:band,ledScale},camera.aspect);
+    goal=viewPose(preset,dims,{...sim.metrics,labBand:band,ledScale,monitor:scene.getObjectByName('PC_Monitor_Hypercube')},camera.aspect);
     if(immediate) { setPose(goal); goal=null; }
   }
   function setPreset(name,immediate=false) {
@@ -876,6 +933,7 @@ export async function createScene3D(element,options={}) {
   }
   function render(dt) {
     if(disposed) return;
+    if(cooler?.root.visible) cooler.tick(Math.min(.1,dt));
     const prevH=h,prevBlend=blend,prevW=state.belt_width_mm;
     const s=dt>0?sim.step(dt,true):sim.snapshot();
     const f=1-Math.exp(-10*dt);
@@ -891,7 +949,7 @@ export async function createScene3D(element,options={}) {
     if(prevH!==h||prevBlend!==blend||prevW!==w)renderer.shadowMap.needsUpdate=true;
     belt.update(w,s.belt_mm,pv);
     for(const path of paths)if(path.root.visible)path.update(s,projection);
-    for(const a of customHS)if(a?.hasFans && a.root.visible)a.tick(Math.min(.1,dt));
+    for(const a of customHS)if(a?.animated && a.root.visible)a.tick(Math.min(.1,dt));
     if(ledOverlay.root.visible){
       renderer.getDrawingBufferSize(bufferSize);
       ledOverlay.setViewport(bufferSize.x,bufferSize.y);
@@ -922,7 +980,7 @@ export async function createScene3D(element,options={}) {
     if(suspended || document.hidden) {previous=0;return;}
     adapt(dt);
     if(sim.animated || goal || h!==sim.metrics.height_mm || blend!==sim.metrics.phase-1 ||
-       dirty || controls.update(0) || customHS.some(a=>a?.hasFans && a.root.visible)) {
+       dirty || controls.update(0) || customHS.some(a=>a?.animated && a.root.visible) || cooler?.root.visible) {
       dirty=false;
       render(dt);
     }
@@ -970,25 +1028,27 @@ export async function createScene3D(element,options={}) {
   // Both windows share the installed hardware. Only the diagnostic cutaway
   // removes the near head and only the lab substitutes the mean-plane study.
   function applyLightingMode(){
-    const lab=lightingMode==='raytraced';
+    const lab=lightingMode==='raytraced', thermal=lightingMode==='thermal';
     rig.setHeatsinksVisible(!lab||labHeatsinks);
     for(const a of customHS)if(a)a.root.visible=!lab||labHeatsinks;
+    if(cooler)cooler.root.visible=hsSpec?.cooling==='water';
     for(let i=0;i<2;i++){
       const hidden=cutaway && i===0;
       rig.mounts[i].visible=!hidden;
       if(hangers[i])hangers[i].visible=!hidden;
-      paths[i].root.visible=!lab;
+      paths[i].root.visible=!lab && !thermal;
       for(const name of ['IlluminationFanA','IlluminationFanB','Aperture_f4','CollectionFan'])
         paths[i].root.getObjectByName(name).visible=!hidden;
     }
     ledOverlay.root.visible=lab;
-    overlay.style.visibility=lab?'hidden':'visible';
+    hud.setMode(lightingMode);
     renderer.shadowMap.needsUpdate=dirty=true;
   }
   function setLightingMode(mode) {
-    lightingMode=mode==='raytraced'?'raytraced':'simple';
+    lightingMode=['raytraced','thermal'].includes(mode)?mode:'simple';
     cutaway=lightingMode==='simple' && preset==='belt';
     applyLightingMode();
+    ghostOptics(lightingMode==='raytraced' && ledOverlay.isSmooth());
   }
   function setSimpleHud(on) {
     hud.setSimple(on);
@@ -1015,7 +1075,7 @@ export async function createScene3D(element,options={}) {
       if(!bar.getObjectByName('LED_Bar_'+channel))bar.name='LED_Bar_'+channel;
       prepare(bar);
     }
-    if(ports[i])ports[i].visible=!bar.getObjectByName('Cooling_Port_'+channel);
+    if(ports[i])ports[i].visible=!bar.getObjectByName('Cooling_Port_'+channel) && hsSpec?.form.kind!=='mono';
     if(bar!==original[i])bar.position.z=liftMm*mm;
     installed[i].removeFromParent();
     if(installed[i]!==original[i]) release(installed[i]);
@@ -1023,44 +1083,58 @@ export async function createScene3D(element,options={}) {
     installed[i]=bar;
     customHS[i]=null;          // its old bar (and the assembly in it) was just released
     buildCustomHeatsink(i);
+    updateCooler();
     rig.refreshEmitters();
     applyLightingMode();
     return true;
   }
   function hsSignature(i){
-    return hsSpec ? [hsSpec.design.id,hsSpec.cooling,hsSpec.tm.F1.join(','),hsSpec.tm.a.join(','),hsSpec.liftMm||0,installed[i].uuid].join('|') : '';
+    return hsSpec ? [hsSpec.form.id,hsSpec.cooling,hsSpec.tm.F1.join(','),hsSpec.tm.a.join(','),hsSpec.liftMm||0,installed[i].uuid].join('|') : '';
   }
+  const wantsAssembly=spec=>spec && (spec.form.kind==='mono' || spec.cooling==='fan');
   function buildCustomHeatsink(i){
     customHS[i]?.dispose();
     customHS[i]=null;
-    if(!hsSpec) return;
-    const fan=hsSpec.cooling==='fan';
-    if(hsSpec.design.glb && !fan) return;
-    const a=createHeatsinkAssembly({design:hsSpec.design,tm:hsSpec.tm,fan,liftMm:hsSpec.liftMm||0});
+    if(!wantsAssembly(hsSpec)) return;
+    const a=createHeatsinkAssembly({form:hsSpec.form,tm:hsSpec.tm,cooling:hsSpec.cooling,liftMm:hsSpec.liftMm||0});
     a.signature=hsSignature(i);
-    // Size of the hardware (not the exhaust particles) for the close-up framing.
-    const box=new T.Box3();
-    a.root.updateMatrixWorld(true);
-    a.root.traverse(o=>{if(o.isMesh)box.expandByObject(o);});
-    const size=box.getSize(new T.Vector3());
-    a.span=Math.max(size.y,size.z)/mm;
+    const env=holderEnvelope(hsSpec.form,hsSpec.tm);
+    a.span=Math.max(env.y[1]-env.y[0],env.z[1]-env.z[0]+20);
     installed[i].add(a.root);
     customHS[i]=a;
   }
+  // Remote liquid cooler on the bench behind the gantry, shared by both heads.
+  function updateCooler(){
+    const on=hsSpec?.cooling==='water' && customHS.every(a=>a?.hasWater);
+    if(!on){ if(cooler) cooler.root.visible=false; return; }
+    if(!cooler){
+      cooler=createRemoteCooler({floorZ:d.conveyor.floor_z_mm,back:d.gantry.backset_mm,outset:d.gantry.post_outset_mm,spacing});
+      cooler.root.traverse(o=>{if(o.isMesh){o.castShadow=false;o.receiveShadow=true;}});
+      scene.add(cooler.root);
+    }
+    scene.updateMatrixWorld(true);
+    cooler.setHoses(customHS.map((a,i)=>a.fittings.map(f=>({...f,pos:f.pos.clone().applyMatrix4(installed[i].matrixWorld)}))));
+    cooler.root.visible=true;
+    renderer.shadowMap.needsUpdate=true;
+  }
   /**
-   * Fit a heatsink form (heatsinks.js) and optional ducted fans to both LED
-   * heads: {design, tm: preset.thermal_model, cooling: 'passive'|'fan', liftMm}.
-   * Pass null to go back to the drawn heatsink.
+   * Fit a holder design (holder.js) to both LED heads:
+   * {form, tm: preset.thermal_model, cooling: 'passive'|'fan'|'water', liftMm}.
+   * Integrated designs replace the drawn comb and the optics carrier.
+   * Pass null to go back to the drawn hardware.
    */
   function setHeatsinkDesign(spec){
-    hsSpec=spec||null;
-    rig.setGlbHeatsinkHidden(Boolean(hsSpec && !hsSpec.design.glb));
+    hsSpec=spec?.form?spec:null;
+    const mono=hsSpec?.form.kind==='mono';
+    rig.setGlbHeatsinkHidden(Boolean(mono));
     for(let i=0;i<2;i++){
-      const want=hsSpec && !(hsSpec.design.glb && hsSpec.cooling!=='fan');
-      if(!want){ if(customHS[i]){customHS[i].dispose();customHS[i]=null;} continue; }
+      if(ports[i])ports[i].visible=!mono && !installed[i].getObjectByName('Cooling_Port_'+LIGHTS[i]);
+      if(!wantsAssembly(hsSpec)){ if(customHS[i]){customHS[i].dispose();customHS[i]=null;} continue; }
       if(customHS[i]?.signature!==hsSignature(i)) buildCustomHeatsink(i);
     }
+    updateCooler();
     applyLightingMode();
+    if(preset==='led')reframe();
   }
   function setLedOpticsOverlay(opts) {
     if(opts.band && opts.band!==labBand){
@@ -1069,7 +1143,29 @@ export async function createScene3D(element,options={}) {
       if(preset==='led')reframe();
     }
     dirty=true;
-    return ledOverlay.setOptions(opts);
+    const shown=ledOverlay.setOptions(opts);
+    ghostOptics(lightingMode==='raytraced' && ledOverlay.isSmooth());
+    return shown;
+  }
+  // Light-field view: reflectors, end mirrors and rods turn to glass so the
+  // light inside them is visible; the solid finish returns with the rays.
+  const ghosted=new Map();
+  let ghostOn=false;
+  function ghostOptics(on){
+    on=Boolean(on);
+    if(on===ghostOn && (!on || [...ghosted.keys()].every(o=>o.parent)))return;
+    for(const [o,mat] of ghosted){o.material.dispose();o.material=mat;}
+    ghosted.clear();
+    ghostOn=on;
+    if(on) for(const bar of installed) bar.traverse(o=>{
+      if(!o.isMesh || !/^LED_Optics_/.test(o.parent?.name||o.name))return;
+      const old=o.material, g=old.clone();
+      Object.assign(g,{transparent:true,opacity:.2,depthWrite:false,side:T.DoubleSide});
+      g.envMapIntensity=(old.envMapIntensity??1)*1.6;
+      ghosted.set(o,old);
+      o.material=g;
+    });
+    dirty=true;
   }
   function setHeatsinksVisible(on){
     if(labHeatsinks===Boolean(on))return;
@@ -1089,6 +1185,7 @@ export async function createScene3D(element,options={}) {
     controls.dispose();
     ledOverlay.dispose();smoothFX.dispose();
     for(const a of customHS)a?.dispose();
+    cooler?.dispose();
     for(let i=0;i<2;i++) {
       if(installed[i]!==original[i]) release(original[i]);
     }
@@ -1107,6 +1204,22 @@ export async function createScene3D(element,options={}) {
     setParams,setState:setParams,setPreset,setCameraPreset:setPreset,fitRulerToDy,
     resetView,setAnimated,swapLEDBar,setLedOpticsOverlay,setHeatsinksVisible,setLedOpticalGeometry,
     setLightingMode,setSimpleHud,start,stop,resize,dispose,
+    setDimensions(list){hud.setDims(list);dirty=true;},
+    getBelt:()=>belt,
+    /** Test card on the belt (targets.js tile) or null for the flour. */
+    setBeltTarget(canvas,sizeMM=[50,100]){
+      if(beltTexture){beltTexture.dispose();beltTexture=null;}
+      if(canvas){
+        beltTexture=new T.CanvasTexture(canvas);
+        beltTexture.colorSpace=T.SRGBColorSpace;
+        beltTexture.anisotropy=renderer.capabilities.getMaxAnisotropy();
+        beltTexture.wrapS=T.ClampToEdgeWrapping;beltTexture.wrapT=T.RepeatWrapping;
+      }
+      belt.setTarget(beltTexture,sizeMM);
+      dirty=true;
+    },
+    getConfig:()=>dims,
+    setFocusBand(band){const b=band==='nir'?'nir':'uv';if(b!==labBand){labBand=b;ledOverlay.setStation(b==='nir'?spacing:0);if(preset==='led')reframe();}dirty=true;},
     setFlourPV(value){pv=clamp(value,0,5);dirty=true;},
     setFlourSigma(value){pv=clamp(value,0,5);dirty=true;},
     getFlourPV:()=>pv,

@@ -1,39 +1,56 @@
 /**
- * KinoCam illuminator heat propagation. No DOM, no dependencies besides the
- * heatsink catalog.
+ * KinoCam illuminator heat propagation. No DOM; depends only on holder.js.
  *
- * Transient conduction through one LED row: Al-core MCPCB, thermal pad, base
- * and fins of the chosen heatsink form (heatsinks.js). Rows are uniform along
- * the 64 mm bar, so the solid is resolved on a 2D grid in the row's optical
- * frame (u across the board, w along the optical axis) for one unit cell along
- * the bar. Fins are represented by their solid fraction in the fin layer
- * (plates across the bar also conduct along u; plates along the bar and pins
- * do not). Cells outside the board or base are masked out. Faces lose heat by
- * natural convection (Bar-Cohen & Rohsenow channels) and radiation, or by
- * forced convection from ducted fans at their fan-curve operating point.
- * Backward Euler, banded Cholesky: unconditionally stable.
+ * Transient conduction through the cross-section of one LED head (Y across
+ * the line, Z up), which is uniform along the 60-64 mm line, solved on a
+ * Cartesian grid of 0.5 mm (Standard) or 0.25 mm (Fine) cells over one half
+ * (row A; row B is its mirror image). The real geometry of the chosen holder
+ * (holder.js) is rasterised: Al-core MCPCB, thermal pad (an interface
+ * resistance, corrected for the staircase of the inclined board), the
+ * half-block, the slot wall, fins and coolant channel. Cross-cut plates and
+ * pins are homogenised by their solid fraction along the line; plates along
+ * the line are resolved plate by plate. Faces lose heat by natural
+ * convection (Bar-Cohen & Rohsenow channels, laminar plates) and radiation,
+ * by forced convection at the fans' operating point, or to the coolant
+ * (Gnielinski) whose temperature follows the remote radiator.
+ * Backward Euler with a banded Cholesky factor, reused between steps; the
+ * temperature dependence of the film coefficients is carried explicitly.
  *
- *   const model = buildThermalModel(preset.thermal_model, heatsinkById('pins'));
- *   const run = simulateThermal(model, {heatW: 12, cooling: 'fan', ambientC: 25});
- *   run.sample(t_s) -> {field, tmax, tj, tsink}
+ *   const model = buildThermalModel(preset.thermal_model, formById('mono_xcut'), {res: .5});
+ *   const steady = steadyThermal(model, {heatW: 12, cooling: 'passive', ambientC: 25});
+ *   const run = await simulateThermalAsync(model, {heatW: 12, cooling: 'fan'}, p => {...});
+ *   run.sample(t_s) -> {field, tmax, tj, tsink, tw}
  */
-import {BOARD_U, FAN, heatsinkById, heatsinkGeometry} from './heatsinks.js';
+import {BOARD, HOLDER, FAN, WATER, holderSection, pointInPolygon, rowCoords, formById} from './holder.js';
 
+export const AL6061 = Object.freeze({k: 167, rho: 2700, c: 896});
 export const AL6063 = Object.freeze({k: 201, rho: 2700, c: 900});
 export const MCPCB = Object.freeze({k: 138, rho: 2690, c: 910});   // 1.6 mm Al-core board
 export const NICHIA = Object.freeze({rth_js: 3.9, tj_max: 130, tj_rated: 85});
+export const RESOLUTIONS = Object.freeze({standard: .5, fine: .25});
 const SIGMA = 5.670374e-8;
 const R_TIM = 1.0e-4;     // m^2 K/W, 0.3 mm silicone pad (3 W/m K)
 const R_DIEL = 3.4e-5;    // m^2 K/W, 75 um MCPCB dielectric (2.2 W/m K) under each LED
 const LED_PAD_M2 = 3.5e-3 * 3.5e-3;
 const EMISSIVITY = 0.85;  // black anodised
 const AIR = Object.freeze({mu: 1.85e-5, rho: 1.16, nu: 1.6e-5, k: .0263, pr: .71});
+const H2O = Object.freeze({mu: 7.97e-4, rho: 996, k: .615, cp: 4180, pr: 5.4});
+const LEDS_PER_ROW = 13;
+
+const EMPTY = 0, BODY = 1, PCB = 2, FIN = 3, PIN = 4, FLUID = 5;
+const AIRKIND = {open: 0, channel: 1, slot: 2, cavity: 3};
 
 /** Wall-plug efficiency of the Nichia NVSU233B rows vs electrical power per head. */
 export function wallPlugEfficiency(powerW) {
   // Operating points from config/led_optics_profiles.json (nichia_20w, nichia_40w).
   const p = Math.max(0, powerW);
   return Math.max(.3, Math.min(.415, .398 + (.381 - .398) * (p - 20) / 20));
+}
+
+/** Heat (W) per row and per LED for a given electrical power per head (both rows). */
+export function ledHeat(powerW, rows = 2, ledsPerRow = LEDS_PER_ROW) {
+  const heat = powerW * (1 - wallPlugEfficiency(powerW));
+  return {heatW: heat, rowW: heat / rows, ledW: heat / rows / ledsPerRow, opticalW: powerW - heat};
 }
 
 /** Natural convection between vertical parallel plates (Bar-Cohen & Rohsenow 1984). */
@@ -52,16 +69,23 @@ function hOpen(dT, length) {
 function hRadiation(Ts, Ta, view = 1) {
   return EMISSIVITY * SIGMA * (Ts * Ts + Ta * Ta) * (Ts + Ta) * view;
 }
-// Natural-convection factor of each form relative to vertical plate channels.
+// Natural-convection factor of each fin type relative to vertical plate channels.
 const FORM_FACTOR = {xcut: 1, long: .8, pin: 1.15};
 
-/** Hydraulic diameter (m) of the passages between the fins. */
-function hydraulicDiameter(hs, g) {
-  if (hs.type === 'pin') {
-    const cell = g.pitchU * g.pitchY, pin = Math.PI * hs.fin.d ** 2 / 4;
-    return 4 * (cell - pin) / (Math.PI * hs.fin.d) * 1e-3;
-  }
-  return 2 * g.gap * 1e-3;
+/** Coolant side of the drilled channel (per head). */
+export function waterLoop(model) {
+  const d = (model.form.channel?.d ?? WATER.channel_d_mm) * 1e-3;
+  const Q = WATER.flow_lpm / 60000;                       // m^3/s
+  const V = Q / (Math.PI * d * d / 4);
+  const re = H2O.rho * V * d / H2O.mu;
+  const f = (.79 * Math.log(re) - 1.64) ** -2;
+  const gn = re > 2300 ? (f / 8) * (re - 1000) * H2O.pr / (1 + 12.7 * Math.sqrt(f / 8) * (H2O.pr ** (2 / 3) - 1)) : 0;
+  const nu = Math.max(4.36, gn);
+  const h = nu * H2O.k / d;
+  const lengthM = 2 * (model.L + 2 * HOLDER.END) * 1e-3 + 2.2;   // both halves, U-bend and 2 x 1.1 m of hose
+  const dp = (re > 2300 ? f : 64 / re) * lengthM / d * H2O.rho * V * V / 2 + 6 * H2O.rho * V * V / 2;
+  return {Q, V, re, h, nu, dp, mdotCp: Q * H2O.rho * H2O.cp, R_rad: WATER.radiator_RK_W, C: WATER.loop_C_JK,
+    pump_w: WATER.pump_w, fan_w: WATER.fan_w};
 }
 
 /**
@@ -70,12 +94,12 @@ function hydraulicDiameter(hs, g) {
  * and outlet losses (K = 1.5).
  */
 export function fanOperatingPoint(model) {
-  const {hs, g} = model;
+  const g = model.finFlow;
+  if (!g) return null;
   const n = FAN.per_row, qMax = FAN.q_max_m3s * n, pMax = FAN.p_max_pa;
-  const area = g.width * g.L * 1e-6 * (1 - g.fill);     // free flow area through the fin field
-  const H = hs.fin.h * 1e-3, dh = hydraulicDiameter(hs, g);
-  const friction = hs.type === 'pin' ? 32 : 12;
-  const s = hs.type === 'pin' ? dh : g.gap * 1e-3;
+  const area = g.area, H = g.H, dh = g.dh;
+  const friction = g.type === 'pin' ? 32 : 12;
+  const s = g.type === 'pin' ? dh : g.gap;
   const drop = V => friction * AIR.mu * V * H / (s * s) + 1.5 * AIR.rho * V * V / 2;
   let lo = 0, hi = qMax;
   for (let i = 0; i < 60; i++) {
@@ -89,301 +113,407 @@ export function fanOperatingPoint(model) {
 }
 
 /**
- * Grid for one row. tm comes from preset.thermal_model (mm, optical frame),
- * hs from heatsinks.js. Rows run from the LED face to the fin tips.
+ * Grid model of one half of a head. tm: preset.thermal_model (mm, row frame),
+ * form: holder.js entry, res: cell size in mm.
  */
-export function buildThermalModel(tm, hs = heatsinkById('comb')) {
-  const mm = 1e-3, g = heatsinkGeometry(hs);
-  const Umin = Math.min(BOARD_U[0], g.b0), Umax = Math.max(BOARD_U[1], g.b1);
-  const nu = 40, du = (Umax - Umin) / nu;
-  const layers = [];
-  const add = (w0, w1, n, kind) => { for (let i = 0; i < n; i++) layers.push({w0: w0 + (w1 - w0) * i / n, w1: w0 + (w1 - w0) * (i + 1) / n, kind}); };
-  add(tm.pcb_w[0], g.wBase0, 4, 'pcb');
-  add(g.wBase0, g.wBase1, Math.max(6, Math.round(hs.base.t / .5)), 'base');
-  add(g.wBase1, g.wTip, Math.min(40, Math.max(20, Math.round(hs.fin.h))), 'fin');
-  const nw = layers.length, N = nu * nw;
-  const Ly = hs.type === 'long' ? 1 : g.pitchY;         // unit cell length along the bar (mm)
-  const cells = g.L / Ly;
-  const uc = i => Umin + (i + .5) * du;
-  const solid = new Uint8Array(N);
-  for (let j = 0; j < nw; j++) for (let i = 0; i < nu; i++) {
-    const [a, b] = layers[j].kind === 'pcb' ? BOARD_U : [g.b0, g.b1];
-    solid[j * nu + i] = uc(i) >= a - 1e-9 && uc(i) <= b + 1e-9 ? 1 : 0;
+export function buildThermalModel(tm, form = formById('mono_xcut'), {res = RESOLUTIONS.standard} = {}) {
+  const sec = holderSection(form, tm);
+  const {regions, channel, bounds} = sec;
+  const L = (form.L || HOLDER.L) * 1e-3;                  // m, along the line
+  const y0 = Math.max(0, bounds.y0 - 1.5 * res), y1 = bounds.y1 + 1.5 * res;
+  const z0 = bounds.z0 - 1.5 * res, z1 = bounds.z1 + 1.5 * res;
+  const nx = Math.ceil((y1 - y0) / res), nz = Math.ceil((z1 - z0) / res), N = nx * nz;
+  const kind = new Uint8Array(N), phi = new Float32Array(N), air = new Uint8Array(N);
+  const finOf = new Array(N).fill(null);
+  const yc = i => y0 + (i + .5) * res, zc = j => z0 + (j + .5) * res;
+  const finBox = regions.filter(r => r.kind === 'fin' || r.kind === 'pin' || r.plate);
+  let fy0 = Infinity, fy1 = -Infinity, fz0 = Infinity, fz1 = -Infinity;
+  for (const r of finBox) for (const [y, z] of r.pts) { fy0 = Math.min(fy0, y); fy1 = Math.max(fy1, y); fz0 = Math.min(fz0, z); fz1 = Math.max(fz1, z); }
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const n = j * nx + i, y = yc(i), z = zc(j);
+    if (channel && (y - channel.y) ** 2 + (z - channel.z) ** 2 <= channel.r ** 2) { kind[n] = FLUID; continue; }
+    for (const r of regions) {
+      if (!pointInPolygon(y, z, r.pts)) continue;
+      if (r.kind === 'pcb') { kind[n] = PCB; phi[n] = 1; }
+      else if (r.kind === 'body') { kind[n] = BODY; phi[n] = 1; }
+      else if (r.kind === 'fin') { kind[n] = FIN; phi[n] = r.fin.phi; finOf[n] = r; }
+      else if (r.kind === 'pin') { kind[n] = PIN; phi[n] = r.phiX; finOf[n] = r; }
+      break;
+    }
+    if (kind[n] !== EMPTY) continue;
+    // Air: where does a face that touches this cell lose its heat?
+    const [u, w] = rowCoords(tm, y, z);
+    if (form.kind === 'mono' && y < HOLDER.SLOT / 2) air[n] = AIRKIND.slot;
+    else if (w > BOARD.w[0] - .01 && u > -9 && u < 9 && z < tm.F1[1] + 6) air[n] = AIRKIND.cavity;   // reflector cavity
+    else if (y >= fy0 && y <= fy1 && z >= fz0 && z <= fz1) air[n] = AIRKIND.channel;
+    else air[n] = AIRKIND.open;
   }
-  const isSolid = (j, i) => j >= 0 && j < nw && i >= 0 && i < nu && solid[j * nu + i] === 1;
-  const phi = layers.map(l => l.kind === 'fin' ? g.fill : 1);
-  const mat = layers.map(l => l.kind === 'pcb' ? MCPCB : AL6063);
-  const dw = layers.map(l => Math.abs(l.w1 - l.w0));
-  const C = new Float64Array(N), Gu = new Float64Array(N), Gw = new Float64Array(N);
-  const Ach = new Float64Array(N), Aout = new Float64Array(N), Acav = new Float64Array(N);
-  const mm2 = mm * mm;
-  const finPairs = hs.type === 'long' ? hs.fin.n : hs.type === 'xcut' ? hs.fin.n : 0;
-  const outerShare = finPairs ? 1 / finPairs : 0;     // the two outermost fin faces see open air
-  for (let j = 0; j < nw; j++) for (let i = 0; i < nu; i++) {
-    const n = j * nu + i;
-    if (!solid[n]) continue;
-    const kind = layers[j].kind, m = mat[j];
-    C[n] = m.rho * m.c * du * dw[j] * Ly * phi[j] * mm ** 3;
-    if (isSolid(j, i + 1)) {
-      const along = kind === 'fin' ? (hs.type === 'xcut' ? hs.fin.t : 0) : Ly;
-      Gu[n] = along ? m.k * dw[j] * along * mm / du : 0;
+  const solid = n => kind[n] !== EMPTY && kind[n] !== FLUID;
+  const mat = n => kind[n] === PCB ? MCPCB : form.kind === 'row' ? AL6063 : AL6061;
+  const d = res * 1e-3;                                    // cell size, m
+  const C = new Float64Array(N), Gy = new Float64Array(N), Gz = new Float64Array(N);
+  const A = {open: new Float64Array(N), channel: new Float64Array(N), slot: new Float64Array(N),
+    cavity: new Float64Array(N), water: new Float64Array(N)};
+  const ay = Math.abs(tm.a[0]), az = Math.abs(tm.a[1]);
+  const fins = finBox.find(r => r.fin)?.fin || sec.fin;
+  // Conductance across a face of length d (per unit length along the line), times L.
+  function faceG(n, m, horizontal) {
+    const kn = mat(n).k * phi[n], km = mat(m).k * phi[m];
+    if (kn <= 0 || km <= 0) return 0;
+    let r = .5 / kn + .5 / km;                             // two half cells, square cells: d/(k d)
+    if ((kind[n] === PCB) !== (kind[m] === PCB)) {
+      // Thermal pad between board and holder. The rasterised interface is a
+      // staircase; project each face onto the board plane (|n . a|).
+      const proj = horizontal ? ay : az;
+      r += R_TIM / (d * Math.max(.05, proj));
     }
-    if (isSolid(j + 1, i)) {
-      const area = du * Ly * Math.min(phi[j], phi[j + 1]) * mm2;
-      const contact = kind === 'pcb' && layers[j + 1].kind === 'base' ? R_TIM / area : 0;
-      Gw[n] = 1 / (dw[j] * mm / 2 / (m.k * area) + dw[j + 1] * mm / 2 / (mat[j + 1].k * area) + contact);
+    return L / r;
+  }
+  const add = (key, n, area) => { A[key][n] += area * L; };
+  const airKey = m => m < 0 ? 'open' : kind[m] === FLUID ? 'water' :
+    ['open', 'channel', 'slot', 'cavity'][air[m]];
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const n = j * nx + i;
+    if (!solid(n)) continue;
+    const m0 = mat(n);
+    C[n] = m0.rho * m0.c * phi[n] * d * d * L;
+    const nb = [[i + 1 < nx ? n + 1 : -1, true], [i > 0 ? n - 1 : -1, true],
+      [j + 1 < nz ? n + nx : -1, false], [j > 0 ? n - nx : -1, false]];
+    if (i + 1 < nx && solid(n + 1)) Gy[n] = faceG(n, n + 1, true);
+    if (j + 1 < nz && solid(n + nx)) Gz[n] = faceG(n, n + nx, false);
+    const k = kind[n];
+    for (const [m, horizontal] of nb) {
+      if (m >= 0 && solid(m)) {
+        // Channel floor: a body face under a cross-cut fin field is open between the plates.
+        if (k === BODY && kind[m] === FIN) add('channel', n, d * (1 - phi[m]));
+        if (k === BODY && kind[m] === PIN) add('channel', n, d * (1 - phi[m]));
+        continue;
+      }
+      const key = airKey(m);
+      if (key === 'water') { add('water', n, d * Math.PI / 4); continue; }   // staircase of a circle
+      if (k === PIN && horizontal) continue;             // pin flanks are counted below
+      const share = k === FIN || k === PIN ? phi[n] : 1;   // only the plate edges are solid
+      add(key, n, d * share);
     }
-    const edge = !isSolid(j, i - 1) || !isSolid(j, i + 1);
-    if (kind === 'pcb') {
-      if (j === 0) Acav[n] += du * Ly * mm2;                       // LED face, inside the reflector
-      if (edge) Acav[n] += dw[j] * Ly * mm2;
-    } else if (kind === 'base') {
-      if (!isSolid(j - 1, i)) Acav[n] += du * Ly * mm2;            // front face beside the board
-      if (edge) Aout[n] += dw[j] * Ly * mm2;
-      if (layers[j + 1]?.kind === 'fin') Ach[n] += du * Ly * (1 - g.fill) * mm2;   // channel floor
-    } else {
-      let lateral;
-      if (hs.type === 'xcut') lateral = 2 * du * dw[j];
-      else if (hs.type === 'long') lateral = 2 * dw[j] * Ly * du / g.pitchU;
-      else lateral = Math.PI * hs.fin.d * dw[j] * du / g.pitchU;
-      Ach[n] += lateral * (1 - outerShare) * mm2;
-      Aout[n] += lateral * outerShare * mm2;
-      if (edge && hs.type === 'xcut') Aout[n] += dw[j] * hs.fin.t * mm2;
-      if (j === nw - 1) Aout[n] += du * Ly * phi[j] * mm2;          // fin tips
+    if (k === FIN) add('channel', n, 2 * d * d / (finOf[n].fin.pitch * 1e-3));      // both faces of the plates
+    if (k === PIN) add('channel', n, Math.PI * d * d / (finOf[n].fin.pitchX * 1e-3)); // pin flanks
+  }
+  // End plates and bridge of the integrated holder: their heat capacity and
+  // surface join the half-block cells they are bolted to.
+  let plateVol = 0, plateArea = 0;
+  if (form.kind === 'mono') {
+    const e = sec.extent, hRear = e.zTop - 12, w = 2 * e.yOut;
+    const rear = w * hRear * HOLDER.END, front = w * (e.zTop - (e.zSlot + 1)) * HOLDER.END;
+    plateVol = (rear + front) / 2 * 1e-9;                        // per half, m^3
+    plateArea = (2 * (w * hRear + w * (e.zTop - e.zSlot - 1)) * .5 + 2 * (hRear + e.zTop - e.zSlot) * HOLDER.END) / 2 * 1e-6;
+    const bodyCells = [];
+    for (let n = 0; n < N; n++) if (kind[n] === BODY) bodyCells.push(n);
+    for (const n of bodyCells) {
+      C[n] += AL6061.rho * AL6061.c * plateVol / bodyCells.length;
+      A.open[n] += .6 * plateArea / bodyCells.length;           // partly shadowed by the fins
     }
   }
-  // LED heat enters the top board row under the 3.5 mm package.
-  const src = new Float64Array(nu);
+  // LED heat enters the board cells right under the 3.5 mm packages.
+  const src = new Float64Array(N);
   let covered = 0;
-  for (let i = 0; i < nu; i++) {
-    const a = Umin + i * du, b = a + du;
-    src[i] = solid[i] ? Math.max(0, Math.min(b, 1.75) - Math.max(a, -1.75)) : 0;
-    covered += src[i];
+  const band = Math.max(res * 1.05, .6);
+  for (let n = 0; n < N; n++) {
+    if (kind[n] !== PCB) continue;
+    const [u, w] = rowCoords(tm, yc(n % nx), zc(Math.floor(n / nx)));
+    if (w < BOARD.w[1] - band) continue;
+    const ov = Math.max(0, Math.min(u + res / 2, BOARD.led[1]) - Math.max(u - res / 2, BOARD.led[0]));
+    src[n] = ov; covered += ov;
   }
-  for (let i = 0; i < nu; i++) src[i] /= covered;
-  const sum = arr => arr.reduce((s, v) => s + v, 0);
-  let alC = 0;
-  for (let j = 0; j < nw; j++) if (layers[j].kind !== 'pcb') for (let i = 0; i < nu; i++) alC += C[j * nu + i];
-  const area = (sum(Ach) + sum(Aout) + sum(Acav)) * cells * 2;
-  const firstFin = layers.findIndex(l => l.kind === 'fin'), lastBase = firstFin - 1;
-  return {tm, hs, g, nu, nw, N, du, Umin, Umax, layers, Ly, cells, solid, phi, C, Gu, Gw, Ach, Aout, Acav, src,
-    firstFin, lastBase, area_m2: area, mass_kg: alC / AL6063.c * cells * 2,
-    heat_capacity_JK: sum(C) * cells * 2,
-    volume_cm3: g.width * g.L * (hs.base.t + hs.fin.h) * 2 / 1000};
+  for (let n = 0; n < N; n++) src[n] /= covered || 1;
+  const solidIdx = [];
+  for (let n = 0; n < N; n++) if (solid(n)) solidIdx.push(n);
+  // Nearest solid cell of every cell (for texture dilation and sampling).
+  const nearest = new Int32Array(N).fill(-1), queue = new Int32Array(N);
+  let qh = 0, qt = 0;
+  for (const n of solidIdx) { nearest[n] = n; queue[qt++] = n; }
+  while (qh < qt) {
+    const n = queue[qh++], i = n % nx;
+    for (const m of [i + 1 < nx ? n + 1 : -1, i > 0 ? n - 1 : -1, n + nx < N ? n + nx : -1, n - nx]) {
+      if (m < 0 || nearest[m] >= 0) continue;
+      nearest[m] = nearest[n]; queue[qt++] = m;
+    }
+  }
+  // Fin-field flow passage for the fans (m).
+  let finFlow = null;
+  if (fins) {
+    const hM = fins.h * 1e-3, width = (form.kind === 'row' ? BOARD.u[1] - BOARD.u[0] : (sec.extent.yOut - sec.extent.ySlot - HOLDER.WALL)) * 1e-3;
+    if (fins.type === 'xcut') finFlow = {type: 'xcut', H: hM, gap: fins.gap * 1e-3, dh: 2 * fins.gap * 1e-3, area: width * L * (1 - fins.phi)};
+    else if (fins.type === 'long') finFlow = {type: 'long', H: hM, gap: fins.gap * 1e-3, dh: 2 * fins.gap * 1e-3, area: fins.n * fins.gap * 1e-3 * L};
+    else {
+      const cell = fins.pitchX * fins.pitchY, pin = Math.PI * fins.d ** 2 / 4;
+      finFlow = {type: 'pin', H: hM, gap: fins.gap * 1e-3, dh: 4 * (cell - pin) / (Math.PI * fins.d) * 1e-3, area: width * L * (1 - fins.d / fins.pitchY)};
+    }
+  }
+  const sum = arr => { let s = 0; for (const v of arr) s += v; return s; };
+  let alC = 0, alV = 0;
+  for (const n of solidIdx) if (kind[n] !== PCB) { alC += C[n]; alV += phi[n] * d * d * L; }
+  alV += form.kind === 'mono' ? plateVol : 0;
+  const wetted = sum(A.open) + sum(A.channel) + sum(A.slot) + sum(A.cavity);
+  const env = form.kind === 'mono'
+    ? ((form.L || HOLDER.L) + 2 * HOLDER.END) * 2 * sec.extent.yOut * (bounds.z1 - sec.extent.zFace)
+    : (form.L || 64) * 2 * ((BOARD.u[1] - BOARD.u[0]) * (form.base.t + form.fin.h));
+  return {
+    tm, form, section: sec, res, nx, nz, N, y0, z0, L, kind, phi, C, Gy, Gz, A, src, solidIdx, nearest, finFlow,
+    fin: fins, isSolid: solid,
+    area_m2: wetted * 2, mass_kg: alV * 2 * 2700, volume_cm3: env / 1000,
+    heat_capacity_JK: sum(C) * 2, cells: solidIdx.length * 2,
+  };
 }
 
-// Banded SPD matrix with half-bandwidth b, stored row-wise A[i][0..b] = A(i, i..i+b).
-function choleskyBand(diag, offU, offW, nu, N) {
-  const b = nu, L = new Float64Array(N * (b + 1));
+// Banded SPD matrix with half-bandwidth b = nx, stored row-wise A[i][0..b] = A(i, i..i+b).
+function choleskyBand(diag, offY, offZ, nx, N) {
+  const b = nx, w = b + 1, L = new Float64Array(N * w);
   for (let i = 0; i < N; i++) {
-    L[i * (b + 1)] = diag[i];
-    if ((i % nu) < nu - 1 && i + 1 < N) L[i * (b + 1) + 1] = -offU[i];
-    if (i + nu < N) L[i * (b + 1) + b] = -offW[i];
+    L[i * w] = diag[i];
+    if ((i % nx) < nx - 1 && i + 1 < N) L[i * w + 1] = -offY[i];
+    if (i + nx < N) L[i * w + b] = -offZ[i];
   }
   for (let i = 0; i < N; i++) {
-    const ri = i * (b + 1);
-    let d = L[ri];
-    for (let k = Math.max(0, i - b); k < i; k++) { const u = L[k * (b + 1) + (i - k)]; d -= u * u; }
-    d = Math.sqrt(d);
-    L[ri] = d;
-    for (let j = i + 1; j <= Math.min(N - 1, i + b); j++) {
+    const ri = i * w;
+    let dsum = L[ri];
+    const k0 = Math.max(0, i - b);
+    for (let k = k0; k < i; k++) { const u = L[k * w + (i - k)]; if (u) dsum -= u * u; }
+    const dd = Math.sqrt(dsum);
+    L[ri] = dd;
+    const jmax = Math.min(N - 1, i + b);
+    for (let j = i + 1; j <= jmax; j++) {
       let s = L[ri + (j - i)];
-      for (let k = Math.max(0, j - b); k < i; k++) s -= L[k * (b + 1) + (i - k)] * L[k * (b + 1) + (j - k)];
-      L[ri + (j - i)] = s / d;
+      const kk = Math.max(0, j - b);
+      for (let k = kk; k < i; k++) {
+        const a = L[k * w + (i - k)];
+        if (a) s -= a * L[k * w + (j - k)];
+      }
+      L[ri + (j - i)] = s / dd;
     }
   }
   return L;
 }
-function solveBand(L, rhs, nu, N, out) {
-  const b = nu;
+function solveBand(L, rhs, nx, N, out) {
+  const b = nx, w = b + 1;
   for (let i = 0; i < N; i++) {
     let s = rhs[i];
-    for (let k = Math.max(0, i - b); k < i; k++) s -= L[k * (b + 1) + (i - k)] * out[k];
-    out[i] = s / L[i * (b + 1)];
+    for (let k = Math.max(0, i - b); k < i; k++) s -= L[k * w + (i - k)] * out[k];
+    out[i] = s / L[i * w];
   }
   for (let i = N - 1; i >= 0; i--) {
     let s = out[i];
-    for (let j = i + 1; j <= Math.min(N - 1, i + b); j++) s -= L[i * (b + 1) + (j - i)] * out[j];
-    out[i] = s / L[i * (b + 1)];
+    const jmax = Math.min(N - 1, i + b);
+    for (let j = i + 1; j <= jmax; j++) s -= L[i * w + (j - i)] * out[j];
+    out[i] = s / L[i * w];
   }
   return out;
 }
 
-/** Heat (W) per row and per LED for a given electrical power per head (both rows). */
-export function ledHeat(powerW, rows = 2, ledsPerRow = 13) {
-  const heat = powerW * (1 - wallPlugEfficiency(powerW));
-  return {heatW: heat, rowW: heat / rows, ledW: heat / rows / ledsPerRow, opticalW: powerW - heat};
-}
-
 function setup(model, {powerW = 20, heatW = null, cooling = 'passive', ambientC = 25} = {}) {
-  const {nu, N, C, Gu, Gw, Ach, Aout, Acav, src, tm, hs, g, solid, Ly, cells} = model;
+  const {N, src, A, fin, form, solidIdx} = model;
   const Ta = ambientC + 273.15;
-  const {rowW, ledW} = heatW != null
-    ? {rowW: heatW / 2, ledW: heatW / 2 / tm.leds_per_row}
-    : ledHeat(powerW, 2, tm.leds_per_row);
-  const qCell = rowW / cells;
+  const rowW = heatW != null ? heatW / 2 : ledHeat(powerW).rowW;
+  const ledW = rowW / LEDS_PER_ROW;
   const Q = new Float64Array(N);
-  for (let i = 0; i < nu; i++) Q[i] = qCell * src[i];
-  const fan = cooling === 'fan' ? fanOperatingPoint(model) : null;
-  const H = hs.fin.h * 1e-3, gap = Math.max(.2, g.gap) * 1e-3;
+  for (let n = 0; n < N; n++) Q[n] = rowW * src[n];
+  const water = cooling === 'water' && form.channel ? waterLoop(model) : null;
+  const fan = cooling === 'fan' && model.finFlow ? fanOperatingPoint(model) : null;
+  const H = fin ? fin.h * 1e-3 : .02, gap = Math.max(.2e-3, (fin?.gap ?? 4) * 1e-3);
+  const formFactor = (FORM_FACTOR[fin?.type] ?? 1) * (form.kind === 'row' ? .9 : 1);
   function coefficients(T) {
-    let s = 0, n0 = 0;
-    for (let n = 0; n < N; n++) if (solid[n]) { s += T[n]; n0++; }
-    const Tm = s / n0 + 273.15, dT = Math.max(0, Tm - Ta), Tf = (Tm + Ta) / 2;
+    let s = 0;
+    for (const n of solidIdx) s += T[n];
+    const Tm = s / solidIdx.length + 273.15, dT = Math.max(0, Tm - Ta), Tf = (Tm + Ta) / 2;
     const view = gap / (gap + H);
-    const ch = fan ? fan.h + hRadiation(Tm, Ta, view)
-      : FORM_FACTOR[hs.type] * hChannel(dT, gap, H, Tf) + hRadiation(Tm, Ta, view);
-    const open = hOpen(dT, .035) + hRadiation(Tm, Ta);
-    const out = fan ? Math.max(open, 18 + hRadiation(Tm, Ta)) : open;
-    const cav = .5 * open;
-    const Hc = new Float64Array(N);
-    for (let n = 0; n < N; n++) Hc[n] = ch * Ach[n] + out * Aout[n] + cav * Acav[n];
-    return {H: Hc, ch, out};
+    const rad = hRadiation(Tm, Ta);
+    const ch = fan ? fan.h + hRadiation(Tm, Ta, view) : formFactor * hChannel(dT, gap, H, Tf) + hRadiation(Tm, Ta, view);
+    const open = hOpen(dT, .035) + rad;
+    const out = fan ? Math.max(open, 18 + rad) : open;
+    const h = {channel: ch, open: out, slot: .7 * open, cavity: .5 * (open - rad) + .2 * rad, water: water ? water.h : 0};
+    const Ha = new Float64Array(N), Hw = new Float64Array(N);
+    for (const n of solidIdx) {
+      Ha[n] = h.channel * A.channel[n] + h.open * A.open[n] + h.slot * A.slot[n] + h.cavity * A.cavity[n];
+      Hw[n] = h.water * A.water[n];
+    }
+    return {Ha, Hw, h};
   }
-  function matrix(Hc, capacity) {
+  function factor(Ha, Hw, capacity) {
+    const {nx, C, Gy, Gz, isSolid} = model;
     const diag = new Float64Array(N);
     for (let n = 0; n < N; n++) {
-      if (!solid[n]) { diag[n] = 1; continue; }
-      let d = Hc[n] + capacity * C[n];
-      if (n % nu > 0) d += Gu[n - 1];
-      if (n % nu < nu - 1) d += Gu[n];
-      if (n >= nu) d += Gw[n - nu];
-      if (n + nu < N) d += Gw[n];
-      diag[n] = d;
+      if (!isSolid(n)) { diag[n] = 1; continue; }
+      let dd = Ha[n] + Hw[n] + capacity * C[n];
+      if (n % nx > 0) dd += Gy[n - 1];
+      if (n % nx < nx - 1) dd += Gy[n];
+      if (n >= nx) dd += Gz[n - nx];
+      if (n + nx < N) dd += Gz[n];
+      diag[n] = dd;
     }
-    return choleskyBand(diag, Gu, Gw, nu, N);
+    return choleskyBand(diag, Gy, Gz, nx, N);
   }
   const boardT = field => {           // board temperature under the LED, deg C
     let s = 0, w = 0;
-    for (let i = 0; i < nu; i++) { s += field[i] * src[i]; w += src[i]; }
+    for (let n = 0; n < N; n++) if (src[n]) { s += field[n] * src[n]; w += src[n]; }
     return s / w;
   };
   const tjOf = field => boardT(field) + ledW * (NICHIA.rth_js + R_DIEL / LED_PAD_M2);
-  const mean = (field, j0, j1) => {
-    let s = 0, n0 = 0;
-    for (let j = j0; j <= j1; j++) for (let i = 0; i < nu; i++) if (solid[j * nu + i]) { s += field[j * nu + i]; n0++; }
-    return n0 ? s / n0 : ambientC;
+  const meanOf = (field, pred) => {
+    let s = 0, k = 0;
+    for (const n of solidIdx) if (pred(n)) { s += field[n]; k++; }
+    return k ? s / k : ambientC;
   };
-  return {Q, rowW, ledW, fan, coefficients, matrix, tjOf, boardT, mean, ambientC};
+  const tSink = field => meanOf(field, n => model.kind[n] === FIN || model.kind[n] === PIN) || meanOf(field, n => model.kind[n] === BODY);
+  const tBase = field => meanOf(field, n => model.kind[n] === BODY);
+  const waterHeat = (field, Hw, Tw) => { let q = 0; for (const n of solidIdx) if (Hw[n]) q += Hw[n] * (field[n] - Tw); return q; };
+  return {Q, rowW, ledW, fan, water, coefficients, factor, tjOf, boardT, tSink, tBase, waterHeat, ambientC};
 }
 
-/** Steady state only (fixed point on the film coefficients). */
+/**
+ * Steady state (fixed point on the film coefficients and, with water, on the
+ * coolant temperature). opts.hint: a coarser steady result to start from.
+ */
 export function steadyThermal(model, opts = {}) {
-  const {nu, N, solid, nw, firstFin, lastBase} = model;
+  const {N, solidIdx, isSolid, nx} = model;
   const s = setup(model, opts);
-  let field = new Float64Array(N).fill(s.ambientC), coeff;
-  const rhs = new Float64Array(N);
-  for (let it = 0; it < 12; it++) {
+  const Ta = s.ambientC;
+  let field = new Float64Array(N).fill(opts.hint?.tSinkGuess ?? Ta);
+  if (opts.hint?.tSinkGuess) for (let n = 0; n < N; n++) if (!isSolid(n)) field[n] = Ta;
+  let coeff = s.coefficients(field), base = coeff, Lf = s.factor(coeff.Ha, coeff.Hw, 0);
+  let Tw = Ta;
+  const rhs = new Float64Array(N), next = new Float64Array(N);
+  for (let it = 0; it < 40; it++) {
     coeff = s.coefficients(field);
-    const L = s.matrix(coeff.H, 0);
-    for (let n = 0; n < N; n++) rhs[n] = solid[n] ? s.Q[n] + coeff.H[n] * s.ambientC : s.ambientC;
-    const next = solveBand(L, rhs, nu, N, new Float64Array(N));
+    // Refactor only when the air film moved by more than 20 %.
+    if (Math.abs(coeff.h.channel - base.h.channel) > .2 * base.h.channel || Math.abs(coeff.h.open - base.h.open) > .2 * base.h.open) {
+      base = coeff; Lf = s.factor(coeff.Ha, coeff.Hw, 0);
+    }
+    for (let n = 0; n < N; n++) {
+      if (!isSolid(n)) { rhs[n] = Ta; continue; }
+      rhs[n] = s.Q[n] + base.Ha[n] * Ta + base.Hw[n] * Tw + (base.Ha[n] - coeff.Ha[n]) * (field[n] - Ta);
+    }
+    solveBand(Lf, rhs, nx, N, next);
     let change = 0;
-    for (let n = 0; n < N; n++) change = Math.max(change, Math.abs(next[n] - field[n]));
-    field = next;
-    if (change < .01) break;
+    for (const n of solidIdx) change = Math.max(change, Math.abs(next[n] - field[n]));
+    field.set(next);
+    if (s.water) {
+      // Both heads share the loop; the coolant settles where the radiator
+      // rejects what the channels take in (+ half the rise along the channel).
+      const qHead = 2 * s.waterHeat(field, base.Hw, Tw);
+      const TwNew = Ta + s.water.R_rad * 2 * qHead + qHead / s.water.mdotCp / 2;
+      change = Math.max(change, Math.abs(TwNew - Tw));
+      Tw = TwNew;
+    }
+    if (change < .005) break;
   }
   let tmax = -Infinity;
-  for (let n = 0; n < N; n++) if (solid[n]) tmax = Math.max(tmax, field[n]);
-  const heatW = s.rowW * 2, Ta = s.ambientC;
-  const tBase = s.mean(field, lastBase, lastBase), tFins = s.mean(field, firstFin, nw - 1);
-  const tj = s.tjOf(field);
-  // Lumped warm-up estimate for comparisons: 95 % after 3 time constants.
-  const rSink = (tBase - Ta) / Math.max(1e-6, heatW);
+  for (const n of solidIdx) tmax = Math.max(tmax, field[n]);
+  const heatW = s.rowW * 2;
+  const tB = s.tBase(field), tF = s.tSink(field), tj = s.tjOf(field);
+  const rSink = (tB - Ta) / Math.max(1e-6, heatW);
   return {
-    field: Float32Array.from(field), tmax, tj, tBase, tFins, heatW, ledW: s.ledW, h: {channel: coeff.ch, open: coeff.out},
-    fan: s.fan, rSink, rJA: (tj - Ta) / Math.max(1e-6, heatW),
-    finEfficiency: (tFins - Ta) / Math.max(1e-6, tBase - Ta),
-    t95Estimate: 3 * rSink * model.heat_capacity_JK,
+    field: Float32Array.from(field), tmax, tj, tBase: tB, tFins: tF, tWater: s.water ? Tw : null, heatW, ledW: s.ledW,
+    h: coeff.h, fan: s.fan, water: s.water, rSink, rJA: (tj - Ta) / Math.max(1e-6, heatW),
+    finEfficiency: (tF - Ta) / Math.max(1e-6, tB - Ta),
+    t95Estimate: 3 * rSink * model.heat_capacity_JK, tSinkGuess: tB,
   };
 }
 
 /**
- * Integrate from a uniform ambient start. Returns a history sampled every
- * `saveEvery` s plus the steady state. Fields are deg C on the model grid.
+ * Transient from a uniform ambient start, integrated in time slices so the
+ * page stays responsive. Resolves with the run; onProgress(fraction, run).
  */
-export function simulateThermal(model, opts = {}) {
-  const {tEnd = 3600, dt = 1, saveEvery = 5} = opts;
-  const {nu, N, C, solid, nw, firstFin} = model;
+export function simulateThermalAsync(model, opts = {}, onProgress = null, {sliceMs = 14, signal = null} = {}) {
+  const fine = model.res < .4;
+  const {tEnd = 3600} = opts;
+  const dt1 = fine ? 2 : 1, dt2 = fine ? 10 : 5, saveEvery = opts.saveEvery ?? (fine ? 10 : 5);
+  const {N, C, solidIdx, isSolid, nx} = model;
   const s = setup(model, opts);
-  const steady = steadyThermal(model, opts);
-  const frames = [], times = [], tmax = [], tj = [], tsink = [];
-  let T = new Float64Array(N).fill(s.ambientC), L = null, nextRefresh = 0, coeff;
+  const Ta = s.ambientC;
+  const steady = steadyThermal(model, {...opts, hint: opts.hint});
+  // The film coefficients of the hot steady state are implicit; the smaller
+  // ones of the warm-up enter explicitly (they only add a positive source).
+  const ref = s.coefficients(steady.field);
+  const factors = new Map();
+  const factorFor = h => {
+    if (!factors.has(h)) factors.set(h, s.factor(ref.Ha, ref.Hw, 1 / h));
+    return factors.get(h);
+  };
+  const frames = [], times = [], tmax = [], tj = [], tsink = [], tw = [];
+  let T = new Float64Array(N).fill(Ta), Tw = Ta, t = 0, coeff = s.coefficients(T), lastCoeff = 0;
   const rhs = new Float64Array(N), x = new Float64Array(N);
-  const save = (t) => {
-    const f = new Float32Array(N);
+  const save = time => {
+    const f = new Float32Array(solidIdx.length);
     let m = -Infinity;
-    for (let n = 0; n < N; n++) { f[n] = T[n]; if (solid[n]) m = Math.max(m, T[n]); }
-    frames.push(f); times.push(t); tmax.push(m); tj.push(s.tjOf(T));
-    tsink.push(s.mean(T, firstFin, nw - 1));
+    for (let k = 0; k < solidIdx.length; k++) { const v = T[solidIdx[k]]; f[k] = v; if (v > m) m = v; }
+    frames.push(f); times.push(time); tmax.push(m); tj.push(s.tjOf(T)); tsink.push(s.tSink(T)); tw.push(Tw);
   };
   save(0);
-  // dt during the first two minutes (fast spreading), then one saved frame
-  // per step. Refactor only when the step or the film coefficients change.
-  let t = 0, step = 0, lastCh = 0, lastOut = 0;
-  const slow = Math.max(dt, saveEvery);
-  while (t < tEnd - 1e-9) {
-    const h = t < 120 ? dt : slow;
-    if (t >= nextRefresh || h !== step) {
-      coeff = s.coefficients(T);
-      const moved = Math.abs(coeff.ch - lastCh) > .025 * lastCh || Math.abs(coeff.out - lastOut) > .025 * lastOut;
-      if (!L || moved || h !== step) { L = s.matrix(coeff.H, 1 / h); lastCh = coeff.ch; lastOut = coeff.out; }
-      step = h;
-      nextRefresh = t + (t < 120 ? 10 : 45);
-    }
-    for (let n = 0; n < N; n++) rhs[n] = solid[n] ? C[n] / step * T[n] + s.Q[n] + coeff.H[n] * s.ambientC : s.ambientC;
-    T = Float64Array.from(solveBand(L, rhs, nu, N, x));
-    t = Math.round((t + step) * 1e6) / 1e6;
-    if (Math.abs(t / saveEvery - Math.round(t / saveEvery)) < 1e-6) save(t);
-  }
-  const rise = s.boardT(steady.field) - s.ambientC;
-  let t95 = null;
-  for (let i = 0; i < frames.length; i++) if (s.boardT(frames[i]) - s.ambientC >= .95 * rise) { t95 = times[i]; break; }
-  return {
-    model, cooling: opts.cooling || 'passive', ambientC: s.ambientC, dt, saveEvery, times, frames, tmax, tj, tsink,
-    steady: steady.field, steadyMax: steady.tmax, steadyTj: steady.tj, steadyInfo: steady, t95,
-    ledW: s.ledW, rowW: s.rowW, heatW: s.rowW * 2, h: steady.h, fan: s.fan,
-    /** Linear interpolation between saved frames. */
+  const run = {
+    model, cooling: opts.cooling || 'passive', ambientC: Ta, saveEvery, times, frames, tmax, tj, tsink, tw,
+    steady: steady.field, steadyMax: steady.tmax, steadyTj: steady.tj, steadyInfo: steady, t95: null,
+    ledW: s.ledW, rowW: s.rowW, heatW: s.rowW * 2, h: steady.h, fan: s.fan, water: s.water, done: false, progress: 0,
+    /** Linear interpolation between saved frames (clamped to what is solved). */
     sample(time) {
-      const xs = Math.max(0, Math.min(times[times.length - 1], time)) / saveEvery;
-      const i = Math.min(frames.length - 2, Math.floor(xs)), f = xs - i;
-      const a = frames[i], b = frames[i + 1], out = this._scratch ??= new Float32Array(N);
-      for (let n = 0; n < N; n++) out[n] = a[n] + (b[n] - a[n]) * f;
-      return {field: out, tmax: tmax[i] + (tmax[i + 1] - tmax[i]) * f, tj: tj[i] + (tj[i + 1] - tj[i]) * f,
-        tsink: tsink[i] + (tsink[i + 1] - tsink[i]) * f};
+      const last = times[times.length - 1];
+      const xs = Math.max(0, Math.min(last, time)) / saveEvery;
+      const i = Math.min(frames.length - 2, Math.floor(xs)), f = frames.length < 2 ? 0 : xs - i;
+      const a = frames[Math.max(0, i)], b = frames[Math.max(0, Math.min(frames.length - 1, i + 1))];
+      const out = this._scratch ??= new Float32Array(N).fill(Ta);
+      for (let k = 0; k < solidIdx.length; k++) out[solidIdx[k]] = a[k] + (b[k] - a[k]) * f;
+      const lerp = arr => arr[Math.max(0, i)] + ((arr[Math.min(arr.length - 1, i + 1)] ?? arr[i]) - arr[Math.max(0, i)]) * f;
+      return {field: out, tmax: lerp(tmax), tj: lerp(tj), tsink: lerp(tsink), tw: lerp(tw)};
     },
   };
+  return new Promise((resolve, reject) => {
+    function slice() {
+      if (signal?.aborted) { reject(new DOMException('aborted', 'AbortError')); return; }
+      const until = performance.now() + sliceMs;
+      while (t < tEnd - 1e-9 && performance.now() < until) {
+        const h = t < 60 ? dt1 : dt2;
+        if (t - lastCoeff >= (t < 120 ? 10 : 40)) { coeff = s.coefficients(T); lastCoeff = t; }
+        const Lf = factorFor(h);
+        for (let n = 0; n < N; n++) {
+          if (!isSolid(n)) { rhs[n] = Ta; continue; }
+          rhs[n] = C[n] / h * T[n] + s.Q[n] + ref.Ha[n] * Ta + ref.Hw[n] * Tw + (ref.Ha[n] - coeff.Ha[n]) * (T[n] - Ta);
+        }
+        solveBand(Lf, rhs, nx, N, x);
+        T.set(x);
+        if (s.water) {
+          const qHead = s.waterHeat(T, ref.Hw, Tw);
+          // Lumped coolant loop: both heads in, radiator out.
+          Tw += h * (2 * 2 * qHead - (Tw - Ta) / s.water.R_rad) / s.water.C;
+        }
+        t = Math.round((t + h) * 1e6) / 1e6;
+        if (Math.abs(t / saveEvery - Math.round(t / saveEvery)) < 1e-6) save(t);
+      }
+      run.progress = Math.min(1, t / tEnd);
+      onProgress?.(run.progress, run);
+      if (t < tEnd - 1e-9) { setTimeout(slice, 0); return; }
+      const rise = s.boardT(steady.field) - Ta;
+      const tmp = new Float64Array(N);
+      for (let i = 0; i < frames.length; i++) {
+        for (let k = 0; k < solidIdx.length; k++) tmp[solidIdx[k]] = frames[i][k];
+        if (s.boardT(tmp) - Ta >= .95 * rise) { run.t95 = times[i]; break; }
+      }
+      run.done = true;
+      resolve(run);
+    }
+    setTimeout(slice, 0);
+  });
 }
 
 /**
- * Temperature at a point of the head, given in the bar's optical frame (mm):
- * x_c across the line (KinoCam Y), z_c up. Both rows share the solution by
- * symmetry. Masked (empty) cells are skipped.
+ * Temperature at a point (Y, Z) of the head, mm (|Y| by symmetry); cells
+ * outside the solid take their nearest solid neighbour.
  */
-export function makeFieldSampler(model, liftMm = 0) {
-  const {tm, nu, nw, du, layers, Umin, solid} = model;
-  const F1x = tm.F1[0], F1z = tm.F1[1] - liftMm;
-  const [ax, az] = tm.a, [tx, tz] = tm.t;
-  const wc = layers.map(l => (l.w0 + l.w1) / 2);
-  return function sample(field, xc, zc) {
-    const x = Math.abs(xc) - F1x, z = zc - F1z;
-    const u = x * tx + z * tz, w = x * ax + z * az;
-    const fi = Math.max(0, Math.min(nu - 1.001, (u - Umin) / du - .5));
-    let j = 0;
-    while (j < nw - 2 && wc[j + 1] > w) j++;
-    const fj = Math.max(0, Math.min(1, (wc[j] - w) / (wc[j] - wc[j + 1])));
-    const i = Math.floor(fi), g = fi - i;
-    let s = 0, ws = 0;
-    for (const [jj, ii, wt] of [[j, i, (1 - g) * (1 - fj)], [j, i + 1, g * (1 - fj)], [j + 1, i, (1 - g) * fj], [j + 1, i + 1, g * fj]]) {
-      const n = jj * nu + ii;
-      if (solid[n]) { s += wt * field[n]; ws += wt; }
-    }
-    if (ws > 1e-6) return s / ws;
-    const ic = Math.round(fi);
-    for (let d = 0; d < nw; d++) for (const jj of [j - d, j + 1 + d]) {
-      if (jj >= 0 && jj < nw && solid[jj * nu + ic]) return field[jj * nu + ic];
-    }
-    return field[0];
+export function makeFieldSampler(model) {
+  const {nx, nz, y0, z0, res, nearest} = model;
+  return function sample(field, y, z) {
+    const fi = Math.max(0, Math.min(nx - 1.001, (Math.abs(y) - y0) / res - .5));
+    const fj = Math.max(0, Math.min(nz - 1.001, (z - z0) / res - .5));
+    const i = Math.floor(fi), j = Math.floor(fj), gy = fi - i, gz = fj - j;
+    const v = (ii, jj) => { const n = nearest[jj * nx + ii]; return n >= 0 ? field[n] : field[0]; };
+    return (v(i, j) * (1 - gy) + v(i + 1, j) * gy) * (1 - gz) + (v(i, j + 1) * (1 - gy) + v(i + 1, j + 1) * gy) * gz;
   };
 }
 

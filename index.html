@@ -39,6 +39,11 @@
             Lighting Lab
             <span class="win-tab__tag">Ray-Traced</span>
           </button>
+          <button id="tab-btn-thermal" class="win-tab" type="button" role="tab"
+                  aria-selected="false" aria-controls="panel-thermal" data-tab="thermal">
+            Thermal
+            <span class="win-tab__tag">Holder</span>
+          </button>
           <button id="tab-btn-matrix" class="win-tab" type="button" role="tab"
                   aria-selected="false" aria-controls="panel-matrix" data-tab="matrix">
             Scope
@@ -86,6 +91,7 @@
             <button type="button" class="tb-menu__item" data-cam-preset="belt">Belt Δy Cutaway</button>
             <button type="button" class="tb-menu__item" data-cam-preset="led">Illuminator Close-Up</button>
             <button type="button" class="tb-menu__item" data-cam-preset="top">Top Plan</button>
+            <button type="button" class="tb-menu__item" data-cam-preset="screen">PC Screen (live image)</button>
             <button id="btn-reset-3d" type="button" class="tb-menu__item">Reset Camera</button>
             <div class="tb-menu__divider"></div>
             <div class="tb-menu__group">Studio Stills &amp; Links</div>
@@ -150,6 +156,24 @@
                 <path d="M6 12l2.5-3 2.5 2 3-4"/>
               </svg>
               <span>Data</span>
+            </button>
+
+            <button class="rail-btn" type="button" data-drawer="target" title="Test target on the belt and true image resolution" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <rect x="3" y="3" width="14" height="14" rx="1"/>
+                <path d="M3 10h14M10 3v14"/>
+                <rect x="4.5" y="4.5" width="4" height="4" fill="currentColor" stroke="none" opacity=".55"/>
+                <rect x="11.5" y="11.5" width="4" height="4" fill="currentColor" stroke="none" opacity=".55"/>
+              </svg>
+              <span>Target</span>
+            </button>
+
+            <button class="rail-btn" type="button" data-drawer="dims" title="Dimensions for the enclosure design" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M3 6v8M17 6v8M3 10h14"/>
+                <path d="M5.5 8L3 10l2.5 2M14.5 8L17 10l-2.5 2"/>
+              </svg>
+              <span>Dims</span>
             </button>
 
             <button class="rail-btn adv-only" type="button" data-drawer="render" title="Blender Cycles Ray Tracing (Advanced)" aria-pressed="false">
@@ -432,6 +456,50 @@
             </div>
 
             <!-- DRAWER 4: BLENDER CYCLES RAY TRACING (ADVANCED ONLY) -->
+            <!-- DRAWER: TEST TARGET -->
+            <div id="drawer-target" class="drawer-pane" hidden>
+              <details class="fold" open>
+                <summary class="fold__head"><span>On the belt</span><span id="target-sub" class="mono-muted">flour</span></summary>
+                <div class="fold__body">
+                  <div id="target-list" class="target-grid" role="listbox" aria-label="Test target">
+                    <button type="button" class="target-card is-active" data-target="flour"><span class="target-swatch target-swatch--flour"></span><span>Flour</span></button>
+                    <button type="button" class="target-card" data-target="colors"><span class="target-swatch target-swatch--colors"></span><span>Colour matrix</span></button>
+                    <button type="button" class="target-card" data-target="bars"><span class="target-swatch target-swatch--bars"></span><span>Resolution bars</span></button>
+                    <button type="button" class="target-card" data-target="star"><span class="target-swatch target-swatch--star"></span><span>Siemens star</span></button>
+                    <button type="button" class="target-card" data-target="image"><span class="target-swatch target-swatch--image"></span><span>Image</span></button>
+                  </div>
+                  <div class="inline-pair target-image-row">
+                    <button id="btn-target-image" class="btn-outline btn-xs" type="button">Load image…</button>
+                    <input id="inp-target-image" type="file" accept="image/*" hidden>
+                    <span id="target-image-name" class="mono-muted">built-in sample</span>
+                  </div>
+                </div>
+              </details>
+              <details class="fold" open>
+                <summary class="fold__head"><span>True image resolution</span></summary>
+                <div class="fold__body">
+                  <div class="ctrl__row">
+                    <label class="ctrl__label" for="target-px" title="Spatial pixels the slit covers on the sensor, along the imaged line">Pixels along the line</label>
+                    <input id="target-px-num" class="num-input" type="number" min="100" max="2000" step="10" value="500" aria-label="Pixels along the line">
+                  </div>
+                  <input id="target-px" class="slider" type="range" min="100" max="2000" step="10" value="500" aria-label="Pixels along the line">
+                  <div class="scale-row"><span>100</span><span>500</span><span>2000 px</span></div>
+                  <div class="res-facts">
+                    <span>Δx (pixel pitch on the belt)</span><strong id="res-dx">–</strong>
+                    <span>Δy (line pitch, belt travel per frame)</span><strong id="res-dy">–</strong>
+                    <span>Smallest resolvable bar (2 px)</span><strong id="res-bar">–</strong>
+                    <span>Line length · frame rate</span><strong id="res-line">–</strong>
+                  </div>
+                  <button id="btn-face-screen" class="btn-outline btn-xs" type="button">Face the PC screen</button>
+                </div>
+              </details>
+            </div>
+
+            <!-- DRAWER: DIMENSIONS -->
+            <div id="drawer-dims" class="drawer-pane" hidden>
+              <div id="studio-dims" class="dims-panel"></div>
+            </div>
+
             <div id="drawer-render" class="drawer-pane adv-only" hidden>
               <div id="rt-server-banner" class="rt-status rt-status--static">
                 <strong id="rt-banner-title">Static Mode</strong>
@@ -624,13 +692,12 @@
               </svg>
               <span>Rays</span>
             </button>
-            <button class="rail-btn" type="button" data-lab-drawer="heat" title="Heat propagation in the illuminator" aria-pressed="false">
+            <button class="rail-btn" type="button" data-lab-drawer="dims" title="Illuminator dimensions" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
-                <path d="M10 2.8v8.6"/>
-                <circle cx="10" cy="14.2" r="2.8"/>
-                <path d="M13.5 4.5h2M13.5 7.5h2M13.5 10.5h2"/>
+                <path d="M3 6v8M17 6v8M3 10h14"/>
+                <path d="M5.5 8L3 10l2.5 2M14.5 8L17 10l-2.5 2"/>
               </svg>
-              <span>Heat</span>
+              <span>Dims</span>
             </button>
             <button class="rail-btn adv-only" type="button" data-lab-drawer="data" title="Profiles, heatsink sizing and catalog parts" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -729,86 +796,9 @@
               </details>
             </div>
 
-            <!-- LAB DRAWER 3: HEAT PROPAGATION -->
-            <div id="lab-drawer-heat" class="drawer-pane" hidden>
-              <div class="ctrl__row heat-switch">
-                <span class="ctrl__label">Heat propagation</span>
-                <label class="adv-toggle adv-toggle--compact">
-                  <input id="chk-heat" type="checkbox">
-                  <span class="adv-toggle__track"></span>
-                </label>
-              </div>
-              <details class="fold" open>
-                <summary class="fold__head"><span>Heatsink form</span><span class="mono-muted">steady T<sub>j</sub></span></summary>
-                <div class="fold__body">
-                  <div id="hs-list" class="bar-list" role="listbox" aria-label="Heatsink form"></div>
-                  <p id="hs-note" class="hs-note"></p>
-                </div>
-              </details>
-              <details class="fold" open>
-                <summary class="fold__head"><span>Cooling</span></summary>
-                <div class="fold__body">
-                  <div class="seg seg--wide" role="group" aria-label="Cooling">
-                    <button class="seg__btn is-active" type="button" data-heat-cooling="passive" title="Natural convection and radiation, zero airflow over the flour">Passive</button>
-                    <button class="seg__btn" type="button" data-heat-cooling="fan" title="2 × 30 mm fans per row pulling through the fins, exhaust ducted away from the flour">Fans + heatsink</button>
-                  </div>
-                  <div id="fan-facts" class="heat-facts" hidden></div>
-                </div>
-              </details>
-              <details class="fold" open>
-                <summary class="fold__head"><span>Efficiency</span><span id="hs-eff-sub" class="mono-muted"></span></summary>
-                <div class="fold__body">
-                  <div class="ctrl__row">
-                    <span class="ctrl__label">Steady T<sub>j</sub> vs</span>
-                    <div class="seg" role="group" aria-label="Chart axis">
-                      <button class="seg__btn is-active" type="button" data-hs-axis="area">Surface</button>
-                      <button class="seg__btn" type="button" data-hs-axis="mass">Mass</button>
-                      <button class="seg__btn" type="button" data-hs-axis="volume">Volume</button>
-                    </div>
-                  </div>
-                  <canvas id="hs-scatter" class="hs-scatter" aria-label="Steady junction temperature against heatsink size"></canvas>
-                  <div class="hs-legend"><span class="hs-dot hs-dot--passive"></span>passive <span class="hs-dot hs-dot--fan"></span>with fans <span class="hs-dash"></span>85 / 130 °C</div>
-                  <div id="heat-facts" class="heat-facts"></div>
-                </div>
-              </details>
-              <details class="fold" open>
-                <summary class="fold__head"><span>Time</span><span id="heat-clock" class="mono-val">t = 0:00</span></summary>
-                <div class="fold__body">
-                  <input id="heat-time" class="slider" type="range" min="0" max="3600" step="1" value="0" aria-label="Time since switch-on">
-                  <div class="scale-row"><span>0</span><span>30 min</span><span>60 min</span></div>
-                  <div class="inline-pair heat-transport">
-                    <button id="btn-heat-play" class="btn-outline btn-xs" type="button">▶ Play</button>
-                    <button id="btn-heat-reset" class="btn-outline btn-xs" type="button" title="Back to switch-on (t = 0)">⟲ t = 0</button>
-                    <div class="seg" role="group" aria-label="Playback speed">
-                      <button class="seg__btn is-active" type="button" data-heat-speed="15">×15</button>
-                      <button class="seg__btn" type="button" data-heat-speed="60">×60</button>
-                      <button class="seg__btn" type="button" data-heat-speed="240">×240</button>
-                    </div>
-                  </div>
-                </div>
-              </details>
-              <div class="ctrl__row heat-scale-row">
-                <span class="ctrl__label" title="Absolute: ambient to the hottest steady value. Gradient: coolest to hottest point right now, to see the heat spread from the LED board to the fin tips.">Colour scale</span>
-                <div class="seg" role="group" aria-label="Colour scale">
-                  <button class="seg__btn is-active" type="button" data-heat-scale="absolute">Absolute</button>
-                  <button class="seg__btn" type="button" data-heat-scale="gradient">Gradient</button>
-                </div>
-              </div>
-              <details class="fold" open>
-                <summary class="fold__head"><span>LED power</span><span id="heat-power-val" class="mono-val">20 W</span></summary>
-                <div class="fold__body">
-                  <input id="heat-power" class="slider" type="range" min="0" max="40" step="1" value="20" aria-label="Electrical power per LED head">
-                  <div class="scale-row"><span>0 W</span><span>20 W · 1 T-Light</span><span>40 W</span></div>
-                  <div class="kv-row"><span>Heat into the head</span><strong id="heat-heat-val" class="mono-val">–</strong></div>
-                  <div class="ctrl__row">
-                    <label class="ctrl__label" for="heat-ambient">Ambient</label>
-                    <div class="num-wrap">
-                      <input id="heat-ambient" class="num-input" type="number" min="5" max="50" step="1" value="25">
-                      <span class="num-unit">°C</span>
-                    </div>
-                  </div>
-                </div>
-              </details>
+            <!-- LAB DRAWER: DIMENSIONS -->
+            <div id="lab-drawer-dims" class="drawer-pane" hidden>
+              <div id="lab-dims" class="dims-panel"></div>
             </div>
 
             <!-- LAB DRAWER 4: DATA (ADVANCED) -->
@@ -864,7 +854,7 @@
           <div class="lab-toolbar">
             <div class="lab-toolbar__group">
               <label class="chip-chk" title="Continuous light field instead of discrete rays"><input id="chk-led-smooth-quick" type="checkbox"><span>Smooth</span></label>
-              <label class="chip-chk" title="Heat propagation in the illuminator"><input id="chk-heat-quick" type="checkbox"><span>Heat</span></label>
+              <button id="btn-open-thermal" class="chip-chk chip-link" type="button" title="Heat propagation and holder design: Thermal tab">Thermal ↗</button>
             </div>
             <div class="lab-toolbar__group">
               <button id="btn-lab-closeup" class="btn-outline btn-xs is-active" type="button">Close-Up</button>
@@ -897,20 +887,6 @@
                   <canvas id="study-emap-canvas" class="emap-canvas"></canvas>
                   <div class="axis-row"><span>−32 mm</span><span>along the line (X) · ±12 mm across</span><span>+32 mm</span></div>
                 </div>
-                <div id="map-heat" class="map-heat" hidden>
-                  <div class="heat-readouts">
-                    <div><span>T<sub>max</sub> heatsink</span><strong id="heat-tmax">–</strong></div>
-                    <div><span>T<sub>j</sub> LED</span><strong id="heat-tj">–</strong></div>
-                    <div><span>Steady T<sub>j</sub></span><strong id="heat-steady">–</strong></div>
-                  </div>
-                  <div class="heat-bar-row">
-                    <span id="heat-bar-lo" class="mono-muted">25 °C</span>
-                    <span id="heat-bar" class="legend-bar heat-bar"></span>
-                    <span id="heat-bar-hi" class="mono-muted">80 °C</span>
-                  </div>
-                  <canvas id="heat-chart" class="heat-chart" aria-label="Temperature against time"></canvas>
-                  <div id="heat-note" class="heat-note"></div>
-                </div>
               </div>
             </section>
           </div>
@@ -919,7 +895,223 @@
     </main>
 
     <!-- ================================================================
-         WINDOW 3 — SCOPE / VERIFICATION MATRIX
+         WINDOW 3 — THERMAL: LED HOLDER DESIGN & HEAT PROPAGATION
+         ================================================================ -->
+    <main id="panel-thermal" class="win-panel" role="tabpanel" aria-labelledby="tab-btn-thermal" hidden>
+      <div id="thermal-layout" class="studio-layout lab-layout">
+
+        <aside class="leica-rail" aria-label="Thermal tool rail">
+          <div class="leica-rail__top">
+            <button class="rail-btn is-active" type="button" data-th-drawer="run" title="Heat simulation: time, power, ambient" aria-pressed="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M10 2.8v8.6"/>
+                <circle cx="10" cy="14.2" r="2.8"/>
+                <path d="M13.5 4.5h2M13.5 7.5h2M13.5 10.5h2"/>
+              </svg>
+              <span>Heat</span>
+            </button>
+            <button class="rail-btn" type="button" data-th-drawer="holder" title="LED holder and heatsink design" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M3 16l4-7h6l4 7"/>
+                <path d="M6 9V4M9 9V3M11 9V3M14 9V4"/>
+              </svg>
+              <span>Holder</span>
+            </button>
+            <button class="rail-btn" type="button" data-th-drawer="cooling" title="Passive, fans or water cooling" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <circle cx="10" cy="10" r="1.6"/>
+                <path d="M10 8.4C9 5 11 3 13.5 4.2 14.6 6.6 12.6 8.6 10 8.4zM11.6 10.2c3.3 1 4.2 3.6 2.4 5.6-2.6.3-3.9-2.2-2.4-5.6zM8.6 11.2c-2.4 2.5-5.1 2-5.6-.6 1.1-2.4 3.9-2.4 5.6.6z"/>
+              </svg>
+              <span>Cooling</span>
+            </button>
+            <button class="rail-btn" type="button" data-th-drawer="mesh" title="Solver mesh resolution" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <rect x="3" y="3" width="14" height="14" rx="1"/>
+                <path d="M3 7.7h14M3 12.3h14M7.7 3v14M12.3 3v14"/>
+              </svg>
+              <span>Mesh</span>
+            </button>
+            <button class="rail-btn" type="button" data-th-drawer="compare" title="Compare all designs: junction temperature against size" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M3 17V3M3 17h14"/>
+                <circle cx="7" cy="12" r="1.3"/><circle cx="11" cy="8" r="1.3"/><circle cx="15" cy="6" r="1.3"/>
+              </svg>
+              <span>Compare</span>
+            </button>
+            <button class="rail-btn" type="button" data-th-drawer="dims" title="Holder dimensions" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M3 6v8M17 6v8M3 10h14"/>
+                <path d="M5.5 8L3 10l2.5 2M14.5 8L17 10l-2.5 2"/>
+              </svg>
+              <span>Dims</span>
+            </button>
+          </div>
+          <div class="leica-rail__bottom">
+            <button id="btn-th-rail-collapse" class="rail-btn" type="button" title="Toggle control drawer">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M12.5 5.5L8 10l4.5 4.5"/>
+              </svg>
+            </button>
+          </div>
+        </aside>
+
+        <aside id="thermal-drawer" class="leica-drawer" aria-label="Thermal controls">
+          <div class="drawer-head">
+            <h2 id="th-drawer-title">Heat</h2>
+            <button id="btn-th-drawer-close" class="icon-btn" type="button" aria-label="Hide panel" title="Hide panel (full-screen 3D)">✕</button>
+          </div>
+          <div class="drawer-scroll">
+            <!-- SIMULATION -->
+            <div id="th-drawer-run" class="drawer-pane is-active">
+              <div class="lab-band-row">
+                <div class="seg" role="group" aria-label="LED head">
+                  <button class="seg__btn is-active" type="button" data-th-band="uv" aria-pressed="true">UV head</button>
+                  <button class="seg__btn" type="button" data-th-band="nir" aria-pressed="false">NIR head</button>
+                </div>
+                <span id="th-solve-state" class="mono-muted">–</span>
+              </div>
+              <section id="th-kpis" class="lab-kpis"></section>
+              <details class="fold" open>
+                <summary class="fold__head"><span>Time since switch-on</span><span id="th-clock" class="mono-val">t = 0:00</span></summary>
+                <div class="fold__body">
+                  <input id="th-time" class="slider" type="range" min="0" max="3600" step="1" value="0" aria-label="Time since switch-on">
+                  <div class="scale-row"><span>0</span><span>30 min</span><span>60 min</span></div>
+                  <div class="inline-pair heat-transport">
+                    <button id="btn-th-play" class="btn-outline btn-xs" type="button">▶ Play</button>
+                    <button id="btn-th-reset" class="btn-outline btn-xs" type="button" title="Back to switch-on (t = 0)">⟲ t = 0</button>
+                    <div class="seg" role="group" aria-label="Playback speed">
+                      <button class="seg__btn" type="button" data-th-speed="15">×15</button>
+                      <button class="seg__btn is-active" type="button" data-th-speed="60">×60</button>
+                      <button class="seg__btn" type="button" data-th-speed="240">×240</button>
+                    </div>
+                  </div>
+                </div>
+              </details>
+              <details class="fold" open>
+                <summary class="fold__head"><span>LED power</span><span id="th-power-val" class="mono-val">20 W</span></summary>
+                <div class="fold__body">
+                  <input id="th-power" class="slider" type="range" min="0" max="40" step="1" value="20" aria-label="Electrical power per LED head">
+                  <div class="scale-row"><span>0 W</span><span>20 W · 1 T-Light</span><span>40 W</span></div>
+                  <div class="kv-row"><span>Heat into the head</span><strong id="th-heat-val" class="mono-val">–</strong></div>
+                  <div class="ctrl__row">
+                    <label class="ctrl__label" for="th-ambient">Ambient</label>
+                    <div class="num-wrap">
+                      <input id="th-ambient" class="num-input" type="number" min="5" max="50" step="1" value="25">
+                      <span class="num-unit">°C</span>
+                    </div>
+                  </div>
+                </div>
+              </details>
+              <div class="ctrl__row heat-scale-row">
+                <span class="ctrl__label" title="Absolute: ambient to the hottest steady value. Gradient: coolest to hottest point right now, to see the heat spread from the boards into the fins.">Colour scale</span>
+                <div class="seg" role="group" aria-label="Colour scale">
+                  <button class="seg__btn is-active" type="button" data-th-scale="absolute">Absolute</button>
+                  <button class="seg__btn" type="button" data-th-scale="gradient">Gradient</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- HOLDER -->
+            <div id="th-drawer-holder" class="drawer-pane" hidden>
+              <details class="fold" open>
+                <summary class="fold__head"><span>Holder design</span><span class="mono-muted">steady T<sub>j</sub></span></summary>
+                <div class="fold__body">
+                  <div id="th-form-list" class="bar-list" role="listbox" aria-label="Holder design"></div>
+                </div>
+              </details>
+              <details class="fold" open>
+                <summary class="fold__head"><span>Engineering</span><span id="th-spec-sub" class="mono-muted"></span></summary>
+                <div class="fold__body">
+                  <div id="th-spec" class="spec-card"></div>
+                </div>
+              </details>
+            </div>
+
+            <!-- COOLING -->
+            <div id="th-drawer-cooling" class="drawer-pane" hidden>
+              <div class="seg seg--wide seg--three" role="group" aria-label="Cooling">
+                <button class="seg__btn is-active" type="button" data-th-cooling="passive" title="Natural convection and radiation: zero airflow at the belt">Passive</button>
+                <button class="seg__btn" type="button" data-th-cooling="fan" title="2 × 30 mm extraction fans per row, exhaust up and outward">Fans</button>
+                <button class="seg__btn" type="button" data-th-cooling="water" title="Drilled cold plate in the holder, remote radiator and fan far from the flour">Water</button>
+              </div>
+              <p id="th-cool-note" class="hs-note"></p>
+              <div id="th-cool-facts" class="heat-facts"></div>
+              <label class="motion-option"><input type="checkbox" id="th-flow" checked> Animate airflow and coolant</label>
+            </div>
+
+            <!-- MESH -->
+            <div id="th-drawer-mesh" class="drawer-pane" hidden>
+              <div class="seg seg--wide" role="group" aria-label="Mesh resolution">
+                <button class="seg__btn is-active" type="button" data-th-res="standard" title="0.5 mm cells">Standard · 0.5 mm</button>
+                <button class="seg__btn" type="button" data-th-res="fine" title="0.25 mm cells: four times the cells">Fine · 0.25 mm</button>
+              </div>
+              <div id="th-mesh-facts" class="heat-facts"></div>
+              <label class="motion-option"><input type="checkbox" id="th-cells"> Show cells on the section map</label>
+              <p class="hs-note">The cross-section of one head is solved on a square grid: board, thermal pad, holder, fins and coolant channel are rasterised from the same geometry as the 3D model. The 3D colours read the field per pixel at the solver's resolution.</p>
+            </div>
+
+            <!-- COMPARE -->
+            <div id="th-drawer-compare" class="drawer-pane" hidden>
+              <div class="ctrl__row">
+                <span class="ctrl__label">Steady T<sub>j</sub> vs</span>
+                <div class="seg" role="group" aria-label="Chart axis">
+                  <button class="seg__btn is-active" type="button" data-th-axis="area">Surface</button>
+                  <button class="seg__btn" type="button" data-th-axis="mass">Mass</button>
+                  <button class="seg__btn" type="button" data-th-axis="volume">Volume</button>
+                </div>
+              </div>
+              <canvas id="th-scatter" class="hs-scatter" aria-label="Steady junction temperature against holder size"></canvas>
+              <div class="hs-legend"><span class="hs-dot hs-dot--passive"></span>passive <span class="hs-dot hs-dot--fan"></span>fans <span class="hs-dot hs-dot--water"></span>water <span class="hs-dash"></span>85 / 130 °C</div>
+              <div id="th-facts" class="heat-facts"></div>
+            </div>
+
+            <!-- DIMENSIONS -->
+            <div id="th-drawer-dims" class="drawer-pane" hidden>
+              <div id="th-dims" class="dims-panel"></div>
+            </div>
+          </div>
+        </aside>
+
+        <section class="lab-stage-col" aria-label="Thermal 3D viewport">
+          <div class="lab-toolbar">
+            <div class="lab-toolbar__group">
+              <span id="th-toolbar-title" class="mono-muted">Integrated holder · passive</span>
+            </div>
+            <div class="lab-toolbar__group">
+              <button id="btn-th-closeup" class="btn-outline btn-xs is-active" type="button">Close-Up</button>
+              <button id="btn-th-overview" class="btn-outline btn-xs" type="button">Full Rig</button>
+            </div>
+          </div>
+          <div id="thermal-viewport-stage" class="lab-viewport-stage">
+            <section id="th-map-window" class="lab-map-window th-map-window" aria-label="Heat propagation">
+              <header class="map-win__head">
+                <strong>Heat Propagation</strong>
+                <span id="th-map-sub" class="mono-muted"></span>
+                <button id="btn-th-map-min" class="icon-btn" type="button" aria-label="Minimise heat window" title="Minimise">–</button>
+              </header>
+              <div class="map-win__body">
+                <div class="heat-readouts">
+                  <div><span>T<sub>max</sub> holder</span><strong id="th-tmax">–</strong></div>
+                  <div><span>T<sub>j</sub> LED</span><strong id="th-tj">–</strong></div>
+                  <div><span>Steady T<sub>j</sub></span><strong id="th-steady">–</strong></div>
+                </div>
+                <div class="heat-bar-row">
+                  <span id="th-bar-lo" class="mono-muted">25 °C</span>
+                  <span id="th-bar" class="legend-bar heat-bar"></span>
+                  <span id="th-bar-hi" class="mono-muted">80 °C</span>
+                </div>
+                <canvas id="th-section" class="th-section" aria-label="Solved cross-section of the head"></canvas>
+                <canvas id="th-chart" class="heat-chart" aria-label="Temperature against time"></canvas>
+                <div id="th-note" class="heat-note"></div>
+              </div>
+            </section>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- ================================================================
+         WINDOW 4 — SCOPE / VERIFICATION MATRIX
          ================================================================ -->
     <main id="panel-matrix" class="win-panel" role="tabpanel" aria-labelledby="tab-btn-matrix" hidden>
       <div class="scope-shell">
