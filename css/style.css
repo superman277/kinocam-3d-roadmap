@@ -1668,10 +1668,11 @@ button { cursor: pointer; }
 #th-kpis .lab-kpi { border-bottom: 0; }
 .th-map-window .heat-readouts strong { font-size: 12.5px; }
 .th-map-window .heat-readouts div { padding: 4px 6px; }
-.th-map-window .heat-chart { height: 120px; }
+.th-chart-wrap { position: relative; width: 100%; height: 120px; flex: 0 0 auto; min-height: 76px; }
+.th-chart-wrap .heat-chart { position: absolute; inset: 0; width: 100%; height: 100%; }
 .th-map-window .map-win__head .mono-muted { max-width: 58%; }
 .th-map-window .map-win__body { display: flex; flex-direction: column; gap: 7px; }
-.th-section { width: 100%; display: block; border: 1px solid var(--border); border-radius: 3px; background: #0a0b0e; }
+.th-section { width: 100%; flex: 0 0 auto; display: block; border: 1px solid var(--border); border-radius: 3px; background: #0a0b0e; }
 .chip-link { cursor: pointer; font: inherit; color: var(--ink-2); }
 .chip-link:hover { color: var(--ink); border-color: var(--border-hi); }
 
@@ -1889,18 +1890,18 @@ button { cursor: pointer; }
 
 .fw-resizer {
   position: absolute;
-  z-index: 6;
+  z-index: 12;
   touch-action: none;
 }
 .fw-window.is-min .fw-resizer { display: none; }
-.fw-resizer--n  { top: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
-.fw-resizer--s  { bottom: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
-.fw-resizer--e  { right: 0; top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
-.fw-resizer--w  { left: 0; top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
-.fw-resizer--ne { top: 0; right: 0; width: 12px; height: 12px; cursor: nesw-resize; }
-.fw-resizer--nw { top: 0; left: 0; width: 12px; height: 12px; cursor: nwse-resize; }
-.fw-resizer--se { bottom: 0; right: 0; width: 14px; height: 14px; cursor: nwse-resize; }
-.fw-resizer--sw { bottom: 0; left: 0; width: 14px; height: 14px; cursor: nesw-resize; }
+.fw-resizer--n  { top: 0; left: 14px; right: 14px; height: 8px; cursor: ns-resize; }
+.fw-resizer--s  { bottom: 0; left: 14px; right: 14px; height: 8px; cursor: ns-resize; }
+.fw-resizer--e  { right: 0; top: 14px; bottom: 14px; width: 8px; cursor: ew-resize; }
+.fw-resizer--w  { left: 0; top: 14px; bottom: 14px; width: 8px; cursor: ew-resize; }
+.fw-resizer--ne { top: 0; right: 0; width: 15px; height: 15px; cursor: nesw-resize; }
+.fw-resizer--nw { top: 0; left: 0; width: 15px; height: 15px; cursor: nwse-resize; }
+.fw-resizer--se { bottom: 0; right: 0; width: 16px; height: 16px; cursor: nwse-resize; }
+.fw-resizer--sw { bottom: 0; left: 0; width: 16px; height: 16px; cursor: nesw-resize; }
 /* Subtle Leica corner resize ticks on both bottom corners so right- and left-docked windows show affordability */
 .fw-resizer--se::after, .fw-resizer--sw::after {
   content: "";
@@ -1924,8 +1925,11 @@ button { cursor: pointer; }
 .fw-window.is-resizing .fw-resizer--se::after, .fw-window.is-resizing .fw-resizer--sw::after { opacity: 0.95; }
 
 /* Extended windows smoothly grow their internal plots and bodies */
-.th-map-window.is-resized .map-win__body { display: flex; flex-direction: column; }
-.th-map-window.is-resized .heat-chart { flex: 1 1 120px; height: auto; min-height: 110px; }
+.th-map-window.is-resized .map-win__body { display: flex; flex-direction: column; overflow: hidden; }
+.th-map-window.is-resized .th-chart-wrap { flex: 1 1 110px; height: auto; min-height: 76px; }
+.th-map-window.is-resized .heat-readouts,
+.th-map-window.is-resized .heat-bar-row,
+.th-map-window.is-resized .heat-note { flex: 0 0 auto; }
 .lab-map-window.is-resized .map-irr { display: flex; flex-direction: column; height: 100%; }
 .lab-map-window.is-resized .emap-canvas { width: 100%; height: auto; flex: 0 0 auto; }
 .lab-filter-window.is-resized { max-height: none; }

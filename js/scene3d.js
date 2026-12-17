@@ -789,6 +789,36 @@ function fitPose(points, dir, aspect, fov=26, fill=.84) {
 }
 const boxCorners=(min,max)=>Array.from({length:8},(_,k)=>xyz(k&1?max[0]:min[0],k&2?max[1]:min[1],k&4?max[2]:min[2]));
 
+/**
+ * Refocus and shift a camera pose so its subject centers cleanly inside the
+ * unobstructed viewport rectangle (normalized insets left/right/top/bottom).
+ */
+function offsetPoseForSafeRect(pose, aspect, rect) {
+  if (!rect) return pose;
+  const l = clamp(rect.left || 0, 0, .65), r = clamp(rect.right || 0, 0, .65);
+  const t = clamp(rect.top || 0, 0, .60), b = clamp(rect.bottom || 0, 0, .60);
+  const fw = Math.max(.24, 1 - l - r), fh = Math.max(.32, 1 - t - b);
+  if (fw > .98 && fh > .98 && Math.abs(l - r) < .015 && Math.abs(t - b) < .015) return pose;
+  const aim = pose.aim.clone(), position = pose.position.clone();
+  const forward = aim.clone().sub(position);
+  const baseDist = forward.length();
+  if (!(baseDist > 1e-6)) return pose;
+  forward.divideScalar(baseDist);
+  const dist = baseDist / fh;
+  position.copy(aim).addScaledVector(forward, -dist);
+  const cxNdc = l - r, cyNdc = b - t;
+  const halfH = dist * Math.tan(pose.fov * Math.PI / 360);
+  const halfW = halfH * aspect;
+  const right = new T.Vector3().crossVectors(forward, vec(0, 0, 1));
+  if (right.lengthSq() < 1e-6) right.set(0, 1, 0);
+  right.normalize();
+  const up = new T.Vector3().crossVectors(right, forward).normalize();
+  const shift = right.multiplyScalar(-cxNdc * halfW).addScaledVector(up, -cyNdc * halfH);
+  aim.add(shift);
+  position.add(shift);
+  return { aim, position, fov: pose.fov };
+}
+
 let current = null;
 
 /** Last mounted viewport, or use instance.getCameraState() for multiple views. */
@@ -976,10 +1006,16 @@ export async function createScene3D(element,options={}) {
   const holderGhosts=new Map(), holderHidden=new Set(), ghosted=new Map();
   let state=sim.snapshot(),h=state.height_mm,blend=state.phase-1;
   let preset=null,goal=null,frameTime=0,sampleCount=0;
+  let safeRect={left:0,right:0,top:0,bottom:0};
   let cap=1,dpr=1,minimum=1,stable=0;
   // Budget the raster surface independently of the high-DPI measuring layer.
   // Start supersampled and reduce to native resolution under sustained load.
   const adaptive=options.adaptiveResolution!==false;
+  function safeFitAspect() {
+    const fw=Math.max(.24,1-(safeRect.left||0)-(safeRect.right||0));
+    const fh=Math.max(.32,1-(safeRect.top||0)-(safeRect.bottom||0));
+    return camera.aspect*fw/fh;
+  }
   function setPose(pose) {
     controls.target.copy(pose.aim);
     camera.position.copy(pose.position);
@@ -990,7 +1026,8 @@ export async function createScene3D(element,options={}) {
     if(!preset) return;
     const band=lightingMode!=='simple'?labBand:'uv';
     const ledScale=Math.min(1.9,Math.max(1,(customHS[band==='nir'?1:0]?.span||0)/72));
-    goal=viewPose(preset,dims,{...sim.metrics,labBand:band,opticalDetail:lightingMode==='raytraced',ledScale,ledHeight,ledOffset,monitor:scene.getObjectByName('PC_Monitor_Hypercube')},camera.aspect);
+    const raw=viewPose(preset,dims,{...sim.metrics,labBand:band,opticalDetail:lightingMode==='raytraced',ledScale,ledHeight,ledOffset,monitor:scene.getObjectByName('PC_Monitor_Hypercube')},safeFitAspect());
+    goal=offsetPoseForSafeRect(raw,camera.aspect,safeRect);
     if(immediate) { setPose(goal); goal=null; }
   }
   function setPreset(name,immediate=false) {
@@ -1794,8 +1831,24 @@ export async function createScene3D(element,options={}) {
     frameBox(min,max,dir=[1,-.485,.575]){
       preset=null; options.onPreset?.('manual');
       if(cutaway){cutaway=false;applyLightingMode();}
-      goal=fitPose(boxCorners(min,max),dir,camera.aspect,28,.8);
+      goal=offsetPoseForSafeRect(fitPose(boxCorners(min,max),dir,safeFitAspect(),28,.8),camera.aspect,safeRect);
       dirty=true;
+    },
+    /** Set normalized overlay insets so framed presets center & fit inside the unobstructed viewport. */
+    setSafeRect(rect,{animate=true}={}){
+      const next={
+        left:clamp(rect?.left||0,0,.65),
+        right:clamp(rect?.right||0,0,.65),
+        top:clamp(rect?.top||0,0,.60),
+        bottom:clamp(rect?.bottom||0,0,.60),
+      };
+      if(Math.abs(next.left-safeRect.left)<.004 && Math.abs(next.right-safeRect.right)<.004 &&
+         Math.abs(next.top-safeRect.top)<.004 && Math.abs(next.bottom-safeRect.bottom)<.004) return;
+      safeRect=next;
+      if(preset){
+        reframe(!animate);
+        dirty=true;
+      }
     },
     /** World box (mm) of the visible meshes under an object (flow lines excluded). */
     objectBoxMM(obj){

@@ -603,6 +603,7 @@ function switchTab(tabName) {
   if (isStudio) {
     mountViewportInto(dom.viewportStage);
     appState.sceneView?.setLightingMode?.('simple');
+    updateViewportSafeRect({ animate: false, immediate: true });
     if (prevTab === 'optics' || prevTab === 'thermal') {
       appState.sceneView?.setPreset?.('isometric');
       setActiveCamPresetMenu('isometric');
@@ -616,6 +617,7 @@ function switchTab(tabName) {
     mountViewportInto(dom.labViewportStage);
     appState.sceneView?.setLightingMode?.('raytraced');
     ledOpticsCtrl?.onEnterLab?.();
+    updateViewportSafeRect({ animate: false, immediate: true });
     if (prevTab !== 'optics') {
       appState.sceneView?.setPreset?.('led');
       dom.btnLabCloseup?.classList.add('is-active');
@@ -628,6 +630,7 @@ function switchTab(tabName) {
   } else if (isThermal) {
     mountViewportInto(dom.thermalViewportStage);
     appState.sceneView?.setLightingMode?.('thermal');
+    updateViewportSafeRect({ animate: false, immediate: true });
     if (prevTab !== 'thermal') appState.sceneView?.setPreset?.('led');
     thermalCtrl?.onEnter?.();
     requestAnimationFrame(() => {
@@ -640,8 +643,68 @@ function switchTab(tabName) {
 let ledOpticsCtrl = null, thermalCtrl = null, dimsCtrl = null;
 const floatingWindows = [];
 
+function activeStageEl() {
+  if (appState.activeTab === 'optics') return dom.labViewportStage;
+  if (appState.activeTab === 'thermal') return dom.thermalViewportStage;
+  if (appState.activeTab === 'studio') return dom.viewportStage;
+  return null;
+}
+
+/** Measure open, non-minimized floating windows on the active 3D stage to compute unobstructed insets. */
+function computeStageSafeRect(stage = activeStageEl()) {
+  if (!stage) return { left: 0, right: 0, top: 0, bottom: 0 };
+  const sr = stage.getBoundingClientRect();
+  if (sr.width < 120 || sr.height < 120) return { left: 0, right: 0, top: 0, bottom: 0 };
+  let left = 0, right = 0, top = 0, bottom = 0;
+  // Account for the floating left drawer on narrow screens (<= 900 px) when it overlays the stage.
+  const layout = stage.closest('.studio-layout');
+  const drawer = layout && !layout.classList.contains('is-collapsed') ? layout.querySelector('.leica-drawer') : null;
+  if (drawer) {
+    const dr = drawer.getBoundingClientRect();
+    if (dr.width > 20 && dr.right > sr.left + 8 && dr.left < sr.right) {
+      left = Math.max(left, Math.min(0.55, (dr.right - sr.left + 10) / sr.width));
+    }
+  }
+  for (const w of stage.querySelectorAll('.fw-window')) {
+    if (w.hidden || w.classList.contains('is-min')) continue;
+    const r = w.getBoundingClientRect();
+    if (r.width < 40 || r.height < 40) continue;
+    const x0 = r.left - sr.left, x1 = r.right - sr.left;
+    const y0 = r.top - sr.top, y1 = r.bottom - sr.top;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    if (r.width > sr.width * 0.56 && r.height < sr.height * 0.46) {
+      if (cy < sr.height * 0.5) top = Math.max(top, (y1 + 10) / sr.height);
+      else bottom = Math.max(bottom, (sr.height - y0 + 10) / sr.height);
+    } else if (cx >= sr.width * 0.5) {
+      right = Math.max(right, Math.min(0.62, (sr.width - x0 + 10) / sr.width));
+    } else {
+      left = Math.max(left, Math.min(0.62, (x1 + 10) / sr.width));
+    }
+  }
+  if (top + bottom > 0.58) {
+    if (bottom >= top) top = Math.max(0, 0.58 - bottom);
+    else bottom = Math.max(0, 0.58 - top);
+  }
+  return { left, right, top, bottom };
+}
+
+let safeRectRaf = 0;
+function updateViewportSafeRect({ animate = true, immediate = false } = {}) {
+  const apply = () => {
+    safeRectRaf = 0;
+    appState.sceneView?.setSafeRect?.(computeStageSafeRect(), { animate });
+  };
+  if (immediate) {
+    if (safeRectRaf) { cancelAnimationFrame(safeRectRaf); safeRectRaf = 0; }
+    apply();
+  } else if (!safeRectRaf) {
+    safeRectRaf = requestAnimationFrame(apply);
+  }
+}
+
 function syncFloatingWindows() {
   for (const w of floatingWindows) w?.sync?.();
+  updateViewportSafeRect({ animate: true });
 }
 
 function reconcileModeToggles() {
@@ -955,6 +1018,7 @@ function paintSpeed(v) {
 }
 
 function motionView(preset) {
+  updateViewportSafeRect({ animate: false, immediate: true });
   appState.sceneView?.setPreset?.(preset);
   setActiveCamPresetMenu(preset);
 }
@@ -2166,9 +2230,12 @@ function wireControls() {
       if (!menu.contains(e.target)) menu.open = false;
   });
 
-  // Window 2 Lighting Lab Toolbar Buttons
+  // Window 2 Lighting Lab Floating View Pills
   for(const [button,preset] of [[dom.btnLabCloseup,'led'],[dom.btnLabEnd,'labEnd'],[dom.btnLabOverview,'isometric']])
-    button?.addEventListener('click',()=>appState.sceneView?.setPreset?.(preset));
+    button?.addEventListener('click',()=>{
+      updateViewportSafeRect({ animate: false, immediate: true });
+      appState.sceneView?.setPreset?.(preset);
+    });
   dom.btnLabCycles?.addEventListener('click', () => {
     if (appState.rtBackendAvailable) {
       triggerCyclesRender();
@@ -2469,6 +2536,7 @@ function init() {
   updateReadouts(sim.metrics);
 
   const jumpCameraPreset = (presetName) => {
+    updateViewportSafeRect({ animate: false, immediate: true });
     appState.sceneView?.setPreset?.(presetName);
     setActiveCamPresetMenu(presetName);
   };
@@ -2503,6 +2571,7 @@ function init() {
   mountScene3D();
 
   // Wire all four right-side overlay windows to be freely movable, edge-dockable, and resizable
+  const onFloatLayout = () => updateViewportSafeRect({ animate: true });
   floatingWindows.push(
     makeFloatingWindow($('scan-preview'), {
       id: 'scan-preview',
@@ -2511,6 +2580,7 @@ function init() {
       minHeight: 250,
       defaultAnchor: 'bottom-right',
       onResize: () => scan.update(),
+      onLayoutChange: onFloatLayout,
     }),
     makeFloatingWindow($('lab-map-window'), {
       id: 'lab-map-window',
@@ -2519,6 +2589,7 @@ function init() {
       minHeight: 180,
       defaultAnchor: 'bottom-right',
       onResize: () => ledOpticsCtrl?.onWindowResize?.('map'),
+      onLayoutChange: onFloatLayout,
     }),
     makeFloatingWindow($('lab-filter-window'), {
       id: 'lab-filter-window',
@@ -2527,6 +2598,7 @@ function init() {
       minHeight: 230,
       defaultAnchor: 'top-right',
       onResize: () => ledOpticsCtrl?.onWindowResize?.('filter'),
+      onLayoutChange: onFloatLayout,
     }),
     makeFloatingWindow($('th-map-window'), {
       id: 'th-map-window',
@@ -2535,6 +2607,7 @@ function init() {
       minHeight: 245,
       defaultAnchor: 'bottom-right',
       onResize: () => thermalCtrl?.onWindowResize?.(),
+      onLayoutChange: onFloatLayout,
     }),
   );
 

@@ -62,6 +62,7 @@ export function makeFloatingWindow(el, {
   minHeight = 180,
   defaultAnchor = 'bottom-right',
   onResize = null,
+  onLayoutChange = null,
 } = {}) {
   if (!el || !id) return null;
   const stage = el.parentElement;
@@ -94,6 +95,13 @@ export function makeFloatingWindow(el, {
 
   let state = loadStore()[id] || null;
   let rafResize = 0;
+  let interacting = false;
+  let prevHidden = el.hidden;
+  let prevMin = el.classList.contains('is-min');
+
+  function notifyLayout() {
+    onLayoutChange?.(id, el);
+  }
 
   function scheduleResizeCallback() {
     if (!onResize || rafResize) return;
@@ -184,6 +192,7 @@ export function makeFloatingWindow(el, {
     el.style.left = `${left}px`;
     el.style.top = `${top}px`;
     scheduleResizeCallback();
+    notifyLayout();
   }
 
   function updateAnchorsFromBox(left, top, width, height, sw, sh, resized) {
@@ -222,6 +231,7 @@ export function makeFloatingWindow(el, {
     el.style.height = '';
     el.style.maxHeight = '';
     scheduleResizeCallback();
+    notifyLayout();
   }
 
   // Bring clicked window above siblings
@@ -230,7 +240,7 @@ export function makeFloatingWindow(el, {
   // Drag by header bar
   header.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
-    if (e.target.closest('button, select, input, a, label')) return;
+    if (e.target.closest('button, select, input, a, label, .fw-resizer')) return;
     e.preventDefault();
     raiseWindow(el);
 
@@ -240,6 +250,7 @@ export function makeFloatingWindow(el, {
     let moved = false;
     let curLeft = start.left, curTop = start.top;
 
+    interacting = true;
     el.classList.add('is-dragging');
     header.setPointerCapture(e.pointerId);
 
@@ -268,6 +279,7 @@ export function makeFloatingWindow(el, {
     };
 
     const onEnd = (ev) => {
+      interacting = false;
       el.classList.remove('is-dragging');
       try { header.releasePointerCapture(ev.pointerId); } catch {}
       header.removeEventListener('pointermove', onMove);
@@ -288,7 +300,7 @@ export function makeFloatingWindow(el, {
 
   // Double-click header resets back to default docked corner & size
   header.addEventListener('dblclick', (e) => {
-    if (e.target.closest('button, select, input, a, label')) return;
+    if (e.target.closest('button, select, input, a, label, .fw-resizer')) return;
     reset();
   });
 
@@ -306,6 +318,7 @@ export function makeFloatingWindow(el, {
     const startX = e.clientX, startY = e.clientY;
     let curL = start.left, curT = start.top, curW = start.width, curH = start.height;
 
+    interacting = true;
     el.classList.add('is-floated', 'is-resized', 'is-resizing');
     el.style.right = 'auto';
     el.style.bottom = 'auto';
@@ -343,6 +356,7 @@ export function makeFloatingWindow(el, {
     };
 
     const onEnd = (ev) => {
+      interacting = false;
       el.classList.remove('is-resizing');
       try { handle.releasePointerCapture(ev.pointerId); } catch {}
       handle.removeEventListener('pointermove', onMove);
@@ -359,20 +373,28 @@ export function makeFloatingWindow(el, {
     handle.addEventListener('pointercancel', onEnd);
   });
 
-  // Keep docked windows clamped whenever stage resizes or window visibility / minimize changes
+  // Keep docked windows clamped whenever stage resizes or window visibility / minimize toggles
   const ro = new ResizeObserver(() => {
+    if (interacting) return;
     if (state && isVisible()) applyState();
-    else if (isVisible()) scheduleResizeCallback();
+    else if (isVisible()) { scheduleResizeCallback(); notifyLayout(); }
   });
   ro.observe(stage);
 
   const mo = new MutationObserver(() => {
-    if (isVisible()) {
-      requestAnimationFrame(() => {
-        if (state) applyState();
-        else scheduleResizeCallback();
-      });
-    }
+    const nowHidden = el.hidden;
+    const nowMin = el.classList.contains('is-min');
+    if (nowHidden === prevHidden && nowMin === prevMin) return;
+    prevHidden = nowHidden;
+    prevMin = nowMin;
+    if (interacting) return;
+    requestAnimationFrame(() => {
+      if (state && isVisible()) applyState();
+      else {
+        if (isVisible()) scheduleResizeCallback();
+        notifyLayout();
+      }
+    });
   });
   mo.observe(el, { attributes: true, attributeFilter: ['hidden', 'class'] });
 

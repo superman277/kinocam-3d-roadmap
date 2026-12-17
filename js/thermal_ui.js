@@ -268,8 +268,9 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const W = Math.max(160, Math.round(rect.width));
     const resized = dom.mapWin?.classList.contains('is-resized');
-    const maxSecH = resized ? Math.max(150, Math.round((dom.mapWin.clientHeight - 115) * 0.48)) : 150;
-    const H = Math.round(Math.min(W * nz / cols, maxSecH));
+    const bodyAvail = resized && dom.mapWin ? Math.max(140, dom.mapWin.clientHeight - 135) : 300;
+    const maxSecH = resized ? Math.max(76, Math.min(360, Math.round(bodyAvail * 0.46))) : 150;
+    const H = Math.max(68, Math.round(Math.min(W * nz / cols, maxSecH)));
     c.style.height = H + 'px';
     if (c.width !== W * dpr || c.height !== H * dpr) { c.width = W * dpr; c.height = H * dpr; }
     const ctx = c.getContext('2d');
@@ -313,9 +314,10 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
   function drawChart(run, t, lo) {
     const c = dom.chart;
     if (!c) return;
-    const rect = c.getBoundingClientRect();
+    const box = c.parentElement?.classList.contains('th-chart-wrap') ? c.parentElement : c;
+    const rect = box.getBoundingClientRect();
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const W = Math.max(160, Math.round(rect.width)), H = Math.max(80, Math.round(rect.height));
+    const W = Math.max(160, Math.round(rect.width)), H = Math.max(72, Math.round(rect.height));
     if (c.width !== W * dpr || c.height !== H * dpr) { c.width = W * dpr; c.height = H * dpr; }
     const ctx = c.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
