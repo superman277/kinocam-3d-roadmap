@@ -14,7 +14,8 @@
  */
 import * as T from 'three';
 
-const W = 1024, H = 626;                       // screen canvas (monitor aspect ~1.64)
+const W = 1024, H = 626;                       // logical screen layout (monitor aspect ~1.64)
+const SCALE = 1.6;                             // 600 * 1.6 = 960 device px -> exact 1:1 sensor pixel mapping across X
 const MAX_LINES = 1600;
 const MM = .001;
 
@@ -51,11 +52,11 @@ function flourShade(x, u, out) {
 
 export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
   const canvas = document.createElement('canvas');
-  canvas.width = W; canvas.height = H;
+  canvas.width = Math.round(W * SCALE); canvas.height = Math.round(H * SCALE);
   const ctx = canvas.getContext('2d');
   const texture = new T.CanvasTexture(canvas);
   texture.colorSpace = T.SRGBColorSpace;
-  texture.anisotropy = 4;
+  texture.anisotropy = 8;
   const off = document.createElement('canvas'), octx = off.getContext('2d');
   const offN = document.createElement('canvas'), octxN = offN.getContext('2d');
   let view = null, mesh = null, belt = null, pcInfo = null, spacing = 160;
@@ -83,17 +84,32 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
 
   function sampleLine(m, travel, yStation, nir) {
     const N = getSpatialPx(), fov = m.fov_x_mm, dx = fov / N;
-    // Independent rectangular apertures for the slit and shutter travel.
-    const q = 1 / Math.sqrt(12), slit = m.dy_slit_mm * q, motion = m.dy_mm * q;
+    const halfBelt = m.belt_width_mm / 2;
     const target = getTarget();
     const row = new Uint8ClampedArray(N * 4);
     const u0 = belt ? belt.beltCoord(yStation, travel) : yStation - travel;
+    if (target?.sampleBox) {
+      for (let i = 0; i < N; i++) {
+        const x = -fov / 2 + (i + .5) * dx;
+        if (Math.abs(x) > halfBelt) { row[4 * i + 3] = 255; continue; }
+        target.sampleBox(x, u0, dx, m.dy_slit_mm, m.dy_mm, tmp);
+        let r = tmp[0], g = tmp[1], b = tmp[2];
+        if (nir) {
+          const v = Math.min(1, .25 * r + .3 * g + .15 * b + .35 * Math.max(r, g, b));
+          r = g = b = v;
+        }
+        row[4 * i] = 255 * r; row[4 * i + 1] = 255 * g; row[4 * i + 2] = 255 * b; row[4 * i + 3] = 255;
+      }
+      return row;
+    }
+    // Independent rectangular apertures for the slit and shutter travel (procedural flour).
+    const q = 1 / Math.sqrt(12), slit = m.dy_slit_mm * q, motion = m.dy_mm * q;
     for (let i = 0; i < N; i++) {
       let r = 0, g = 0, b = 0;
       for (let sx = -1; sx <= 1; sx += 2) for (let k = 0; k < 4; k++) {
         const x = -fov / 2 + (i + .5 + sx * q) * dx;
         const u = u0 + (k & 1 ? slit : -slit) + (k & 2 ? motion : -motion);
-        if (Math.abs(x) > m.belt_width_mm / 2) continue;
+        if (Math.abs(x) > halfBelt) continue;
         if (target) target.sample(x, u, tmp); else flourShade(x, u, tmp);
         r += tmp[0]; g += tmp[1]; b += tmp[2];
       }
@@ -111,6 +127,21 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
       row[4 * i] = 255 * r; row[4 * i + 1] = 255 * g; row[4 * i + 2] = 255 * b; row[4 * i + 3] = 255;
     }
     return row;
+  }
+
+  /** Pre-fill visible VIS & NIR strips immediately on target/parameter reset so paused screens are never blank. */
+  function prefill(s) {
+    if (!s || !s.fov_x_mm || !(s.step_mm > 0)) return;
+    const lineH = Math.max(.25, s.step_mm * 600 / s.fov_x_mm);
+    const count = Math.min(360, MAX_LINES, Math.max(1, Math.ceil(420 / lineH) + 2));
+    const latest = s.slices?.length ? (s.slices[s.slices.length - 1].lead_mm + s.slices[s.slices.length - 1].trail_mm) / 2 : (s.belt_mm || 0);
+    lines = []; nirLines = []; lineN = getSpatialPx();
+    for (let k = 0; k < count; k++) {
+      const tr = latest - k * s.step_mm;
+      lines.push(sampleLine(s, tr, 0, false));
+      nirLines.push(sampleLine(s, tr, spacing, true));
+    }
+    lastFrame = s.frame_index ?? -1;
   }
 
   /** Called with every simulation frame (physics snapshot). */
@@ -142,8 +173,10 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
 
   function draw(s) {
     if (!s) return;
+    if (!lines.length && view && mesh) prefill(s);
     const N = getSpatialPx(), fov = s.fov_x_mm, req = pcInfo ? pcRequirements(s, pcInfo, N) : null;
     const target = getTarget();
+    ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
     ctx.fillStyle = '#0b0d12'; ctx.fillRect(0, 0, W, H);
     // Header
     ctx.fillStyle = '#121620'; ctx.fillRect(0, 0, W, 42);
@@ -154,14 +187,14 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
     ctx.fillStyle = '#9aa3b2'; ctx.font = '500 13px "Consolas", monospace';
     ctx.fillText(`SIMULATED  ${req ? req.fps.toFixed(0) : '–'} fps`, W - 144, 21);
     ctx.fillText(target ? 'TARGET · ' + target.id.toUpperCase() : 'FLOUR', 400, 21);
-    // VIS push-broom image with the true pixel grid, newest line on top.
+    // VIS push-broom image with exact 1:1 sensor pixel mapping across X (600 * 1.6 = 960 px), newest line on top.
     const px0 = 16, py0 = 66, pw = 600, ph = 420;
-    const scale = pw / N;                               // screen px per sensor px across
-    const lineH = Math.max(.25, s.step_mm * pw / fov);  // screen px per line (physical aspect)
+    const lineH = Math.max(.25, s.step_mm * pw / fov);  // logical px per line (physical aspect)
     const count = Math.min(lines.length, Math.ceil(ph / lineH));
     blit(off, octx, lines, N, count);
     ctx.fillStyle = '#000'; ctx.fillRect(px0, py0, pw, ph);
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = lineH * SCALE < 1 || pw * SCALE < N - 0.5;
+    ctx.imageSmoothingQuality = 'high';
     const rows = Math.min(count, ph / lineH);
     if (rows > 0) ctx.drawImage(off, 0, 0, N, rows, px0, py0, pw, rows * lineH);
     ctx.imageSmoothingEnabled = true;
@@ -182,7 +215,8 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
     const nh = 120, nCount = Math.min(nirLines.length, Math.ceil(nh / (lineH * rw / pw)));
     blit(offN, octxN, nirLines, N, nCount);
     ctx.fillStyle = '#000'; ctx.fillRect(rx, py0, rw, nh);
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     const nirH = lineH * rw / pw, nRows = Math.min(nCount, nh / nirH);
     if (nRows > 0) ctx.drawImage(offN, 0, 0, N, nRows, rx, py0, rw, nRows * nirH);
     ctx.imageSmoothingEnabled = true;
@@ -259,7 +293,12 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
 
   return {
     texture, attach, onFrame,
-    reset() { lines = []; nirLines = []; lastFrame = (getMetrics()?.frame_index ?? 0) - 1; lastDraw = 0; },
+    reset() {
+      const s = getMetrics();
+      lines = []; nirLines = []; lastDraw = 0;
+      if (view && mesh && s) { prefill(s); draw(s); }
+      else lastFrame = (s?.frame_index ?? 0) - 1;
+    },
     redraw() { draw(getMetrics()); },
   };
 }

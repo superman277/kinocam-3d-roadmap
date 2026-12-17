@@ -663,6 +663,7 @@ function setTarget(id) {
     view.setFlourPV?.(id === 'flour' ? targetState.flourPv : 0);
     view.setBeltTarget?.(t ? t.canvas : null, t?.sizeMM);
   }
+  if (id !== 'flour' && $('scan-target')?.querySelector(`[value="${id}"]`)) $('scan-target').value = id;
   pcScreen.reset();
   updateResolutionReadouts();
   scan.update();

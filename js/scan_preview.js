@@ -41,13 +41,18 @@ export function createScanPreview(library, getMetrics) {
     channel.hidden=m.phase!==2;
     const single=m.phase===2 && channel.value==='single';
     const pitch=m.step_mm*(single?4:1), dx=fov/w, scale=card.pxPerMm;
-    const center=({star:28,bars:56,colors:50,image:48}[choice.value]??50);
+    const halfTileX=card.sizeMM[0]/2, center=card.sizeMM[1]/2;
     const a=m.dy_slit_mm*scale/2, b=Math.max(.0001,m.dy_mm*scale/2);
     const half=m.belt_width_mm/2, gap=pitch-m.dy_eff_mm;
-    const columns=Int32Array.from({length:w},(_,i)=>{
-      const x=(i+.5)*dx-fov/2;
-      return Math.abs(x)>half ? -1 : Math.min(card.canvas.width-1,Math.floor((x+25)*scale));
-    });
+    const cw=card.canvas.width;
+    // Exact horizontal pixel span [x0, x1] in card texels for each across-belt sensor pixel.
+    const colX0=new Float32Array(w), colX1=new Float32Array(w);
+    for(let i=0;i<w;i++){
+      const xc=(i+.5)*dx-fov/2;
+      if(Math.abs(xc)>half){ colX0[i]=-1; continue; }
+      colX0[i]=Math.max(0,Math.min(cw,(xc-dx/2+halfTileX)*scale));
+      colX1[i]=Math.max(colX0[i]+1e-4,Math.min(cw,(xc+dx/2+halfTileX)*scale));
+    }
     let last=NaN;
     for(let j=0;j<h;j++) {
       const offset=(j+.5-h/2)*dx, line=Math.round(offset/pitch), y=line*pitch;
@@ -55,12 +60,26 @@ export function createScanPreview(library, getMetrics) {
       const key=miss?Infinity:line, row=j*w*4;
       if(key===last){img.data.copyWithin(row,row-4*w,row);continue;}
       last=key;
+      const yc=(center+y)*scale;
       for(let x=0,i=row;x<w;x++,i+=4){
-        const column=columns[x];
-        if(column<0 || miss) {
-          img.data[i]=column<0?22:142;img.data[i+1]=28;img.data[i+2]=36;
+        const x0=colX0[x];
+        if(x0<0 || miss) {
+          img.data[i]=x0<0?22:142;img.data[i+1]=28;img.data[i+2]=36;
         } else {
-          const v=sample(column,(center+y)*scale,a,b);
+          const x1=colX1[x];
+          const c0=Math.max(0,Math.min(cw-1,Math.floor(x0)));
+          const c1=Math.max(c0,Math.min(cw-1,Math.floor(x1-1e-6)));
+          let v;
+          if(c0===c1){
+            v=sample(c0,yc,a,b);
+          } else {
+            let acc=0, ws=0;
+            for(let c=c0;c<=c1;c++){
+              const wt=Math.min(c+1,x1)-Math.max(c,x0);
+              if(wt>0){ acc+=wt*sample(c,yc,a,b); ws+=wt; }
+            }
+            v=ws>0?acc/ws:sample(c0,yc,a,b);
+          }
           img.data[i]=img.data[i+1]=img.data[i+2]=v;
         }
         img.data[i+3]=255;
