@@ -35,7 +35,7 @@
   "t_light": {
     "reference": "GoyaLab T-Light (Electrical LED Driver)",
     "depth_x_mm": 60, "width_y_mm": 80, "height_mm": 40,
-    "max_power_w": 20, "drive_w": 18, "units_per_bar": 1, "units_per_head": [2, 2],
+    "channels": 2, "channel_drive_w": 18, "channel_max_w": 20, "max_power_w": 40, "drive_w": 36, "units_per_bar": 1, "units_per_head": [2, 2],
     "pitch_x_mm": 94, "clearance_from_inlet_mm": 128, "center_x_mm": -142
   },
   "t_link": {"depth_x_mm": 74, "width_y_mm": 84, "height_mm": 32},

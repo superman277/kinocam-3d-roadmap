@@ -113,8 +113,9 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     const drive = current == null ? LEDS_PER_HEAD + ' LEDs' : Math.round(1000*current) + ' mA/LED';
     const setback = getPreset()?.pcb_setback_mm || 0;
     const mount = setback > 0 ? '<span>PCB setback</span><strong>' + setback.toFixed(2) + ' mm</strong>' : '';
-    const warning = extrapolated ? '<em>Below 200 mA per LED · extrapolated</em>' : '';
-    $('study-led-summary').innerHTML = `<span>2 × ${LEDS_PER_BAR} LEDs</span><strong>${P_el_W/2} W per bar</strong><span>${led.peak} nm · ${led.fwhm} nm FWHM</span><strong>${led.beam}° · ${led.height.toFixed(2)} mm</strong>
+    const warning = !extrapolated ? '' : led.vf ? '<em>Below 200 mA per LED · extrapolated</em>'
+      : '<em>Beyond the 1.5 W per LED efficiency fit · extrapolated</em>';
+    $('study-led-summary').innerHTML = `<span>2 × ${LEDS_PER_BAR} LEDs</span><strong>${P_el_W/2} W per bar · 2 × ${P_el_W/4} W</strong><span>${led.peak} nm · ${led.fwhm} nm FWHM</span><strong>${led.beam}° · ${led.height.toFixed(2)} mm</strong>
       <span>${drive} · ${led.vf ? '25 °C solder' : 'reference'}</span><strong>${uv_flux_W.toFixed(2)} W UV</strong>` + mount + warning;
     const simpleNote = $('study-led-simple-note');
     if (simpleNote) {
@@ -328,13 +329,18 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     const v = field?.values ?? smoothField(decodeEmap(e), nx, ny, 1.35);
 
     // Horizontal = along the line (KinoCam X, 64 mm); vertical = across the
-    // line, cropped to +-12 mm (the trace keeps +-24 mm), stretched x2.
-    const ACROSS = 12;
+    // line, +-12 mm by default. A resized (taller) window shows more of the
+    // belt across the line at the same mm scale, up to the traced +-24 mm.
+    const W = 640, cssW = canvas.clientWidth, cssH = canvas.clientHeight;
+    const fill = dom.mapWin?.classList.contains('is-resized') && cssW > 40 && cssH > 40;
+    const H = fill ? Math.round(Math.max(120, Math.min(1280, W * cssH / cssW))) : 240;
+    const ACROSS = Math.min(24, Math.max(6, 12 * H / 240));
     const r0 = Math.max(0, Math.floor((-ACROSS - e.x0) / (e.x1 - e.x0) * nx));
     const r1 = Math.min(nx, Math.ceil((ACROSS - e.x0) / (e.x1 - e.x0) * nx));
     const rows = r1 - r0, xa = e.x0 + r0 * (e.x1 - e.x0) / nx, xb = e.x0 + r1 * (e.x1 - e.x0) / nx;
-    const W = 640, H = 240;
     canvas.width = W * 2; canvas.height = H * 2;
+    const axis = dom.mapWin?.querySelector('.axis-row span:nth-child(2)');
+    if (axis) axis.textContent = `along the line (X) · ±${Math.round(ACROSS)} mm across`;
     const ctx = canvas.getContext('2d');
     ctx.scale(2, 2);
 
@@ -364,7 +370,7 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
         const gx = ((xm - e.y0) / (e.y1 - e.y0)) * W;
         ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
       }
-      for (const ym of [-8, -4, 0, 4, 8]) {
+      for (let ym = 4 - 4 * Math.ceil(ACROSS / 4); ym < ACROSS; ym += 4) {
         const gy = ((xb - ym) / (xb - xa)) * H;
         ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
       }
@@ -627,9 +633,14 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
       dom.filterScaleBtn.classList.toggle('is-active', isLog);
     }
 
+    // Logical 760 x 310 drawing; the buffer follows the on-screen size (sharp
+    // when the window is enlarged). Hover maps on the logical width.
     const W = 760, H = 310;
-    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+    const k = Math.min(3, Math.max(1, (canvas.clientWidth || W) * (window.devicePixelRatio || 1) / W));
+    const bw = Math.round(W * k), bh = Math.round(H * k);
+    if (canvas.width !== bw || canvas.height !== bh) { canvas.width = bw; canvas.height = bh; }
     const ctx = canvas.getContext('2d');
+    ctx.setTransform(k, 0, 0, k, 0, 0);
     const padL = 62, padR = 18, padT = 18, padB = 38;
     const pw = W - padL - padR, ph = H - padT - padB;
 
@@ -845,7 +856,7 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     if ($('lab-plane')) {
       $('lab-plane').textContent = `Clearance ${g.clearance_mm.toFixed(2)} mm` +
         (g.mount_lift_mm > .01 ? ` · +${g.mount_lift_mm.toFixed(1)} mm lift` : '') +
-        ` · 2 × ${(getChoice()?.P_el_W ?? HEAD_W)/2} W`;
+        ` · 2 bars × ${(getChoice()?.P_el_W ?? HEAD_W)/2} W`;
     }
     if (dom.studyBeltBadge) dom.studyBeltBadge.textContent = `Belt ${beltMm} × 4 mm`;
     if (dom.studyTitle) dom.studyTitle.textContent = preset.label || preset.short;

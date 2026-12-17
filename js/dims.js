@@ -175,7 +175,7 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
       if (fin) {
         s.push({name: (fin.type === 'pin' ? 'Pin' : 'Fin') + ' height', tag: 'Fins', value: fin.h, a: W([env.x[0], e.yOut, e.zTop]), b: W([env.x[0], e.yOut, e.zTip]), dir: [-1, 0, 0], off: 8, color: COLORS[1]});
         if (fin.type === 'xcut') s.push({name: 'Fin pitch (' + fin.n + ' × ' + fin.t + ' mm plates)', tag: 'Pitch', value: fin.pitch,
-          a: W([-HOLDER.L / 2 + fin.pitch * .5, e.yOut, e.zTip]), b: W([-HOLDER.L / 2 + fin.pitch * 1.5, e.yOut, e.zTip]), dir: [0, 0, 1], off: 5, color: COLORS[1]});
+          a: W([-(form.L || HOLDER.L) / 2 + fin.pitch * .5, e.yOut, e.zTip]), b: W([-(form.L || HOLDER.L) / 2 + fin.pitch * 1.5, e.yOut, e.zTip]), dir: [0, 0, 1], off: 5, color: COLORS[1]});
       }
       g.push({id: 'features', name: 'Slot, base & fins', view: [1, -.15, .35], dims: s});
     }

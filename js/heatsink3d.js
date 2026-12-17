@@ -246,7 +246,7 @@ function makeMaterials(sinkMaterial) {
 /* ------------------------------------------------------------------ */
 function buildMono(form, tm, mats, cooling) {
   const sec = holderSection(form, tm), e = sec.extent, fin = sec.fin;
-  const L = HOLDER.L, E = HOLDER.END;
+  const L = form.L || HOLDER.L, E = HOLDER.END;
   const group = new T.Group();
   group.name = 'Custom_Holder_' + form.id;
   const body = [];
@@ -312,7 +312,7 @@ function buildMono(form, tm, mats, cooling) {
 }
 
 function addMonoFans(out, sec, mats) {
-  const e = sec.extent, L = HOLDER.L, y0 = e.ySlot + HOLDER.WALL, y1 = e.yOut;
+  const e = sec.extent, L = sec.form.L || HOLDER.L, y0 = e.ySlot + HOLDER.WALL, y1 = e.yOut;
   const zPlate = e.zTip + FAN.gap_mm, yc = (y0 + y1) / 2, tilt = FAN.tilt_deg * Math.PI / 180;
   const hood = [];
   for (const s of [-1, 1]) {
@@ -372,7 +372,7 @@ function addMonoFans(out, sec, mats) {
  * louvres turn the exhaust 35 deg upward, away from the flour.
  */
 function addSideFans(out, sec, mats) {
-  const e = sec.extent, L = HOLDER.L, h = sec.fin.h, zc = e.zTop + h / 2, y0 = e.ySlot + HOLDER.WALL;
+  const e = sec.extent, L = sec.form.L || HOLDER.L, h = sec.fin.h, zc = e.zTop + h / 2, y0 = e.ySlot + HOLDER.WALL;
   const slats = [], lines = [];
   const up = 35 * Math.PI / 180;
   for (const s of [-1, 1]) for (const x of [-L / 4, L / 4]) {
@@ -409,7 +409,7 @@ function addSideFans(out, sec, mats) {
 }
 
 function addWater(out, sec, mats) {
-  const c = sec.channel, L = HOLDER.L, E = HOLDER.END;
+  const c = sec.channel, L = sec.form.L || HOLDER.L, E = HOLDER.END;
   const parts = [], collets = [];
   // Rear push-in fittings (in on row A, out on row B), front U-bend between halves.
   for (const s of [-1, 1]) {

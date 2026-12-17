@@ -540,9 +540,10 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
     dom.power.value = String(state.powerW);
     dom.power.style.setProperty('--fill', (100 * state.powerW / MAX_HEAD_W) + '%');
     dom.powerVal.textContent = `${state.powerW} W`;
-    $('th-driver-val').textContent = '2 × ' + state.powerW / 2 + ' W';
+    // One T-Light per bar, 2 channels each: per bar = power / 2, per channel = power / 4.
+    $('th-driver-val').textContent = `${state.powerW / 2} W · 2 × ${state.powerW / 4} W`;
     $('th-led-w').textContent = (state.powerW / LEDS_PER_HEAD).toFixed(2) + ' W';
-    dom.power.setAttribute('aria-valuetext', state.powerW+' watts per head, '+state.powerW/2+' watts per bar');
+    dom.power.setAttribute('aria-valuetext', state.powerW+' watts per head, '+state.powerW/2+' watts per bar, '+state.powerW/4+' watts per T-Light channel');
     dom.heatVal.textContent = headHeatW().toFixed(2) + ' W';
     $('th-uv-flux').textContent = (state.powerW - headHeatW()).toFixed(2) + ' W';
     updateToolbar();

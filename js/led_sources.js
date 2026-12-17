@@ -6,9 +6,16 @@
  */
 export const LEDS_PER_BAR = 12;
 export const LEDS_PER_HEAD = LEDS_PER_BAR * 2;
-export const DRIVE_W = 18;
-export const HEAD_W = DRIVE_W * 2;
-export const MAX_HEAD_W = 2 * 20;
+// One GoyaLab T-Light per 12-LED bar. A T-Light has 2 output channels of
+// 18 W nominal (20 W maximum each), so one bar takes 2 x 18 = 36 W.
+export const T_LIGHT_CHANNELS = 2;
+export const CHANNEL_W = 18;
+export const CHANNEL_MAX_W = 20;
+export const DRIVE_W = T_LIGHT_CHANNELS * CHANNEL_W;            // W per T-Light = per bar
+export const HEAD_W = DRIVE_W * 2;                              // 2 bars per head
+export const MAX_HEAD_W = 2 * T_LIGHT_CHANNELS * CHANNEL_MAX_W;
+// The Nichia efficiency fit covers up to 40 W on a 26-emitter head (1.54 W per package).
+const NICHIA_FIT_W_PER_LED = 40 / 26;
 
 export const UV_SOURCES = Object.freeze({
   nichia_20w: {model:'NVSU233B', vendor:'Nichia', shape:'Flat', height:1.23, peak:365, fwhm:9,
@@ -39,7 +46,8 @@ export function uvPoint(id, powerW, solderC = 25) {
   const W = Math.max(0, Number(powerW) || 0);
   if (!led.vf) {
     const opticalW = W * wallPlugEfficiency(W);
-    return {opticalW, heatW:W-opticalW};
+    // Beyond the fitted range the efficiency is a linear extrapolation: flag it.
+    return {opticalW, heatW:W-opticalW, extrapolated: W / LEDS_PER_HEAD > NICHIA_FIT_W_PER_LED * 1.02};
   }
   // Constant electrical input. Below the plotted 200 mA point, use linear
   // flux and the first Vf, and flag the extrapolation in the viewer.

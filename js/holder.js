@@ -69,7 +69,18 @@ export const FORMS = Object.freeze([
     id: 'mono_large', short: 'Integrated large', label: 'Integrated holder · large cross-cut (zero airflow)', kind: 'mono',
     zTop: 36, yOut: 36, fin: {type: 'xcut', t: 1.6, n: 11, h: 40}, cooling: ['passive', 'fan'],
     process: 'Extruded 6063 profile, cross-cut, CNC, black anodised',
-    note: 'Sized for 40 W per head without any air moved near the flour.',
+    note: 'The largest passive holder (no air moved near the flour). Check the junction at the full 72 W nominal (2 T-Lights × 2 × 18 W per head): fans or water may be needed.',
+  },
+  {
+    // Sized with the 2D solver for the full nominal drive (72 W per head,
+    // 2 bars x 1 T-Light x 2 x 18 W) with zero forced air: steady Tj about
+    // 81 °C Nichia, 77 °C CUN66A1G, 85 °C CUN6GF1A at 25 °C ambient.
+    // Fin gap 6.9 mm (natural-convection optimum for 100 mm tall plates);
+    // 80 mm long (11 mm past each end of the 58.2 mm board).
+    id: 'mono_xl', short: 'Integrated XL passive', label: 'Integrated holder · XL passive cross-cut (72 W, zero airflow)', kind: 'mono',
+    zTop: 36, yOut: 65, L: 80, fin: {type: 'xcut', t: 2, n: 9, h: 100}, cooling: ['passive'],
+    process: 'Extruded or bonded 6063 fin stack on a CNC 6061 base, cross-cut, black anodised',
+    note: 'Sized for the full 72 W per head with no fan: junction below 90 °C at 25 °C ambient for all three UV LEDs (about 1.1 kg per head, 88 × 130 mm, fins to 136 mm above the flour). Only 30 mm stays between the two heads at the 160 mm pitch, and the warm plume rises towards the camera above the fin tips.',
   },
   {
     id: 'mono_pins', short: 'Integrated pins', label: 'Integrated holder · round pin fins', kind: 'mono',

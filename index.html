@@ -314,13 +314,13 @@
                 <div class="fold__body">
                   <div class="kv-row">
                     <span>LED drivers</span>
-                    <strong class="mono-val">4 × 20 W max</strong>
+                    <strong class="mono-val">4 T-Lights · 2 × 20 W max each</strong>
                   </div>
                   <div class="kv-row">
                     <span>LED bars</span><strong class="mono-val">4 × 12 LEDs</strong>
                   </div>
                   <div class="kv-row">
-                    <span>Nominal drive</span><strong class="mono-val">18 W per bar</strong>
+                    <span>Nominal drive</span><strong class="mono-val">36 W per bar (1 T-Light, 2 × 18 W)</strong>
                   </div>
                   <button id="btn-open-study" class="btn-outline btn-block" type="button">
                     Open Ray-Traced Lighting Lab →
@@ -1019,12 +1019,12 @@
                 </div>
               </details>
               <details class="fold" open>
-                <summary class="fold__head"><span>Power per head</span><span id="th-power-val" class="mono-val">36 W</span></summary>
+                <summary class="fold__head"><span>Power per head</span><span id="th-power-val" class="mono-val">72 W</span></summary>
                 <div class="fold__body">
-                  <input id="th-power" class="slider" type="range" min="0" max="40" step="1" value="36" aria-label="Electrical power per LED head">
-                  <div class="scale-row"><span>0 W</span><span>2 T-Lights per head</span><span>40 W</span></div>
-                  <div class="kv-row"><span>12 LEDs per bar</span><strong id="th-driver-val" class="mono-val">2 × 18 W</strong></div>
-                  <div class="kv-row adv-only"><span>Electrical per LED</span><strong id="th-led-w" class="mono-val">1.50 W</strong></div>
+                  <input id="th-power" class="slider" type="range" min="0" max="80" step="1" value="72" aria-label="Electrical power per LED head">
+                  <div class="scale-row"><span>0 W</span><span>2 T-Lights per head</span><span>80 W</span></div>
+                  <div class="kv-row" title="One T-Light per 12-LED bar; each T-Light has 2 channels of 18 W nominal, 20 W maximum"><span>Per bar (1 T-Light, 2 channels)</span><strong id="th-driver-val" class="mono-val">36 W · 2 × 18 W</strong></div>
+                  <div class="kv-row adv-only"><span>Electrical per LED</span><strong id="th-led-w" class="mono-val">3.00 W</strong></div>
                   <div class="kv-row adv-only"><span>Heat into the head</span><strong id="th-heat-val" class="mono-val">–</strong></div>
                   <div class="kv-row adv-only"><span>Emitted light now</span><strong id="th-uv-flux" class="mono-val">–</strong></div>
                   <div class="ctrl__row adv-only">
