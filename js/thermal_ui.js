@@ -8,7 +8,8 @@
  * optic chosen in the Lighting Lab (its thermal_model and lift) through
  * getOpticsPreset(). Every number is an estimate from a 2D model.
  */
-import {buildThermalModel, steadyThermal, simulateThermalAsync, wallPlugEfficiency, turbo, thermalRange, NICHIA, RESOLUTIONS} from './thermal.js';
+import {buildThermalModel, steadyThermal, simulateThermalAsync, turbo, thermalRange, RESOLUTIONS} from './thermal.js';
+import {uvPoint, sourceFor} from './led_sources.js';
 import {FORMS, formById, FAN, WATER} from './holder.js';
 import {attachThermalView} from './thermal_view.js';
 
@@ -17,12 +18,10 @@ const COOL_LABEL = {passive: 'passive', fan: 'fans', water: 'water'};
 const COOL_COLOR = {passive: '#c9ccd6', fan: '#8fe3ff', water: '#5aa9ff'};
 const escHtml = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const fmtClock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-const tjClass = v => v >= NICHIA.tj_max ? 'is-bad' : v >= NICHIA.tj_rated ? 'is-warn' : 'is-ok';
-const tjColor = v => v >= NICHIA.tj_max ? '#ef4444' : v >= NICHIA.tj_rated ? '#f59e0b' : '#34d399';
 const turboCss = t => { const [r, g, b] = turbo(t); return `rgb(${Math.round(255 * r)},${Math.round(255 * g)},${Math.round(255 * b)})`; };
 const heatGradient = 'linear-gradient(90deg,' + Array.from({length: 41}, (_, i) => turboCss(i / 40)).join(',') + ')';
 
-export function createThermalController({getSceneView, getOpticsPreset, jumpCameraPreset, onDesignChange, onPowerChange}) {
+export function createThermalController({getSceneView, getOpticsPreset, getUvSource, jumpCameraPreset, onDesignChange, onPowerChange}) {
   const $ = id => document.getElementById(id);
   const state = {
     band: 'uv', powerW: 20, ambientC: 25, cooling: 'passive', form: 'mono_xcut', res: 'standard',
@@ -46,19 +45,26 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
 
   /* ---------------- context ---------------- */
   const optics = () => getOpticsPreset?.() || null;
-  const tmOf = () => optics()?.thermal_model || null;
+  const tmOf = (band = state.band) => {
+    const p = optics();
+    return (band === 'nir' && p?.nir_thermal_model) || p?.thermal_model || null;
+  };
   const liftOf = () => optics()?.geometry?.mount_lift_mm ?? 0;
   const form = () => formById(state.form);
   const channel = () => state.band === 'nir' ? 'NIR' : 'UV';
+  const sourceId = (band = state.band) => band === 'uv' ? getUvSource?.() : null;
+  const limits = () => sourceFor(sourceId());
+  const tjClass = v => v >= limits().tj_max ? 'is-bad' : v >= limits().tj_rated ? 'is-warn' : 'is-ok';
+  const tjColor = v => v >= limits().tj_max ? '#ef4444' : v >= limits().tj_rated ? '#f59e0b' : '#34d399';
   function headHeatW(p = state.powerW, band = state.band) {
-    return band === 'nir' ? p * (1 - .42) : p * (1 - wallPlugEfficiency(p));
+    return band === 'nir' ? p * .58 : uvPoint(sourceId(band), p).heatW;
   }
 
   /** Fit the design to both heads (visible in every tab). */
   function applyDesign() {
-    const view = getSceneView?.(), tm = tmOf();
+    const view = getSceneView?.(), tm = tmOf('uv');
     if (!view?.setHeatsinkDesign || !tm) return false;
-    view.setHeatsinkDesign({form: form(), tm, cooling: state.cooling, liftMm: liftOf()});
+    view.setHeatsinkDesign({form: form(), tm, nirTm:tmOf('nir'), cooling: state.cooling, liftMm: liftOf()});
     setFlowVisible(state.flow);
     onDesignChange?.({form: form(), cooling: state.cooling});
     return true;
@@ -94,7 +100,7 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
   function ensureModel() {
     const tm = tmOf();
     if (!tm) return null;
-    const key = [optics()?.id, state.form, state.res].join('|');
+    const key = [optics()?.id, sourceId(), state.form, state.res].join('|');
     if (state.modelKey !== key) {
       state.model = buildThermalModel(tm, form(), {res: RESOLUTIONS[state.res]});
       state.modelKey = key;
@@ -112,7 +118,7 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     } catch (err) { console.warn('KinoCam: heat view unavailable', err); }
   }
 
-  const runKey = () => [state.modelKey, state.band, state.cooling, state.powerW, state.ambientC].join('|');
+  const runKey = () => [state.modelKey, state.band, sourceId(), state.cooling, state.powerW, state.ambientC].join('|');
 
   let resimTimer = 0;
   /** New transient; the warm-up animation restarts from switch-on. */
@@ -132,7 +138,7 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
       dom.solveState.textContent = 'solving…';
       renderKpis(); renderCoolingFacts();
       const t0 = performance.now();
-      const opts = {heatW: headHeatW(), electricalW: state.powerW, cooling: state.cooling, ambientC: state.ambientC, tEnd: 3600};
+      const opts = {uvSource: sourceId(), heatW: headHeatW(), electricalW: state.powerW, cooling: state.cooling, ambientC: state.ambientC, tEnd: 3600};
       if (state.res === 'fine') {
         const coarse = buildThermalModel(tmOf(), form(), {res: RESOLUTIONS.standard});
         opts.hint = steadyThermal(coarse, opts);
@@ -166,11 +172,11 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
   function ensureComparison(force = false) {
     const p = optics(), tm = tmOf();
     if (!tm) return;
-    const key = [p?.id, state.band, state.powerW, state.ambientC].join('|');
+    const key = [p?.id, state.band, sourceId(), state.powerW, state.ambientC].join('|');
     if (!force && state.compareKey === key && state.compare) return;
     state.compareKey = key;
     const token = ++state.compareToken, rows = [];
-    const opts = {heatW: headHeatW(), electricalW: state.powerW, ambientC: state.ambientC};
+    const opts = {uvSource: sourceId(), heatW: headHeatW(), electricalW: state.powerW, ambientC: state.ambientC};
     let k = 0;
     const next = () => {
       if (token !== state.compareToken) return;
@@ -203,7 +209,12 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     dom.time.value = String(Math.round(state.t));
     dom.time.style.setProperty('--fill', (100 * state.t / 3600) + '%');
     dom.clock.textContent = steady ? 'Steady state' : 't = ' + fmtClock(t) + (state.t > solvedT + 1 ? ' (solving)' : '');
-    const cls = v => v >= NICHIA.tj_max ? 'is-bad' : v >= NICHIA.tj_rated ? 'is-warn' : '';
+    const cls = v => v >= limits().tj_max ? 'is-bad' : v >= limits().tj_rated ? 'is-warn' : '';
+    // At fixed electrical input, lost UV output warms the solder and board.
+    const solder = s.tj - state.powerW * limits().rth_js / 26;
+    const heat = limits().vf ? uvPoint(sourceId(),state.powerW,solder).heatW : headHeatW();
+    dom.heatVal.textContent = heat.toFixed(2) + ' W';
+    $('th-uv-flux').textContent = (state.powerW-heat).toFixed(2) + ' W';
     dom.tmax.textContent = s.tmax.toFixed(1) + ' °C';
     dom.tj.textContent = s.tj.toFixed(1) + ' °C';
     dom.tj.className = cls(s.tj);
@@ -224,10 +235,10 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     dom.mapSub.textContent = steady ? 'Steady state' : `t ${fmtClock(t)}`;
     drawSection(run, s, lo, hi);
     drawChart(run, steady ? null : t, Math.floor(run.ambientC / 5) * 5);
-    const st = run.steadyInfo, bad = st.tj >= NICHIA.tj_max, warn = !bad && st.tj >= NICHIA.tj_rated;
+    const st = run.steadyInfo, bad = st.tj >= limits().tj_max, warn = !bad && st.tj >= limits().tj_rated;
     dom.note.className = 'heat-note' + (bad ? ' is-bad' : '');
     dom.note.textContent = bad
-      ? `Steady estimate ${st.tj.toFixed(0)} °C · at or above ${state.band === 'uv' ? 'UV limit' : 'reference'} (130 °C)`
+      ? `Steady estimate ${st.tj.toFixed(0)} °C · at or above ${state.band === 'uv' ? 'UV limit' : 'reference'} (${limits().tj_max} °C)`
       : warn
         ? `Steady estimate ${st.tj.toFixed(0)} °C · above 85 °C target`
         : `Steady estimate ${st.tj.toFixed(0)} °C`;
@@ -322,7 +333,7 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     }
     ctx.textAlign = 'center';
     for (const mnt of [0, 15, 30, 45, 60]) ctx.fillText(mnt + (mnt ? '' : ' min'), Math.min(W - 14, Math.max(padL + 12, sx(mnt * 60))), H - 4);
-    for (const [limit, col] of [[NICHIA.tj_max, '#ef4444'], [NICHIA.tj_rated, '#f59e0b']]) {
+    for (const [limit, col] of [[limits().tj_max, '#ef4444'], [limits().tj_rated, '#f59e0b']]) {
       if (limit > top) continue;
       ctx.setLineDash([4, 3]); ctx.strokeStyle = col; ctx.globalAlpha = .7;
       ctx.beginPath(); ctx.moveTo(padL, sy(limit)); ctx.lineTo(W - padR, sy(limit)); ctx.stroke();
@@ -439,7 +450,7 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
       <span>Selected · ${escHtml(row.form.short)} · ${COOL_LABEL[c]}</span><strong class="${tjClass(st.tj)}">${st.tj.toFixed(0)} °C</strong>
       <span>Conductance per 100 g of aluminium</span><strong>${G ? (G / (m.mass_kg * 1000) * 100).toFixed(2) + ' W/K' : '—'}</strong>
       <span>Conductance per 100 cm³ of envelope</span><strong>${G ? (G / m.volume_cm3 * 100).toFixed(2) + ' W/K' : '—'}</strong>
-      ${state.band === 'uv' ? `<span>UV flux at steady T<sub>j</sub> (−0.28 %/K vs 25 °C)</span><strong>${(100 * -0.0028 * (st.tj - 25)).toFixed(0)} %</strong>`
+      ${limits().vf ? `<span>UV output at steady state</span><strong>${(state.powerW - st.heatW).toFixed(2)} W</strong>` : state.band === 'uv' ? `<span>UV flux at steady T<sub>j</sub> (−0.28 %/K vs 25 °C)</span><strong>${(100 * -0.0028 * (st.tj - 25)).toFixed(0)} %</strong>`
         : '<span>NIR flux vs T<sub>j</sub></span><strong>no data</strong>'}`;
   }
 
@@ -460,7 +471,7 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     ctx.clearRect(0, 0, W, H);
     const x0 = 8, x1 = W - 46, t0 = state.ambientC, t1 = Math.max(140, ...rows.flatMap(r => Object.values(r.res).map(v => v.tj))) + 5;
     const sx = v => x0 + (x1 - x0) * (v - t0) / (t1 - t0);
-    for (const [limit, col] of [[NICHIA.tj_rated, '#f59e0b'], [NICHIA.tj_max, '#ef4444']]) {
+    for (const [limit, col] of [[limits().tj_rated, '#f59e0b'], [limits().tj_max, '#ef4444']]) {
       ctx.setLineDash([3, 3]); ctx.strokeStyle = col; ctx.globalAlpha = .6;
       ctx.beginPath(); ctx.moveTo(sx(limit), 4); ctx.lineTo(sx(limit), H - 14); ctx.stroke();
       ctx.setLineDash([]); ctx.globalAlpha = 1;
@@ -494,7 +505,9 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
   }
 
   function updateToolbar() {
-    if (dom.toolbarTitle) dom.toolbarTitle.textContent = `${form().short} · ${COOL_LABEL[state.cooling]} · ${state.powerW} W · ${state.band.toUpperCase()} head`;
+    $('th-source').hidden = state.band === 'nir';
+    document.querySelector('.th-compare-intro').textContent = '85 °C target · ' + limits().tj_max + (state.band === 'uv' ? ' °C limit' : ' °C reference');
+    if (dom.toolbarTitle) dom.toolbarTitle.textContent = `${form().short} · ${COOL_LABEL[state.cooling]} · ${state.powerW} W · ${state.band === 'nir' ? 'NIR' : limits().model} head`;
   }
 
   /* ---------------- actions ---------------- */
@@ -523,7 +536,8 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     dom.power.value = String(state.powerW);
     dom.power.style.setProperty('--fill', (100 * state.powerW / 40) + '%');
     dom.powerVal.textContent = `${state.powerW} W`;
-    dom.heatVal.textContent = `${headHeatW().toFixed(1)} W (${state.band.toUpperCase()} rows)`;
+    dom.heatVal.textContent = headHeatW().toFixed(2) + ' W';
+    $('th-uv-flux').textContent = (state.powerW - headHeatW()).toFixed(2) + ' W';
     updateToolbar();
     onPowerChange?.(state.powerW);
     if (rerun) { resimulate(); clearTimeout(cmpTimer); cmpTimer = setTimeout(() => ensureComparison(), 180); }
@@ -644,6 +658,24 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
       updateToolbar();
       ensureComparison();
     },
+    beforeUvChange() {
+      if (state.band !== 'uv') return;
+      state.view?.detach();
+      state.view = null;
+      state.abort?.abort();
+      clearTimeout(resimTimer);
+      ++state.simToken;
+      state.run = null;
+      state.compare = null;
+      state.runKey = '';
+    },
+    onUvChange() {
+      applyDesign();
+      if (state.band !== 'uv') return;
+      updateToolbar();
+      if (state.active) { attachView(); resimulate(true); }
+      ensureComparison(true);
+    },
     /** The Lighting Lab swapped the optic: refit (new boards, new lift). */
     onOpticsChanged() {
       state.modelKey = '';
@@ -653,6 +685,7 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
     },
     onEnter() {
       state.active = true;
+      updateToolbar();
       getSceneView?.()?.setFocusBand?.(state.band);
       applyDesign();
       attachView();
@@ -675,16 +708,16 @@ export function createThermalController({getSceneView, getOpticsPreset, jumpCame
         paint(true);
       }
     },
-    getDesign: () => ({form: form(), cooling: state.cooling, tm: tmOf(), liftMm: liftOf()}),
+    getDesign: () => ({form: form(), cooling: state.cooling, tm: tmOf('uv'), nirTm: tmOf('nir'), liftMm: liftOf()}),
     /** Data for the estimate report: all designs and the current run. */
     async getReportData() {
-      const tm = tmOf();
-      if (!tm) return null;
+      const tmByBand = {uv:tmOf('uv'), nir:tmOf('nir')};
+      if (!tmByBand.uv) return null;
       const out = {powerW: state.powerW, ambientC: state.ambientC, designs: []};
       for (const band of ['uv', 'nir']) {
-        const opts = {heatW: headHeatW(state.powerW, band), electricalW: state.powerW, ambientC: state.ambientC};
+        const opts = {uvSource: sourceId(band), heatW: headHeatW(state.powerW, band), electricalW: state.powerW, ambientC: state.ambientC};
         for (const f of FORMS) {
-          const model = buildThermalModel(tm, f, {res: RESOLUTIONS.standard});
+          const model = buildThermalModel(tmByBand[band], f, {res: RESOLUTIONS.standard});
           for (const c of f.cooling) {
             const st = steadyThermal(model, {...opts, cooling: c});
             out.designs.push({band, form: f, cooling: c, tj: st.tj, tmax: st.tmax, rSink: st.rSink, rJA: st.rJA, heatW: st.heatW,

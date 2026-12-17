@@ -1,7 +1,7 @@
 /**
  * Optical filters of the KinoCam illuminators and cameras (manufacturer curves).
  *
- * UV 365 nm excitation filters suppress the Nichia NVSU233B visible tail
+ * UV 365 nm excitation filters suppress the selected UV LED visible tail
  * (400–650 nm) so it does not overwhelm weak flour fluorescence seen by the
  * VIS camera. Catalog entries use digitized manufacturer spectral data:
  *  - Semrock BrightLine FF01-370/36 (hard-sputtered dielectric band-pass, UVFS)
@@ -19,7 +19,9 @@
  * transmission plot AND the Monte Carlo 3D ray weights / 2D irradiance map.
  */
 
-const LED_UV = Object.freeze({ peak: 365, fwhm: 9 });
+import {sourceFor} from './led_sources.js';
+let LED_UV = sourceFor('nichia_20w');
+export function setUvSpectrum(id) { LED_UV = sourceFor(id); }
 const LED_NIR = Object.freeze({ peak: 980, fwhm: 30 });
 
 /**
@@ -126,7 +128,7 @@ const SCHOTT_UG11_TAUI = [
   [270, 0.490], [280, 0.712], [290, 0.822], [300, 0.880], [310, 0.907],
   [320, 0.920], [330, 0.926], [340, 0.921], [350, 0.906], [360, 0.866],
   [365, 0.835], [370, 0.756], [380, 0.482], [390, 0.120], [400, 0.003999],
-  [410, 1.05e-5], [420, 5e-6], [450, 4e-6], [500, 4e-6], [550, 4e-6],
+  [410, 1.047e-5], [420, 1e-5], [450, 1e-5], [500, 1e-5], [550, 1e-5],
   [600, 4e-6], [650, 5e-6], [670, 0.0012], [680, 0.020], [690, 0.102],
   [700, 0.222], [710, 0.275], [720, 0.283], [730, 0.252], [750, 0.155],
   [800, 0.028], [850, 0.004],
@@ -289,7 +291,7 @@ export const getFilterMeta = (id = spec.type) => {
   if (id === 'thorlabs_felh0700') return NIR_LONGPASS;
   return MANUFACTURER_FILTERS[resolveFilterId(id)];
 };
-export const specKey = (s = spec) => resolveFilterId(s?.type);
+export const specKey = (s = spec) => resolveFilterId(s?.type) + ':' + LED_UV.model;
 
 /** Change the active catalog filter; returns the new spec. */
 export function setFilterSpec(patch = {}) {
@@ -339,7 +341,7 @@ function ledAverage(thetaRad, s) {
   return num / den;
 }
 
-/** Transmission averaged over the 365 nm Nichia NVSU233B LED spectrum at AOI theta (rad). */
+/** Mean transmission over the selected LED emission spectrum. */
 export function filterT(thetaRad, s = spec) {
   return Math.max(0, Math.min(1, ledAverage(thetaRad, s)));
 }
@@ -348,7 +350,7 @@ export function filterT(thetaRad, s = spec) {
 function tableFor(s = spec) {
   const key = specKey(s);
   if (!tables.has(key)) {
-    tables.set(key, Float32Array.from({ length: 181 }, (_, i) => filterT(i * 0.5 * Math.PI / 180, { type: key })));
+    tables.set(key, Float32Array.from({ length: 181 }, (_, i) => filterT(i * 0.5 * Math.PI / 180, s)));
   }
   return tables.get(key);
 }

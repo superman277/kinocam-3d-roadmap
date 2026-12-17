@@ -26,7 +26,9 @@ import {BOARD, HOLDER, FAN, WATER, holderSection, pointInPolygon, rowCoords, for
 export const AL6061 = Object.freeze({k: 167, rho: 2700, c: 896});
 export const AL6063 = Object.freeze({k: 201, rho: 2700, c: 900});
 export const MCPCB = Object.freeze({k: 138, rho: 2690, c: 910});   // 1.6 mm Al-core board
-export const NICHIA = Object.freeze({rth_js: 3.9, tj_max: 130, tj_rated: 85});
+import {sourceFor, wallPlugEfficiency, uvPoint} from './led_sources.js';
+export {wallPlugEfficiency};
+export const NICHIA = sourceFor('nichia_20w');
 export const RESOLUTIONS = Object.freeze({standard: .5, fine: .25});
 const SIGMA = 5.670374e-8;
 const R_TIM = 1.0e-4;     // m^2 K/W, 0.3 mm silicone pad (3 W/m K)
@@ -41,11 +43,6 @@ const EMPTY = 0, BODY = 1, PCB = 2, FIN = 3, PIN = 4, FLUID = 5;
 const AIRKIND = {open: 0, channel: 1, slot: 2, cavity: 3};
 
 /** Wall-plug efficiency of the Nichia NVSU233B rows vs electrical power per head. */
-export function wallPlugEfficiency(powerW) {
-  // Operating points from config/led_optics_profiles.json (nichia_20w, nichia_40w).
-  const p = Math.max(0, powerW);
-  return Math.max(.3, Math.min(.415, .398 + (.381 - .398) * (p - 20) / 20));
-}
 
 /** Heat (W) per row and per LED for a given electrical power per head (both rows). */
 export function ledHeat(powerW, rows = 2, ledsPerRow = LEDS_PER_ROW) {
@@ -317,14 +314,15 @@ function solveBand(L, rhs, nx, N, out) {
   return out;
 }
 
-function setup(model, {powerW = 20, heatW = null, electricalW = null, cooling = 'passive', ambientC = 25} = {}) {
+function setup(model, {uvSource = null, powerW = 20, heatW = null, electricalW = null, cooling = 'passive', ambientC = 25} = {}) {
   const {N, src, A, fin, form, solidIdx} = model;
   const Ta = ambientC + 273.15;
-  const rowW = heatW != null ? heatW / 2 : ledHeat(powerW).rowW;
-  const ledW = rowW / LEDS_PER_ROW;
-  // Nichia's package rule: Tj = Ts + R_th,JS x I_F x V_F (electrical power per
-  // LED, not its net heat). The dielectric under the LED carries the heat only.
-  const elecW = electricalW ?? (heatW != null ? heatW / (1 - wallPlugEfficiency(powerW)) : powerW);
+  const led = sourceFor(uvSource);
+  const variable = !!led.vf;
+  const elecW = electricalW ?? (variable ? powerW : heatW != null ? heatW / (1 - wallPlugEfficiency(powerW)) : powerW);
+  let rowW = variable ? uvPoint(uvSource, elecW).heatW / 2 : heatW != null ? heatW / 2 : ledHeat(powerW).rowW;
+  const padArea = led.pad ? led.pad * 1e-6 : LED_PAD_M2;
+  // Package rise uses electrical input per LED. The dielectric carries net heat.
   const ledElecW = elecW / (2 * LEDS_PER_ROW);
   const Q = new Float64Array(N);
   for (let n = 0; n < N; n++) Q[n] = rowW * src[n];
@@ -368,7 +366,17 @@ function setup(model, {powerW = 20, heatW = null, electricalW = null, cooling = 
     for (let n = 0; n < N; n++) if (src[n]) { s += field[n] * src[n]; w += src[n]; }
     return s / w;
   };
-  const tjOf = field => boardT(field) + ledElecW * NICHIA.rth_js + ledW * R_DIEL / LED_PAD_M2;
+  const solderT = field => boardT(field) + rowW / LEDS_PER_ROW * R_DIEL / padArea;
+  const tjOf = field => solderT(field) + ledElecW * led.rth_js;
+  function refreshHeat(field) {
+    if (!variable) return;
+    const board = boardT(field);
+    for (let i=0; i<3; i++) {
+      const ts = board + rowW / LEDS_PER_ROW * R_DIEL / padArea;
+      rowW = uvPoint(uvSource, elecW, ts).heatW / 2;
+    }
+    for (let n=0; n<N; n++) Q[n] = rowW * src[n];
+  }
   const meanOf = (field, pred) => {
     let s = 0, k = 0;
     for (const n of solidIdx) if (pred(n)) { s += field[n]; k++; }
@@ -377,7 +385,7 @@ function setup(model, {powerW = 20, heatW = null, electricalW = null, cooling = 
   const tSink = field => meanOf(field, n => model.kind[n] === FIN || model.kind[n] === PIN) || meanOf(field, n => model.kind[n] === BODY);
   const tBase = field => meanOf(field, n => model.kind[n] === BODY);
   const waterHeat = (field, Hw, Tw) => { let q = 0; for (const n of solidIdx) if (Hw[n]) q += Hw[n] * (field[n] - Tw); return q; };
-  return {Q, rowW, ledW, fan, water, coefficients, factor, tjOf, boardT, tSink, tBase, waterHeat, ambientC};
+  return {Q, refreshHeat, solderT, get rowW(){return rowW;}, get ledW(){return rowW/LEDS_PER_ROW;}, fan, water, coefficients, factor, tjOf, boardT, tSink, tBase, waterHeat, ambientC};
 }
 
 /**
@@ -394,6 +402,7 @@ export function steadyThermal(model, opts = {}) {
   let Tw = Ta;
   const rhs = new Float64Array(N), next = new Float64Array(N);
   for (let it = 0; it < 40; it++) {
+    s.refreshHeat(field);
     coeff = s.coefficients(field);
     // Refactor only when the air film moved by more than 20 %.
     if (Math.abs(coeff.h.channel - base.h.channel) > .2 * base.h.channel || Math.abs(coeff.h.open - base.h.open) > .2 * base.h.open) {
@@ -419,11 +428,12 @@ export function steadyThermal(model, opts = {}) {
   }
   let tmax = -Infinity;
   for (const n of solidIdx) tmax = Math.max(tmax, field[n]);
+  s.refreshHeat(field);
   const heatW = s.rowW * 2;
   const tB = s.tBase(field), tF = s.tSink(field), tj = s.tjOf(field);
   const rSink = (tB - Ta) / Math.max(1e-6, heatW);
   return {
-    field: Float32Array.from(field), tmax, tj, tBase: tB, tFins: tF, tWater: s.water ? Tw : null, heatW, ledW: s.ledW,
+    field: Float32Array.from(field), tmax, tj, solderC: s.solderT(field), tBase: tB, tFins: tF, tWater: s.water ? Tw : null, heatW, ledW: s.ledW,
     h: coeff.h, fan: s.fan, water: s.water, rSink, rJA: (tj - Ta) / Math.max(1e-6, heatW),
     finEfficiency: (tF - Ta) / Math.max(1e-6, tB - Ta),
     t95Estimate: 3 * rSink * model.heat_capacity_JK, tSinkGuess: tB,
@@ -461,7 +471,7 @@ export function simulateThermalAsync(model, opts = {}, onProgress = null, {slice
   };
   save(0);
   const run = {
-    model, cooling: opts.cooling || 'passive', ambientC: Ta, saveEvery, times, frames, tmax, tj, tsink, tw,
+    model, ceiling: sourceFor(opts.uvSource).tj_max, cooling: opts.cooling || 'passive', ambientC: Ta, saveEvery, times, frames, tmax, tj, tsink, tw,
     steady: steady.field, steadyMax: steady.tmax, steadyTj: steady.tj, steadyInfo: steady, t95: null,
     ledW: s.ledW, rowW: s.rowW, heatW: s.rowW * 2, h: steady.h, fan: s.fan, water: s.water, done: false, progress: 0,
     /** Linear interpolation between saved frames (clamped to what is solved). */
@@ -482,6 +492,7 @@ export function simulateThermalAsync(model, opts = {}, onProgress = null, {slice
       const until = performance.now() + sliceMs;
       while (t < tEnd - 1e-9 && performance.now() < until) {
         const h = t < 60 ? dt1 : dt2;
+        s.refreshHeat(T);
         if (t - lastCoeff >= (t < 120 ? 10 : 40)) { coeff = s.coefficients(T); lastCoeff = t; }
         const Lf = factorFor(h);
         for (let n = 0; n < N; n++) {
@@ -533,7 +544,7 @@ export function makeFieldSampler(model) {
  * start at three times the spatial spread. If necessary, widen the scale to
  * avoid clipping the coolest point without changing the hottest colour. */
 export function thermalRange(run, sample, mode) {
-  const base = run.ambientC, ceiling = NICHIA.tj_max;
+  const base = run.ambientC, ceiling = run.ceiling ?? NICHIA.tj_max;
   if (mode !== 'gradient') return [base, ceiling];
   const hot = Math.max(sample.tj, sample.tmax);
   let cold = Math.min(sample.tj, sample.tmax);

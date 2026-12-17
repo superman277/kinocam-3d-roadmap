@@ -233,7 +233,7 @@ function opticsRows(data, choice, beltMm, filterFor = null) {
       const transmission = band === 'uv' && filterFor ? T : 1;
       const meanAtBelt = transmission == null ? null : m.E_mean_W_cm2 * scale * transmission;
       rows.push({meanAtBelt, design: p.short, id: p.id, band: band.toUpperCase(), P: m.P_target_W * scale, eta: m.eta, U: m.U_minmax, Emean: m.E_mean_W_cm2 * scale,
-        Epeak: m.E_peak_W_cm2 * scale, lift: g.mount_lift_mm ?? 0, clearance: g.clearance_mm, camMargin: g.keepout?.min_margin_to_16mm_f4_cone_mm,
+        setback: band === 'uv' ? (p.pcb_setback_mm || 0) : 0, Epeak: m.E_peak_W_cm2 * scale, lift: g.mount_lift_mm ?? 0, clearance: g.clearance_mm, camMargin: g.keepout?.min_margin_to_16mm_f4_cone_mm,
         valley: hs ? hs.valley[w] * scale : null, crest: hs ? hs.crest[w] * scale : null, T, after: T != null ? m.P_target_W * scale * T : null});
     }
   }
@@ -250,7 +250,8 @@ export function buildReport(ctx) {
   const fl = ctx.filter;      // {on, label, band} | null
   const optics = opticsRows(ctx.data, ctx.choice, ctx.beltMm, fl?.on ? ctx.filterFor : null);
   const m = ctx.metrics, pc = ctx.pc;
-  const caseLine = `Operating point: ${ctx.powerW} W per LED head (light and heat) · excitation filter ${fl?.on ? 'ON (' + fl.label + ')' : 'off'} · ` +
+  const led = ctx.choice.led;
+  const caseLine = `${led.model} · ${ctx.powerW} W per LED head (light and heat) · excitation filter ${fl?.on ? 'ON (' + fl.label + ')' : 'off'} · ` +
     `belt ${ctx.beltMm} mm · camera height ${m.height_mm} mm · Lab view ${(fl?.band || 'uv').toUpperCase()}`;
   /* ---------- PDF ---------- */
   const d = new PdfDoc();
@@ -262,8 +263,8 @@ export function buildReport(ctx) {
   for (const s of ctx.snapshots || []) d.image(s.url, s.caption, s.maxH || 250);
   d.heading('1. Dimensions (mm)');
   d.table(['Tab', 'Group', 'Dimension', 'Value', 'Unit'], ctx.dims, [12, 22, 46, 12, 7]);
-  d.heading('2. Optics and flux (UV 365 nm / NIR 980 nm, in the ' + ctx.beltMm + ' × 4 mm line)');
-  d.text(`Power per head: ${ctx.powerW} W electrical (Nichia NVSU233B, 26 LEDs): ${(ctx.choice?.uv_flux_W ?? 0).toFixed(2)} W UV emitted. NIR source assumed: 26 × 980 nm LEDs in the same 3.5 mm package, 42 % wall-plug efficiency, ${(ctx.choice?.nir_flux_W ?? 0).toFixed(2)} W emitted (no datasheet yet). ` +
+  d.heading('2. Optics and flux (UV ' + led.peak + ' nm / NIR 980 nm, in the ' + ctx.beltMm + ' × 4 mm line)');
+  d.text(`Each head draws ${ctx.powerW} W. The 26 ${led.vendor} ${led.model} LEDs emit ${ctx.choice.uv_flux_W.toFixed(2)} W UV ${led.vf ? 'at 25 °C solder' : 'at the reference efficiency'}. The NIR estimate assumes 26 LEDs at 980 nm and 42% efficiency, emitting ${ctx.choice.nir_flux_W.toFixed(2)} W. ` +
     `Mean irradiance includes any fitted filter. Input line power, efficiency, uniformity and valley / crest power (520 k rays each) refer to the unfiltered optic. ` +
     `Monte Carlo trace: ${(ctx.data.trace?.n_per_band / 1e6 || 2.08).toFixed(2)} M rays per band onto the mean flour plane; flour ${ctx.data.trace?.flour_pv_mm ?? 5} mm peak-to-valley; mirrors trimmed at ${ctx.data.trace?.required_clearance_mm ?? 3.5} mm, glass kept ≥ ${ctx.data.trace?.glass_clearance_mm ?? 7.5} mm above the mean flour.`, {size: 8.6});
   const fmt = v => v == null ? '–' : v.toFixed(2);
@@ -280,7 +281,7 @@ export function buildReport(ctx) {
   d.heading('3. Thermal (steady state, 2D model, 0.5 mm cells)');
   const th = ctx.thermal;
   if (th) {
-    d.text(`Ambient ${th.ambientC} °C, ${ctx.powerW} W per head. LED junction = board temperature + 3.9 K/W × electrical power per LED (Nichia's junction-to-solder convention) + the dielectric under the LED. Ratings: 85 °C (project target), 130 °C (maximum).`, {size: 8.6});
+    d.text(`Ambient ${th.ambientC} °C. The ${led.model} junction estimate includes the board dielectric and ${led.rth_js} K/W from solder to junction, with an 85 °C design target and a ${led.tj_max} °C UV limit. NIR uses 3.9 K/W and 130 °C as assumptions.`, {size: 8.6});
     d.table(['Head', 'Design', 'Cooling', 'Heat (W)', 'Tj (°C)', 'Holder max', 'R holder (K/W)', 'Mass (g)', 'Surface (cm²)', 'Coolant (°C)'],
       th.designs.map(r => [r.band.toUpperCase(), r.form.short, r.cooling, r.heatW.toFixed(1), r.tj.toFixed(1), r.tmax.toFixed(1), r.rSink.toFixed(2), r.mass_g.toFixed(0), r.area_cm2.toFixed(0), r.tWater ? r.tWater.toFixed(1) : '–']),
       [7, 22, 9, 8, 8, 9, 10, 8, 10, 9]);
@@ -314,10 +315,10 @@ export function buildReport(ctx) {
       [caseLine], ...(ctx.notes || []).map(n => [n])]},
     {name: 'Dimensions', widths: [14, 30, 52, 12, 8], rows: [note(['Estimates in mm, world frame (X across the belt, Y downstream, Z up from the mean flour).']), header(['Tab', 'Group', 'Dimension', 'Value', 'Unit']),
       ...ctx.dims.map(r => [r[0], r[1], r[2], Number.isFinite(parseFloat(r[3])) && !String(r[3]).includes('x') ? parseFloat(r[3]) : r[3], r[4]])]},
-    {name: 'Optics flux', widths: [30, 8, 14, 12, 14, 14, 14, 10, 10, 16, 14, 14, 16, 16, 23], rows: [note(['Only filtered watts and belt mean include filter loss. Other optical results use bare optics. ' + caseLine + '.']),
-      header(['Design', 'Band', 'Raw line (W)', 'Filter T', 'Filtered (W)', 'Flour -2.5 mm (W)', 'Flour +2.5 mm (W)', 'Efficiency', 'Uniformity', 'Raw E (W/cm2)', 'Raw peak (W/cm2)', 'Head lift (mm)', 'Lowest part (mm)', 'Camera margin (mm)', 'Belt mean (W/cm2)']),
+    {name: 'Optics flux', widths: [30, 8, 14, 12, 14, 14, 14, 10, 10, 16, 14, 14, 16, 16, 23, 16], rows: [note(['Only filtered watts and belt mean include filter loss. Other optical results use bare optics. ' + caseLine + '.']),
+      header(['Design', 'Band', 'Raw line (W)', 'Filter T', 'Filtered (W)', 'Flour -2.5 mm (W)', 'Flour +2.5 mm (W)', 'Efficiency', 'Uniformity', 'Raw E (W/cm2)', 'Raw peak (W/cm2)', 'Head lift (mm)', 'Lowest part (mm)', 'Camera margin (mm)', 'Belt mean (W/cm2)', 'PCB setback (mm)']),
       ...optics.map(r => [r.design, r.band, r.P, fl?.on ? (r.T ?? (r.band === 'UV' ? 'not loaded' : 'none')) : 'off', r.after ?? '', r.valley ?? '', r.crest ?? '',
-        r.eta, r.U, r.Emean, r.Epeak, r.lift, r.clearance ?? '', r.camMargin ?? '', r.meanAtBelt ?? '']),
+        r.eta, r.U, r.Emean, r.Epeak, r.lift, r.clearance ?? '', r.camMargin ?? '', r.meanAtBelt ?? '', r.setback]),
       ...(fl?.on && ctx.filterT ? [[], header(['Excitation filter fitted: ' + fl.label + ' (selected optic)', '', 'Transmission']), ['Normal incidence', '', ctx.filterT.normal], ['Cover window on the LEDs', '', ctx.filterT.led], ['Exit window', '', ctx.filterT.exit]]
         : [[], ['Excitation filter: not fitted']])]},
     {name: 'Thermal', widths: [8, 30, 10, 10, 10, 12, 14, 14, 10, 14, 14], rows: [note(['Steady-state estimates, 2D model, ambient ' + (th?.ambientC ?? 25) + ' °C.']),

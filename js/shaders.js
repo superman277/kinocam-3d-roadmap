@@ -909,32 +909,80 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
   }
   updateTargetFrame(40);
 
-  // Radiometry is independent of ray display density. The precomputed full
-  // trace supplies irradiance. Estimate the UV plate's angular transmission
-  // separately inside/outside the strip using all available paths.
+  // Radiometry always uses the full trace and every recorded path, independent
+  // of the ray drawing controls. Estimate incidence losses against distance
+  // from the centre of the line, pooling the two symmetric boards. Do this
+  // separately for the dense hit sample and the unbiased spill sample.
   let rayField=null, emapInfo=null;
   function computeRayField(hits,spill) {
     if(!emapInfo)return null;
     const {e,nx,ny,values}=emapInfo;
-    const mean=(paths,fallback)=>state.rayWeight && paths.length?
-      paths.reduce((p,path)=>p+state.rayWeight(path),0)/paths.length:fallback;
-    const meanT=mean(hits,1), spillT=mean(spill,meanT);
     const dx=(e.x1-e.x0)/nx,dy=(e.y1-e.y0)/ny;
+    const rowPower=new Float64Array(nx), gain=new Float64Array(nx).fill(1);
     const v=new Float32Array(values.length);
-    let p0=0,peak=0;
+    const distance=i=>Math.abs(e.x0+(i+.5)*dx);
+    const onBelt=j=>Math.abs(e.y0+(j+.5)*dy)<=state.width/2;
+    const scale=e.vmax_W_cm2*state.powerScale;
     for(let i=0;i<nx;i++)for(let j=0;j<ny;j++){
-      const k=i*ny+j, strip=Math.abs(e.x0+(i+.5)*dx)<=2;
-      const E=values[k]*e.vmax_W_cm2*state.powerScale;
-      v[k]=E*(strip?meanT:spillT);
-      if(Math.abs(e.y0+(j+.5)*dy)<=state.width/2) {
-        if(strip)p0+=E*dx*dy/100;
-        peak=Math.max(peak,v[k]);
-      }
+      if(onBelt(j))rowPower[i]+=values[i*ny+j]*scale*dx*dy/100;
     }
+    function transmission(paths,strip,fallback) {
+      if(!state.rayWeight)return 1;
+      const n=Math.ceil(nx/2), flux=new Float64Array(n), count=new Float64Array(n);
+      let total=0;
+      for(const path of paths){
+        const t=state.rayWeight(path);
+        total+=t;
+        const k=Math.floor(Math.abs(path[path.length-2])/dx);
+        if(k<n){flux[k]+=t; count[k]++;}
+      }
+      const mean=paths.length ? total/paths.length : fallback;
+      let raw=0, attenuated=0;
+      for(let i=0;i<nx;i++){
+        const d=distance(i);
+        if((d<=2)!==strip)continue;
+        // A wider kernel where the spill sample thins out. A small prior
+        // prevents isolated grazing rays from drawing bright fringes.
+        const sigma=strip ? .28 : Math.min(1.8,.45+.08*d);
+        let w=12, sum=w*mean;
+        for(let k=0;k<n;k++){
+          if(!count[k])continue;
+          const q=((k+.5)*dx-d)/sigma;
+          if(Math.abs(q)>3)continue;
+          const g=Math.exp(-.5*q*q);
+          w+=count[k]*g;
+          sum+=flux[k]*g;
+        }
+        gain[i]=sum/w;
+        raw+=rowPower[i];
+        attenuated+=rowPower[i]*gain[i];
+      }
+      // Preserve the independently integrated transmission of each region.
+      // Interpolate toward 0 or 1 to keep all local factors within [0,1].
+      const avg=raw>0 ? attenuated/raw : mean;
+      for(let i=0;i<nx;i++)if((distance(i)<=2)===strip){
+        if(avg>mean)gain[i]*=mean/avg;
+        else if(avg<mean)gain[i]+=(1-gain[i])*(mean-avg)/(1-avg);
+      }
+      return mean;
+    }
+    const meanT=transmission(hits,true,1);
+    transmission(spill,false,meanT);
+    let peak=0;
+    for(let i=0;i<nx;i++)for(let j=0;j<ny;j++){
+      const k=i*ny+j;
+      v[k]=values[k]*scale*gain[i];
+      if(onBelt(j))peak=Math.max(peak,v[k]);
+    }
+    // Read power from the raw full-resolution integration before the 8-bit
+    // display conversion and smoothing. The two maps use the same texture.
+    const metrics=presetData['metrics_'+state.band+'_'+state.width+'mm'];
+    const p0=metrics ? metrics.P_target_W*state.powerScale :
+      rowPower.reduce((p,w,i)=>p+(distance(i)<=2?w:0),0);
     const field=smoothField(v,nx,ny,1.35,false);
     for(let k=0;k<field.length;k++)field[k]=peak>0?Math.min(1,field[k]/peak):0;
     return {nx,ny,values:field,peak_W_cm2:peak,P_target_W:p0*meanT,
-      P_target_unfiltered_W:p0,meanT,preset:presetData.id,band:state.band,
+      P_target_unfiltered_W:p0,meanT,preset:presetData.id,emap:e,band:state.band,
       x0:e.x0,x1:e.x1,y0:e.y0,y1:e.y1};
   }
   function uploadField() {

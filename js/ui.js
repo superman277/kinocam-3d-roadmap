@@ -693,6 +693,10 @@ async function exportReport(kind) {
     await new Promise(r => setTimeout(r, 30));
     const m = sim.metrics;
     const lab = ledOpticsCtrl.getState();
+    const reportKey = () => [lab.ledChoiceId, lab.band, lab.presetId, lab.filter, filterLabel(),
+      sim.metrics.belt_width_mm, thermalCtrl?.state?.powerW, thermalCtrl?.state?.ambientC,
+      thermalCtrl?.state?.form, thermalCtrl?.state?.cooling].join('|');
+    const before = reportKey();
     const thermal = await thermalCtrl?.getReportData?.();
     const pc = pcRequirements(m, view.getConfig().pc_indus, targetState.spatialPx);
     const headBox = view.objectBoxMM?.(view.getLedHardware('UV').bar);
@@ -708,16 +712,22 @@ async function exportReport(kind) {
       `Holder: ${des?.form?.label || ''}, cooling ${des?.cooling || ''}. Optic: ${ledOpticsCtrl.getPreset()?.label || ''}.`,
       `Flour reference for the optical study is a 3 mm layer with 5 mm peak-to-valley relief (0.5 to 5.5 mm above the belt). The displayed relief is ${(view.getFlourPV?.() ?? 5).toFixed(1)} mm. Nominal minimum clearances above the mean are 3.5 mm for mirrors and 7.5 mm for glass.`,
       'NIR LEDs: no datasheet yet. Assumed 26 × 980 nm LEDs in the NVSU233B footprint and emission pattern, 42 % wall-plug efficiency (8.4 W optical at 20 W).',
-      `UV excitation model uses manufacturer data for ${filterLabel()}. The 365 nm LED spectrum (9 nm FWHM) is integrated at each recorded incidence angle.`,
-      'Light and heat use the same drive power per head (set in the Thermal tab) and the same wall-plug efficiency; 0 W gives no light and no heat.',
+      `UV head uses ${ledOpticsCtrl.getChoice().label}. The reference spectrum peaks at ${ledOpticsCtrl.getChoice().led.peak} nm with ${ledOpticsCtrl.getChoice().led.fwhm} nm FWHM. Transmission through ${filterLabel()} is evaluated per ray.`,
+      ledOpticsCtrl.getChoice().led.vf
+        ? 'Seoul UV output uses a 25 °C solder reference and measured 1 A ray distributions. Heat includes temperature feedback. Below 200 mA per LED the drive curve is extrapolated. The PCB moves back for filter clearance on close lenses. Filter estimates assume full coverage and exclude plate refraction and reflected heat.'
+        : 'Light and heat use the same head drive and reference wall-plug efficiency.',
       'Thermal model: 2D cross-section (uniform along the line), natural convection by channel correlations, generic 30 mm fan curve, generic 120 mm radiator (0.11 K/W).',
       `Two dedicated USB 3.0 controllers. Belt across-line pitch ${(1000*m.dx_mm).toFixed(2)} µm; confirm timing and sustained USB rates in testing.`,
       `Estimated line pitch ${m.step_mm.toFixed(4)} mm, including ${m.dy_mm.toFixed(4)} mm travel over ${m.exp_ms} ms. Total along-belt footprint spans ${m.dy_eff_mm.toFixed(4)} mm. Cycle spacing per UV band ${(m.cycle_pitch_mm ?? m.step_mm).toFixed(4)} mm.`,
-      'UV estimates refer to 365 nm. Confirm four-wavelength transmission, exposure synchronisation and sustained USB rates on the assembled stations.',
+      'UV estimates cover the nominal 365 nm channel. Confirm four-wavelength transmission, exposure synchronisation and sustained USB rates on the assembled stations.',
       'T-Light box taken as 60 (X) × 80 (Y) × 40 (Z) mm; KinoCam body 50 × 50 × 140 mm without the objective.',
     ];
     // With the filter fitted, every optic's own transmission goes in the table (their rays load first).
     if (lab.filter) await ledOpticsCtrl.rankWithFilter?.(true);
+    if (before !== reportKey()) {
+      if (status) status.textContent = 'Settings changed during export. Please run the report again.';
+      return;
+    }
     const {pdf, xlsx} = buildReport({data: lab.data, choice: ledOpticsCtrl.getChoice(), beltMm: m.belt_width_mm, presetId: lab.presetId,
       filterT: lab.filter ? lab.filterT : null, filter: {on: Boolean(lab.filter), label: filterLabel(), band: lab.band}, filterFor: ledOpticsCtrl.filterFor,
       powerW: thermalCtrl?.state?.powerW ?? 20, dims: dimsCtrl?.allTables?.() || [], thermal, pc, metrics: m, snapshots, notes});
@@ -2394,12 +2404,15 @@ function init() {
     switchTab,
     jumpCameraPreset,
     onOpticsChanged: () => { thermalCtrl?.onOpticsChanged?.(); dimsCtrl?.refresh?.(); },
+    beforeUvChange: () => thermalCtrl?.beforeUvChange?.(),
+    onUvChange: () => thermalCtrl?.onUvChange?.(),
     // One operating point: the Thermal tab's drive power sets the light too.
     getDrivePowerW: () => thermalCtrl?.state?.powerW ?? 20,
   });
   thermalCtrl = createThermalController({
     getSceneView: () => appState.sceneView,
     getOpticsPreset: () => ledOpticsCtrl?.getPreset?.(),
+    getUvSource: () => ledOpticsCtrl?.getState().ledChoiceId,
     jumpCameraPreset,
     onDesignChange: () => dimsCtrl?.refresh?.(),
     onPowerChange: () => ledOpticsCtrl?.onPowerChange?.(),

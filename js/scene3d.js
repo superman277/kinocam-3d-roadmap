@@ -621,7 +621,7 @@ function indexRig(scene,d) {
   }
   function setGlbHeatsinkHidden(hidden){glbHeatsinkHidden=Boolean(hidden);setHeatsinksVisible(heatsinksOn);}
   refreshEmitters();
-  return {mounts,refreshEmitters,setHeatsinksVisible,setGlbHeatsinkHidden,update(h,w,fade,s) {
+  return {mounts,refreshEmitters,setHeatsinksVisible,setGlbHeatsinkHidden,update(h,w,fade,s,uvScale=1) {
     carriage.position.z=h*mm;
     for(const mount of mounts) {
       if(mount.userData.mount_mode==='gantry_high')
@@ -637,7 +637,7 @@ function indexRig(scene,d) {
     const energy=s.phase===1?2.45:s.exposure_open?1.3+3.1*Math.exp(-4*s.sweep_mm/s.dy_mm):.055;
     for(const mat of emitters) {
       mat.emissive.set(s.active_uv_color);
-      mat.emissiveIntensity=energy;
+      mat.emissiveIntensity=energy*uvScale;
     }
   }};
 }
@@ -918,6 +918,16 @@ export async function createScene3D(element,options={}) {
   let hangers=[], supports=[], harness=[];
   function collectRigRefs() {
     hangers = LIGHTS.map(k => scene.getObjectByName('Bar_Hanger_' + k));
+    // The exported support arm and end block share a front face. Give
+    // the painted end block priority at grazing angles and in close-ups.
+    for(const hanger of hangers) hanger?.traverse(o=>{
+      if(!o.isMesh || !o.material || Array.isArray(o.material) || o.userData.hangerOffset) return;
+      if(/steel|stainless/i.test(o.material.name)){
+        o.material=o.material.clone();
+        Object.assign(o.material,{polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:3});
+        o.userData.hangerOffset=true;
+      }
+    });
     supports = []; harness = [];
     scene.traverse(o => {
       if (/^(Gantry_Cable_Ties|Slide|Arm|Hanger)$/.test(o.name)) supports.push(o);
@@ -962,6 +972,7 @@ export async function createScene3D(element,options={}) {
   let dirty=true,width=1,height=1,raf=0,previous=0,disposed=false,suspended=false;
   const customHS=[null,null];   // procedural holder / fan assemblies per LED bar
   let hsSpec=null,cooler=null,beltTexture=null,filterGroup=null,ghostOn=false;
+  let uvScale=1, uvFit=null, uvKit=null;
   const holderGhosts=new Map(), holderHidden=new Set(), ghosted=new Map();
   let state=sim.snapshot(),h=state.height_mm,blend=state.phase-1;
   let preset=null,goal=null,frameTime=0,sampleCount=0;
@@ -1133,7 +1144,7 @@ export async function createScene3D(element,options={}) {
       unsampled_mm:Math.max(0,s.gap_mm-projection.dy_slit_mm)
     });
     state=s;
-    rig.update(h,w,fade,s);
+    rig.update(h,w,fade,s,uvScale);
     if(prevH!==h||prevBlend!==blend||prevW!==w)renderer.shadowMap.needsUpdate=true;
     if((prevBlend>0.01)!==(blend>0.01)) syncFloorShadow();
     belt.update(w,s.belt_mm,pv);
@@ -1327,6 +1338,7 @@ export async function createScene3D(element,options={}) {
     // a custom assembly inside it would create a duplicate "zombie" holder!).
     ghostOptics(false);
     ghostHolder(false);
+    if(i===0) removeUvKit();
     if(customHS[i]){ customHS[i].dispose(); customHS[i]=null; }
     for(const stray of installed[i].children.filter(c=>c.name==='Custom_Heatsink_Assembly')) stray.removeFromParent();
     if(ports[i])ports[i].visible=!bar.getObjectByName('Cooling_Port_'+channel) && hsSpec?.form.kind!=='mono';
@@ -1343,8 +1355,9 @@ export async function createScene3D(element,options={}) {
     ghostOptics(lightingMode==='raytraced');
     return true;
   }
+  const holderModel = i => (i === 1 && hsSpec?.nirTm) || hsSpec?.tm;
   function hsSignature(i){
-    return hsSpec ? [hsSpec.form.id,hsSpec.cooling,hsSpec.tm.F1.join(','),hsSpec.tm.a.join(','),hsSpec.liftMm||0,highRes?1:0,installed[i].uuid].join('|') : '';
+    return hsSpec ? [hsSpec.form.id,hsSpec.cooling,holderModel(i).F1.join(','),holderModel(i).a.join(','),hsSpec.liftMm||0,highRes?1:0,installed[i].uuid].join('|') : '';
   }
   const wantsAssembly=spec=>spec && (spec.form.kind==='mono' || spec.cooling==='fan');
   function buildCustomHeatsink(i){
@@ -1352,9 +1365,9 @@ export async function createScene3D(element,options={}) {
     customHS[i]=null;
     for(const stray of installed[i].children.filter(c=>c.name==='Custom_Heatsink_Assembly')) stray.removeFromParent();
     if(!wantsAssembly(hsSpec)) return;
-    const a=createHeatsinkAssembly({form:hsSpec.form,tm:hsSpec.tm,cooling:hsSpec.cooling,liftMm:hsSpec.liftMm||0,highRes});
+    const a=createHeatsinkAssembly({form:hsSpec.form,tm:holderModel(i),cooling:hsSpec.cooling,liftMm:hsSpec.liftMm||0,highRes});
     a.signature=hsSignature(i);
-    const envBox=holderEnvelope(hsSpec.form,hsSpec.tm);
+    const envBox=holderEnvelope(hsSpec.form,holderModel(i));
     a.span=Math.max(envBox.y[1]-envBox.y[0],envBox.z[1]-envBox.z[0]+20);
     installed[i].add(a.root);
     customHS[i]=a;
@@ -1435,21 +1448,104 @@ export async function createScene3D(element,options={}) {
       });
     }
   }
-  // Excitation band-pass: a coated cover window flush in front of each UV LED row.
-  function setExcitationFilter(on,{tm=null,liftMm=0}={}){
-    lastFilterArgs = on && tm ? { on: true, tm, liftMm } : null;
+  function removeUvKit() {
+    if (!uvKit) return;
+    for (const [obj,visible] of uvKit.hidden) obj.visible=visible;
+    for (const [mesh, original] of uvKit.moved) {
+      mesh.geometry.dispose();
+      mesh.geometry=original;
+    }
+    uvKit.root.removeFromParent();
+    uvKit.root.traverse(o=>{if(o.isInstancedMesh)o.dispose();});
+    release(uvKit.root);
+    uvKit=null;
+  }
+
+  // Local coordinates in mm, normal out of the PCB. Both package drawings
+  // reference the same solder plane, 1.23 mm behind the original window.
+  function setUvPackage(choice, tm, lift) {
+    if (!tm) return;
+    uvFit=[choice,tm,lift];
+    uvScale=choice.uv_flux_W/7.96;
+    dirty=true;
+    const bar=installed[0], led=choice.led;
+    if (uvKit?.bar===bar && uvKit.id===choice.id && uvKit.tm===tm) return;
+    if (!led.vf && !uvKit) return;
+    removeUvKit();
+    if (led.vf) {
+      const root=new T.Group(), hidden=[], moved=[];
+      root.name='UV_Array_'+led.model;
+      bar.traverse(o=>{
+        if(!o.isMesh) return;
+        const names=[o.name,o.parent?.name,o.material?.name].join(' ');
+        if(/NVSU233B_Ceramic|Kovar_Window_Bezel|LED_Emitter_UV|LED_Die_Core_UV/i.test(names)){
+          hidden.push([o,o.visible]); o.visible=false;
+        }
+        // The GLB contains both mirror-image rows in each material primitive.
+        // Shift each half in bar-local coordinates, preserving the original
+        // buffer for the reference LED, HD swap and other station.
+        if (tm.setback && /^LED_(Housing|Heatsink)_UV/.test(o.parent?.name || '') &&
+            !/Optics_Carrier_Frame/.test(names) && !hidden.some(([m])=>m===o)) {
+          moved.push([o,o.geometry]);
+          const geom=o.geometry=o.geometry.clone(), pos=geom.attributes.position;
+          for(let k=0;k<pos.count;k++){
+            if(/Fastener_Stainless|Hex_Socket_Dark/.test(names) && pos.getX(k)<-29*mm) continue;
+            const y=pos.getY(k), z=pos.getZ(k), d=tm.setback*mm;
+            pos.setY(k,y-Math.sign(y)*tm.a[0]*d);
+            pos.setZ(k,z-tm.a[1]*d);
+          }
+          geom.computeBoundingBox();
+          geom.computeBoundingSphere();
+        }
+      });
+      const matrices=[];
+      for (const sign of [-1,1]) {
+        const n=vec(0,sign*tm.a[0],tm.a[1]).normalize(), x=vec(1,0,0);
+        const base=new T.Matrix4().makeBasis(x,vec(0,0,0).crossVectors(n,x),n);
+        for(let j=0;j<tm.leds_per_row;j++){
+          const p=vec((j-(tm.leds_per_row-1)/2)*tm.led_pitch_mm,sign*tm.F1[0],tm.F1[1]-lift);
+          matrices.push(base.clone().setPosition(p.addScaledVector(n,-1.23).multiplyScalar(mm)));
+        }
+      }
+      const part=(name,geometry,mat)=>{
+        geometry.scale(mm,mm,mm);
+        const mesh=new T.InstancedMesh(geometry,mat,matrices.length);
+        mesh.name=name; mesh.castShadow=!mat.transparent; mesh.receiveShadow=true;
+        matrices.forEach((m,i)=>mesh.setMatrixAt(i,m));
+        root.add(mesh);
+      };
+      const box=(x,y,h,z)=>new T.BoxGeometry(x,y,h).translate(0,0,z);
+      const dome=led.shape==='Dome', base=dome ? .55 : .80;
+      part('UV_Ceramic',box(3.5,3.5,base,base/2),new T.MeshStandardMaterial({color:0xe7e6dd,roughness:.43}));
+      part('Cathode_mark',new T.CircleGeometry(.125,16).translate(1.46,1.46,base+.003),
+        new T.MeshStandardMaterial({color:0x303442,roughness:.55}));
+      const die=new T.MeshStandardMaterial({name:'UV emitter',color:0x9582e0,roughness:.26,emissive:0x8054ff});
+      part('LED_Die_Core_UV',box(1.25,1.25,.04,base+.022),die);
+      const lens=new T.MeshPhysicalMaterial({color:0xd9d3ff,roughness:.12,transparent:true,opacity:.46,
+        clearcoat:1,depthWrite:false,envMapIntensity:1.75,side:T.DoubleSide});
+      const cap=dome ? new T.SphereGeometry(1.45,highRes?36:24,highRes?18:12,0,2*Math.PI,0,Math.PI/2)
+        .rotateX(Math.PI/2).translate(0,0,base) : box(2.64,2.64,.30,.95);
+      part(dome?'UV_Silicone_Dome':'UV_Flat_Window',cap,lens);
+      uvKit={bar,root,hidden,moved,tm,id:choice.id};
+      bar.add(root);
+    }
+    rig.refreshEmitters();
+  }
+
+  function setExcitationFilter(on,{tm=null,liftMm=0,emitter=null}={}){
+    lastFilterArgs = on && tm ? { on: true, tm, liftMm, emitter } : null;
     if(filterGroup){filterGroup.traverse(o=>{o.geometry?.dispose();o.material?.dispose?.();});filterGroup.removeFromParent();filterGroup=null;}
     if(!on || !tm){dirty=true;return;}
     filterGroup=new T.Group();
     filterGroup.name='Excitation_Filter_UV';
-    const mat=new T.MeshPhysicalMaterial({color:0x604aff,emissive:0x281473,metalness:.18,roughness:.16,transparent:true,opacity:.78,
+    const mat=new T.MeshPhysicalMaterial({color:0x604aff,emissive:0x281473,metalness:.18,roughness:.16,transparent:true,opacity:emitter?.vf ? .44 : .78,
       iridescence:.65,iridescenceIOR:1.85,iridescenceThicknessRange:[180,420],depthWrite:false,side:T.DoubleSide,name:'UV excitation plate'});
     const [ax,az]=tm.a,[tx,tz]=tm.t,F=[tm.F1[0],tm.F1[1]-liftMm];
     for(const s of [1,-1]){
       // Symmetrically aligned cover plate (52.5 x 5.2 x 0.6 mm) seated cleanly over the 13 LED windows.
       const g=new T.BoxGeometry(52.5*mm,5.2*mm,.6*mm);
       const m=new T.Mesh(g,mat);
-      const w=.55, u=.25;
+      const w=.55+(emitter?.height ?? 1.23)-1.23, u=.25;
       const cy=F[0]+u*tx+w*ax, cz=F[1]+u*tz+w*az;
       m.position.set(0,s*cy*mm,cz*mm);
       m.rotation.x=s*Math.atan2(ax,-az);
@@ -1515,6 +1611,7 @@ export async function createScene3D(element,options={}) {
       // Preserve live PC screen mesh, detach temporary overlays/heatsinks cleanly
       ghostOptics(false);
       ghostHolder(false);
+      removeUvKit();
       const liveScreen = scene.getObjectByName('PC_Live_Screen');
       if (liveScreen) liveScreen.removeFromParent();
       if (filterGroup) filterGroup.removeFromParent();
@@ -1556,6 +1653,7 @@ export async function createScene3D(element,options={}) {
       rig.setGlbHeatsinkHidden(Boolean(hsSpec?.form?.kind === 'mono'));
       for (let i = 0; i < 2; i++) buildCustomHeatsink(i);
       updateCooler();
+      if (uvFit) setUvPackage(...uvFit);
       if (lastFilterArgs?.on) setExcitationFilter(true, lastFilterArgs);
       rig.refreshEmitters();
     } else {
@@ -1674,7 +1772,7 @@ export async function createScene3D(element,options={}) {
   const api={
     canvas,scene,camera,renderer,controls,simulation:sim,fallbackModules,
     setParams,setState:setParams,setPreset,setCameraPreset:setPreset,fitRulerToDy,
-    resetView,setAnimated,swapLEDBar,setLedOpticsOverlay,setHeatsinksVisible,setLedOpticalGeometry,
+    resetView,setAnimated,swapLEDBar,setUvPackage,setLedOpticsOverlay,setHeatsinksVisible,setLedOpticalGeometry,
     setLightingMode,setSimpleHud,setHighRes,isHighRes:()=>highRes,start,stop,resize,dispose,
     setDimensions(list){hud.setDims(list);dirty=true;},
     /** Fly to a box (mm, world), seen from dir (default 3/4 view). */

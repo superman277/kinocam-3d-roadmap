@@ -57,7 +57,11 @@ export function attachThermalView(view, channel, model, liftMm = 0) {
       .replace('#include <common>', '#include <common>\nuniform mat4 toBar;\nuniform float lift;\nvarying vec2 vSection;\nvarying vec3 vViewPoint;')
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
         vViewPoint = mvPosition.xyz;
-        vec4 barP = toBar * modelMatrix * vec4(transformed, 1.);
+        vec4 local = vec4(transformed, 1.);
+        #ifdef USE_INSTANCING
+          local = instanceMatrix * local;
+        #endif
+        vec4 barP = toBar * modelMatrix * local;
         vSection = barP.yz * 1000. + vec2(0., lift);`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
