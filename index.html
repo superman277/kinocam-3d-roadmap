@@ -1001,7 +1001,6 @@
               <section class="uv-source" id="th-source" aria-label="UV emitter">
                 <label for="th-led-choice">UV LED</label>
                 <select class="sel sel--sm" id="th-led-choice" disabled></select>
-                <div class="uv-summary adv-only" id="th-led-summary"></div>
                 <span class="uv-loading" role="status" hidden></span>
               </section>
               <section id="th-kpis" class="lab-kpis"></section>
@@ -1039,7 +1038,7 @@
                 </div>
               </details>
               <div class="ctrl__row heat-scale-row adv-only">
-                <span class="ctrl__label" title="Absolute saturates at the selected junction limit. Gradient spans at least three times the current spread and follows the hottest point.">Colour scale</span>
+                <span class="ctrl__label" title="Absolute saturates at the selected junction limit. Gradient fits the current cool-to-hot spread across the head.">Colour scale</span>
                 <div class="seg" role="group" aria-label="Colour scale">
                   <button class="seg__btn is-active" type="button" data-th-scale="absolute" aria-pressed="true">Absolute</button>
                   <button class="seg__btn" type="button" data-th-scale="gradient" aria-pressed="false">Gradient</button>

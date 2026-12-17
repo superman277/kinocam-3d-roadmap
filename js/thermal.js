@@ -544,18 +544,19 @@ export function makeFieldSampler(model) {
 }
 
 /** Keep absolute temperatures comparable across holders. In gradient mode,
- * start at three times the spatial spread. If necessary, widen the scale to
- * avoid clipping the coolest point without changing the hottest colour. */
+ * fit the palette tightly to the active cool-to-hot spread across the head
+ * (with a 2 °C minimum span and a small cool-side margin, never below ambient). */
 export function thermalRange(run, sample, mode) {
   const base = run.ambientC, ceiling = run.ceiling ?? NICHIA.tj_max;
   if (mode !== 'gradient') return [base, ceiling];
   const hot = Math.max(sample.tj, sample.tmax);
   let cold = Math.min(sample.tj, sample.tmax);
   for (const n of run.model.solidIdx) cold = Math.min(cold, sample.field[n]);
-  const fraction = Math.max(0, Math.min(1, (hot - base) / (ceiling - base)));
-  const span = Math.max(3 * Math.max(.2, hot - cold), (hot - cold) / Math.max(1e-6, fraction));
-  const lo = Math.min(cold, hot - fraction * span);
-  return [lo, lo + span];
+  const spread = Math.max(0, hot - cold);
+  const pad = spread < 2 ? (2 - spread) * 0.5 : 0.06 * spread;
+  const lo = Math.max(base, cold - pad);
+  const hi = Math.max(hot, lo + Math.max(2, spread + pad));
+  return [lo, hi];
 }
 
 /** Turbo (Mikhailov 2019) with blue ambient and a bright red hot end. */

@@ -1642,9 +1642,10 @@ button { cursor: pointer; }
 .spec-card strong { font-weight: 500; color: var(--ink); text-align: right; line-height: 1.35; }
 .spec-card p { grid-column: 1 / -1; margin: 0 0 4px; font-size: 11px; line-height: 1.45; color: var(--ink-3); }
 .th-map-window { width: clamp(272px, 26.4vw, 383px); }
+#th-kpis .lab-kpi { border-bottom: 0; }
 .th-map-window .heat-readouts strong { font-size: 12.5px; }
 .th-map-window .heat-readouts div { padding: 4px 6px; }
-.th-map-window .heat-chart { height: 108px; }
+.th-map-window .heat-chart { height: 120px; }
 .th-map-window .map-win__head .mono-muted { max-width: 58%; }
 .th-map-window .map-win__body { display: flex; flex-direction: column; gap: 7px; }
 .th-section { width: 100%; display: block; border: 1px solid var(--border); border-radius: 3px; background: #0a0b0e; }

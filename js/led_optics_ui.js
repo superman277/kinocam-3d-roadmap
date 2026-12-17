@@ -123,7 +123,9 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
       simpleNote.textContent = led.vf ? '25 °C ref · warms lower under load (Thermal)' : '';
       simpleNote.title = led.vf ? 'Optical estimates use the 25 °C solder reference; steady-state output under passive/active cooling is shown in the Thermal tab.' : '';
     }
-    $('th-led-summary').innerHTML = `<span>Junction to solder</span><strong>${led.rth_js} K/W · ${led.tj_max} °C max</strong>` + warning;
+    if ($('th-led-summary')) {
+      $('th-led-summary').innerHTML = `<span>Junction to solder</span><strong>${led.rth_js} K/W · ${led.tj_max} °C max</strong>` + warning;
+    }
   }
 
   function sourceStatus(message) {

@@ -218,13 +218,11 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
     dom.tmax.textContent = s.tmax.toFixed(1) + ' °C';
     dom.tj.textContent = s.tj.toFixed(1) + ' °C';
     dom.tj.className = cls(s.tj);
-    const led = $('th-led-value'), holder = $('th-holder-value');
-    if (led && holder) {
+    const led = $('th-led-value');
+    if (led) {
       led.textContent = dom.tj.textContent;
       led.className = 'lab-kpi__val ' + tjClass(s.tj);
-      holder.textContent = dom.tmax.textContent;
-      $('th-led-label').textContent = steady ? 'Steady LED' : 'LED now';
-      $('th-holder-label').textContent = steady ? 'Steady holder' : 'Holder now';
+      if ($('th-led-label')) $('th-led-label').textContent = steady ? 'Steady LED' : 'LED now';
     }
     dom.steady.textContent = run.steadyTj.toFixed(1) + ' °C';
     dom.steady.className = cls(run.steadyTj);
@@ -320,8 +318,9 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
     const ctx = c.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    const padL = 30, padR = 8, padT = 8, padB = 16;
-    const top = Math.max(run.steadyTj, ...run.tj, 60) * 1.06;
+    const padL = 30, padR = 8, padT = 20, padB = 16;
+    const peak = Math.max(run.steadyTj, ...run.tj, 60);
+    const top = Math.max(peak * 1.06, peak > limits().tj_rated * 0.85 ? limits().tj_max * 1.04 : 0);
     const sx = x => padL + (W - padL - padR) * x / 3600;
     const sy = y => padT + (H - padT - padB) * (1 - (y - lo) / (top - lo));
     ctx.font = '9.5px "JetBrains Mono", Consolas, monospace';
@@ -356,16 +355,19 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
         ctx.fillStyle = col; ctx.beginPath(); ctx.arc(sx(t), sy(v), 2.4, 0, Math.PI * 2); ctx.fill();
       }
     }
-    const items = [['fins', 'rgba(160,170,190,.9)'], ['T max', '#f4f4f6'], ['Tj', '#ff7a45'], ...(run.water ? [['coolant', '#5aa9ff']] : [])];
-    const totalW = items.reduce((sum, [label]) => sum + ctx.measureText(label).width + 10, 0) - 4;
-    const ly = padT + 7;
-    ctx.fillStyle = 'rgba(12,12,15,.82)';
-    ctx.fillRect(W - padR - totalW - 5, padT - 1, totalW + 6, 13);
-    ctx.textAlign = 'right';
-    let x = W - padR - 2;
+    // Dedicated top legend strip cleanly above padT so long-time curves & limit lines are never covered.
+    const items = [['Tj', '#ff7a45'], ['T max', '#f4f4f6'], ['fins', 'rgba(160,170,190,.9)'], ...(run.water ? [['coolant', '#5aa9ff']] : [])];
+    const ly = 9.5;
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    let lx = padL;
     for (const [label, col] of items) {
-      ctx.fillStyle = col; ctx.fillText(label, x, ly); x -= ctx.measureText(label).width + 10;
+      ctx.strokeStyle = col; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + 9, ly); ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.fillText(label, lx + 12, ly + .5);
+      lx += 12 + ctx.measureText(label).width + 12;
     }
+    ctx.textBaseline = 'alphabetic';
   }
 
   /* ---------------- panels ---------------- */
@@ -376,9 +378,7 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
     const st = run.steadyInfo, t95 = run.t95, idle = st.heatW < 1e-6;
     dom.kpis.innerHTML = `
       <div class="lab-kpi"><span id="th-led-label" class="lab-kpi__lbl">LED now</span><strong id="th-led-value" class="lab-kpi__val">–</strong></div>
-      <div class="lab-kpi"><span id="th-holder-label" class="lab-kpi__lbl">Holder now</span><strong id="th-holder-value" class="lab-kpi__val">–</strong></div>
-      <div class="lab-kpi adv-only"><span class="lab-kpi__lbl">R junction→air</span><strong class="lab-kpi__val">${idle ? '—' : st.rJA.toFixed(2) + ' K/W'}</strong></div>
-      <div class="lab-kpi adv-only"><span class="lab-kpi__lbl">95 % warm-up</span><strong class="lab-kpi__val">${idle ? 'Ambient' : t95 ? fmtClock(t95) + ' min' : run.done === false ? 'solving…' : '> 60 min'}</strong></div>`;
+      <div class="lab-kpi"><span class="lab-kpi__lbl">95 % warm-up</span><strong class="lab-kpi__val">${idle ? 'Ambient' : t95 ? fmtClock(t95) + ' min' : run.done === false ? 'solving…' : '> 60 min'}</strong></div>`;
   }
 
   function renderDesignPanel() { renderList(); renderFacts(); drawCompare(); renderCoolingFacts(); }
