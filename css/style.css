@@ -1588,6 +1588,11 @@ button { cursor: pointer; }
 .lab-map-window.is-min .map-win__head { border-bottom: 0; }
 .map-win__body { padding: 8px 10px 9px; }
 .map-irr .legend-row { margin-bottom: 6px; }
+.map-ray-legend { display: flex; align-items: center; gap: 10px; font-size: 10.5px; color: var(--ink-2); }
+.map-ray-key { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-family: var(--font-mono); font-size: 10px; }
+.map-ray-dot { width: 7px; height: 7px; border-radius: 50%; background: #ad99ff; display: inline-block; flex-shrink: 0; }
+.map-ray-dot--spill { background: #71bde6; }
+.map-ray-legend .map-ray-note { margin-left: auto; }
 .map-irr .axis-row { display: flex; justify-content: space-between; margin-top: 4px; font-size: 10px; color: var(--ink-3); font-family: var(--font-mono); }
 .map-heat { display: flex; flex-direction: column; gap: 7px; }
 .heat-readouts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }

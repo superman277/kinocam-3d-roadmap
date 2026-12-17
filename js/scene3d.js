@@ -1813,6 +1813,7 @@ export async function createScene3D(element,options={}) {
     },
     getBelt:()=>belt,
     getLedField:()=>ledOverlay.getField(),
+    getLedRays:()=>ledOverlay.getDrawnRays(),
     /** JPEG snapshots of camera presets (3D + overlay), then the view is restored. */
     captureViews(names=['isometric'],{width=1600,hide=[]}={}){
       // Objects left out of the shots (for example the PC beside a station).

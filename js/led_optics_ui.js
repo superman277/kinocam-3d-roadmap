@@ -336,26 +336,115 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     canvas.width = W * 2; canvas.height = H * 2;
     const ctx = canvas.getContext('2d');
     ctx.scale(2, 2);
-    const off = document.createElement('canvas');
-    off.width = ny; off.height = rows;
-    const octx = off.getContext('2d');
-    const img = octx.createImageData(ny, rows);
-    for (let ix = r0; ix < r1; ix++) for (let iy = 0; iy < ny; iy++) {
-      const [r, g, b] = infernoSample(v[ix * ny + iy]);
-      const o = ((r1 - 1 - ix) * ny + ny - 1 - iy) * 4;
-      img.data[o] = r; img.data[o + 1] = g; img.data[o + 2] = b; img.data[o + 3] = 255;
-    }
-    octx.putImageData(img, 0, 0);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(off, 0, 0, W, H);
 
-    // Dashed target box for the active belt width (40 x 4 mm or 50 x 4 mm)
     const halfL = beltMm * 0.5;
     const pxLeft = ((-halfL - e.y0) / (e.y1 - e.y0)) * W;
     const pxRight = ((halfL - e.y0) / (e.y1 - e.y0)) * W;
     const pyTop = ((-2.0 - xa) / (xb - xa)) * H;
     const pyBot = ((2.0 - xa) / (xb - xa)) * H;
+
+    const rayMode = !state.smooth;
+    if (dom.mapTitle) dom.mapTitle.textContent = rayMode ? '2D Belt Ray Map' : '2D Belt Irradiance Map';
+    if ($('map-irr-legend')) $('map-irr-legend').hidden = rayMode;
+    if ($('map-ray-legend')) $('map-ray-legend').hidden = !rayMode;
+
+    if (rayMode) {
+      // Dark optical spot-diagram grid matching the exact individual rays drawn in 3D
+      ctx.fillStyle = '#08090f';
+      ctx.fillRect(0, 0, W, H);
+      // Shade zones outside the active conveyor belt width
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+      ctx.fillRect(0, 0, pxLeft, H);
+      ctx.fillRect(pxRight, 0, W - pxRight, H);
+      // Subtle mm reference grid
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.11)';
+      ctx.lineWidth = 1;
+      for (const xm of [-30, -20, -10, 0, 10, 20, 30]) {
+        const gx = ((xm - e.y0) / (e.y1 - e.y0)) * W;
+        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
+      }
+      for (const ym of [-8, -4, 0, 4, 8]) {
+        const gy = ((xb - ym) / (xb - xa)) * H;
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
+      }
+      // Subtle active belt boundaries
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+      ctx.beginPath();
+      ctx.moveTo(pxLeft, 0); ctx.lineTo(pxLeft, H);
+      ctx.moveTo(pxRight, 0); ctx.lineTo(pxRight, H);
+      ctx.stroke();
+
+      const drawn = getSceneView?.()?.getLedRays?.();
+      const matching = drawn && drawn.preset === preset.id && drawn.band === state.band ? drawn : null;
+      const powerOn = (m?.scale ?? 1) > 0;
+      const showRays = state.showRays && powerOn && Boolean(matching);
+      const hitPaths = showRays ? (matching.hit || []) : [];
+      const missPaths = showRays && state.showMissRays ? (matching.miss || []) : [];
+      const nTotal = hitPaths.length + missPaths.length;
+      const rDot = Math.max(1.85, Math.min(4.2, 8.8 / Math.pow(Math.max(16, nTotal), 0.20)));
+      const baseAlpha = Math.max(0.30, Math.min(0.96, 11.5 / Math.sqrt(Math.max(32, nTotal))));
+      const weightFn = matching?.rayWeight || null;
+      const hitRGB = state.band === 'nir' ? [255, 134, 112] : [192, 168, 255];
+      const missRGB = [122, 206, 245];
+      const drawHalo = nTotal <= 1024;
+
+      let plottedHits = 0, plottedSpill = 0;
+      if (nTotal > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const drawGroup = (paths, rgb, isSpill) => {
+          const dim = isSpill ? 0.78 : 1.0;
+          for (const p of paths) {
+            const xMm = p[p.length - 3], yMm = p[p.length - 2];
+            if (xMm < e.y0 || xMm > e.y1 || yMm < xa || yMm > xb) continue;
+            const px = ((xMm - e.y0) / (e.y1 - e.y0)) * W;
+            const py = ((xb - yMm) / (xb - xa)) * H;
+            const w = weightFn ? 0.42 + 0.58 * weightFn(p) : 1.0;
+            const a = Math.min(0.96, baseAlpha * dim * w);
+            if (drawHalo) {
+              ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(a * 0.26).toFixed(3)})`;
+              ctx.beginPath();
+              ctx.arc(px, py, rDot * 1.9, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a.toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(px, py, rDot, 0, Math.PI * 2);
+            ctx.fill();
+            if (isSpill) plottedSpill++; else plottedHits++;
+          }
+        };
+        drawGroup(missPaths, missRGB, true);
+        drawGroup(hitPaths, hitRGB, false);
+        ctx.restore();
+      }
+
+      if ($('map-ray-dot-hit')) $('map-ray-dot-hit').style.background = state.band === 'nir' ? '#ff7765' : '#ad99ff';
+      if ($('map-ray-hit-lbl')) $('map-ray-hit-lbl').textContent = `${state.band.toUpperCase()} target (${plottedHits.toLocaleString('en-US')})`;
+      if ($('map-ray-spill-wrap')) $('map-ray-spill-wrap').hidden = !state.showMissRays;
+      if ($('map-ray-spill-lbl')) $('map-ray-spill-lbl').textContent = `Spill (${plottedSpill.toLocaleString('en-US')})`;
+      if ($('map-ray-meta')) {
+        $('map-ray-meta').textContent = !powerOn ? '0 W · off'
+          : !state.showRays ? 'rays off'
+          : (state.filter && state.band === 'uv' ? 'filtered' : '');
+      }
+    } else {
+      const off = document.createElement('canvas');
+      off.width = ny; off.height = rows;
+      const octx = off.getContext('2d');
+      const img = octx.createImageData(ny, rows);
+      for (let ix = r0; ix < r1; ix++) for (let iy = 0; iy < ny; iy++) {
+        const [r, g, b] = infernoSample(v[ix * ny + iy]);
+        const o = ((r1 - 1 - ix) * ny + ny - 1 - iy) * 4;
+        img.data[o] = r; img.data[o + 1] = g; img.data[o + 2] = b; img.data[o + 3] = 255;
+      }
+      octx.putImageData(img, 0, 0);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(off, 0, 0, W, H);
+    }
+
+    // Dashed target box for the active belt width (40 x 4 mm or 50 x 4 mm)
     ctx.save();
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.6;

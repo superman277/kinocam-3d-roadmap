@@ -914,11 +914,16 @@
                 </header>
                 <div class="map-win__body">
                   <div id="map-irr" class="map-irr">
-                    <div class="legend-row">
+                    <div id="map-irr-legend" class="legend-row">
                       <span class="mono-muted">0</span>
                       <span id="study-legend-bar" class="legend-bar"></span>
                       <span id="study-legend-max" class="mono-val">7.85 W/cm²</span>
                       <span id="map-ray-note" class="mono-muted map-ray-note"></span>
+                    </div>
+                    <div id="map-ray-legend" class="legend-row map-ray-legend" hidden>
+                      <span class="map-ray-key"><i id="map-ray-dot-hit" class="map-ray-dot"></i><span id="map-ray-hit-lbl">Target</span></span>
+                      <span id="map-ray-spill-wrap" class="map-ray-key"><i class="map-ray-dot map-ray-dot--spill"></i><span id="map-ray-spill-lbl">Spill</span></span>
+                      <span id="map-ray-meta" class="mono-muted map-ray-note"></span>
                     </div>
                     <canvas id="study-emap-canvas" class="emap-canvas"></canvas>
                     <div class="axis-row"><span>−32 mm</span><span>along the line (X) · ±12 mm across</span><span>+32 mm</span></div>

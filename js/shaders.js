@@ -809,6 +809,7 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     clearBeams();
     root.userData.displayed=0;
     if(state.smooth) {
+      drawnRays=null;
       buildDensity(rays,hits,spill);
       return;
     }
@@ -831,6 +832,7 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     hitLines = buildLineSegments(hitSel, hitMat, 'MC_Rays_Hit');
     missLines = buildLineSegments(missSel, missMat, 'MC_Rays_Spill');
     lostLines = buildLineSegments(lostSel, lostMat, 'MC_Rays_Lost');
+    drawnRays = {hit: hitSel, miss: missSel, lost: lostSel, preset: presetData.id, band: state.band, rayWeight: state.rayWeight, showMiss: state.missRays};
     root.userData.displayed = hitLines.userData.paths + missLines.userData.paths + lostLines.userData.paths;
     styleRays();
   }
@@ -926,7 +928,7 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
   // of the ray drawing controls. Estimate incidence losses against distance
   // from the centre of the line, pooling the two symmetric boards. Do this
   // separately for the dense hit sample and the unbiased spill sample.
-  let rayField=null, emapInfo=null;
+  let rayField=null, emapInfo=null, drawnRays=null;
   function computeRayField(hits,spill) {
     if(!emapInfo)return null;
     const {e,nx,ny,values}=emapInfo;
@@ -1105,6 +1107,8 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     isSmooth: () => state.smooth && state.rays,
     /** Complete trace, with a display-only low-pass filter. */
     getField: () => rayField,
+    /** Exact individual ray paths currently drawn in 3D when smooth density is off. */
+    getDrawnRays: () => drawnRays,
     getViewport: () => viewport.value,
     setStation(yMm) { surface.station.value = yMm; root.position.y = yMm * MM; },
     setOptions(opts = {}) {
