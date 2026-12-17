@@ -8,10 +8,10 @@ export const UV_SOURCES = Object.freeze({
   nichia_20w: {model:'NVSU233B', vendor:'Nichia', shape:'Flat', height:1.23, peak:365, fwhm:9,
     beam:120, rated:1.45, tj_max:130, rth_js:3.9, tj_rated:85},
   CUN66A1G: {model:'CUN66A1G', vendor:'Seoul Viosys', shape:'Dome', height:2, peak:367, fwhm:10,
-    beam:125, rated:2, tj_max:90, rth_js:4.6, tj_rated:85, pad:1.30*3.30,
+    beam:125, rated:2, tj_max:90, rth_js:4.6, tj_rated:85, pad:1.30*3.30, padDims:[1.30,3.30],
     vf:[3.37,3.47,3.54,3.63,3.70], rel:[.20,.40,.60,.81,1], temp:[1,.94,.87,.80,.74], dv:-.0019},
   CUN6GF1A: {model:'CUN6GF1A', vendor:'Seoul Viosys', shape:'Flat', height:1.10, peak:367, fwhm:11,
-    beam:115, rated:1.4, tj_max:125, rth_js:5.0, tj_rated:85, pad:1.30*3.20,
+    beam:115, rated:1.4, tj_max:125, rth_js:5.0, tj_rated:85, pad:1.30*3.20, padDims:[1.30,3.20],
     vf:[3.40,3.49,3.56,3.63,3.70], rel:[.20,.41,.61,.81,1], temp:[1,.95,.89,.82,.74], dv:-.0017},
 });
 export const sourceFor = id => UV_SOURCES[id] || UV_SOURCES.nichia_20w;

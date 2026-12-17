@@ -117,6 +117,12 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
       (P_el_W > 20 ? '<em>Above the 20 W T-Light rating</em>' : '');
     $('study-led-summary').innerHTML = `<span>${led.peak} nm · ${led.fwhm} nm FWHM</span><strong>${led.beam}° · ${led.height.toFixed(2)} mm</strong>
       <span>${drive} · ${led.vf ? '25 °C solder' : 'reference'}</span><strong>${uv_flux_W.toFixed(2)} W UV</strong>` + mount + warning;
+    const simpleNote = $('study-led-simple-note');
+    if (simpleNote) {
+      simpleNote.hidden = !led.vf;
+      simpleNote.textContent = led.vf ? '25 °C ref · warms lower under load (Thermal)' : '';
+      simpleNote.title = led.vf ? 'Optical estimates use the 25 °C solder reference; steady-state output under passive/active cooling is shown in the Thermal tab.' : '';
+    }
     $('th-led-summary').innerHTML = `<span>Junction to solder</span><strong>${led.rth_js} K/W · ${led.tj_max} °C max</strong>` + warning;
   }
 
@@ -485,7 +491,13 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     const p = getPreset();
     if (!p) return;
     // The plate belongs to the VIS illuminator even while inspecting NIR.
-    getSceneView?.()?.setExcitationFilter?.(state.filter, {emitter: getChoice().led, tm: p.thermal_model, liftMm: p.geometry?.mount_lift_mm ?? 0});
+    getSceneView?.()?.setExcitationFilter?.(state.filter, {
+      emitter: getChoice().led,
+      tm: p.thermal_model,
+      liftMm: p.geometry?.mount_lift_mm ?? 0,
+      presetId: p.id,
+      family: p.family,
+    });
     const badge = $('lab-filter-badge'), meta = getFilterMeta();
     if (badge) {
       badge.hidden = !state.filter || state.band !== 'uv';

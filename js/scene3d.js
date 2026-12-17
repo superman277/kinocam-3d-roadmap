@@ -1458,6 +1458,7 @@ export async function createScene3D(element,options={}) {
     uvKit.root.removeFromParent();
     uvKit.root.traverse(o=>{if(o.isInstancedMesh)o.dispose();});
     release(uvKit.root);
+    uvKit.bar.userData.blockerVersion = (uvKit.bar.userData.blockerVersion || 0) + 1;
     uvKit=null;
   }
 
@@ -1469,7 +1470,7 @@ export async function createScene3D(element,options={}) {
     uvScale=choice.uv_flux_W/7.96;
     dirty=true;
     const bar=installed[0], led=choice.led;
-    if (uvKit?.bar===bar && uvKit.id===choice.id && uvKit.tm===tm) return;
+    if (uvKit?.bar===bar && uvKit.id===choice.id && uvKit.tm===tm && uvKit.highRes===highRes) return;
     if (!led.vf && !uvKit) return;
     removeUvKit();
     if (led.vf) {
@@ -1526,27 +1527,40 @@ export async function createScene3D(element,options={}) {
       const cap=dome ? new T.SphereGeometry(1.45,highRes?36:24,highRes?18:12,0,2*Math.PI,0,Math.PI/2)
         .rotateX(Math.PI/2).translate(0,0,base) : box(2.64,2.64,.30,.95);
       part(dome?'UV_Silicone_Dome':'UV_Flat_Window',cap,lens);
-      uvKit={bar,root,hidden,moved,tm,id:choice.id};
+      uvKit={bar,root,hidden,moved,tm,id:choice.id,highRes};
       bar.add(root);
+      bar.userData.blockerVersion = (bar.userData.blockerVersion || 0) + 1;
     }
     rig.refreshEmitters();
   }
 
-  function setExcitationFilter(on,{tm=null,liftMm=0,emitter=null}={}){
-    lastFilterArgs = on && tm ? { on: true, tm, liftMm, emitter } : null;
+  // Clear window-to-lens gaps (mm) for legacy NVSU233B (zero PCB setback) on close lenses.
+  const LEGACY_LENS_GAP = Object.freeze({
+    cat_rod4_fq: 0.48, cat_rod5_bk7: 0.72, side_asph: 0.36, cat_os1010: 0.28, cat_eo13469: 0.22,
+  });
+  function setExcitationFilter(on,{tm=null,liftMm=0,emitter=null,presetId=null,family=null}={}){
+    lastFilterArgs = on && tm ? { on: true, tm, liftMm, emitter, presetId, family } : null;
     if(filterGroup){filterGroup.traverse(o=>{o.geometry?.dispose();o.material?.dispose?.();});filterGroup.removeFromParent();filterGroup=null;}
     if(!on || !tm){dirty=true;return;}
     filterGroup=new T.Group();
     filterGroup.name='Excitation_Filter_UV';
     const mat=new T.MeshPhysicalMaterial({color:0x604aff,emissive:0x281473,metalness:.18,roughness:.16,transparent:true,opacity:emitter?.vf ? .44 : .78,
       iridescence:.65,iridescenceIOR:1.85,iridescenceThicknessRange:[180,420],depthWrite:false,side:T.DoubleSide,name:'UV excitation plate'});
-    const [ax,az]=tm.a,[tx,tz]=tm.t,F=[tm.F1[0],tm.F1[1]-liftMm];
+    const [ax,az]=tm.a,F=[tm.F1[0],tm.F1[1]-liftMm];
+    const isReflector = family === 'side_ellipse' || family === 'side_facet' ||
+      /^(side_ellipse|cat_facet)/.test(presetId || '');
+    const isDome = emitter?.shape === 'Dome';
+    // Keep plate centered on the optical axis (u = 0) and strictly inside reflector
+    // walls and end mirrors (51.4 mm length clears End_Mirror_Al at x = -25.78 mm).
+    const plateLen = 51.4;
+    const plateW = isReflector ? (isDome ? 4.10 : 3.20) : 4.20;
+    const legacyGap = !tm.setback && !emitter?.vf ? LEGACY_LENS_GAP[presetId] : null;
+    const plateThick = legacyGap ? Math.min(0.60, legacyGap * 0.68) : 0.60;
+    const w = legacyGap ? legacyGap * 0.50 : 0.55 + (emitter?.height ?? 1.23) - 1.23;
     for(const s of [1,-1]){
-      // Symmetrically aligned cover plate (52.5 x 5.2 x 0.6 mm) seated cleanly over the 13 LED windows.
-      const g=new T.BoxGeometry(52.5*mm,5.2*mm,.6*mm);
+      const g=new T.BoxGeometry(plateLen*mm,plateW*mm,plateThick*mm);
       const m=new T.Mesh(g,mat);
-      const w=.55+(emitter?.height ?? 1.23)-1.23, u=.25;
-      const cy=F[0]+u*tx+w*ax, cz=F[1]+u*tz+w*az;
+      const cy=F[0]+w*ax, cz=F[1]+w*az;
       m.position.set(0,s*cy*mm,cz*mm);
       m.rotation.x=s*Math.atan2(ax,-az);
       m.name='UV_Filter_Plate_'+(s>0?'A':'B');
@@ -1657,9 +1671,10 @@ export async function createScene3D(element,options={}) {
       if (lastFilterArgs?.on) setExcitationFilter(true, lastFilterArgs);
       rig.refreshEmitters();
     } else {
-      // Rebuild procedural custom heatsinks at higher/standard segment resolution
+      // Rebuild procedural custom heatsinks and UV package geometry at matching resolution
       for (let i = 0; i < 2; i++) if (wantsAssembly(hsSpec)) buildCustomHeatsink(i);
       updateCooler();
+      if (uvFit) setUvPackage(...uvFit);
     }
 
     // 5. Apply max anisotropic filtering (up to 16x) across every texture in the scene

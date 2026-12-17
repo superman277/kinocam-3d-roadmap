@@ -34,6 +34,7 @@ const SIGMA = 5.670374e-8;
 const R_TIM = 1.0e-4;     // m^2 K/W, 0.3 mm silicone pad (3 W/m K)
 const R_DIEL = 3.4e-5;    // m^2 K/W, 75 um MCPCB dielectric (2.2 W/m K) under each LED
 const LED_PAD_M2 = 3.5e-3 * 3.5e-3;
+const CU_SPREAD_MM = 0.70; // 2 oz Cu (70 um) lateral spreading over 75 um dielectric, bounded to package cell
 const EMISSIVITY = 0.85;  // black anodised
 const AIR = Object.freeze({mu: 1.85e-5, rho: 1.16, nu: 1.6e-5, k: .0263, pr: .71});
 const H2O = Object.freeze({mu: 7.97e-4, rho: 996, k: .615, cp: 4180, pr: 5.4});
@@ -320,8 +321,10 @@ function setup(model, {uvSource = null, powerW = 20, heatW = null, electricalW =
   const led = sourceFor(uvSource);
   const variable = !!led.vf;
   const elecW = electricalW ?? (variable ? powerW : heatW != null ? heatW / (1 - wallPlugEfficiency(powerW)) : powerW);
-  let rowW = variable ? uvPoint(uvSource, elecW).heatW / 2 : heatW != null ? heatW / 2 : ledHeat(powerW).rowW;
-  const padArea = led.pad ? led.pad * 1e-6 : LED_PAD_M2;
+  let rowW = variable ? uvPoint(uvSource, elecW).heatW / 2 : heatW != null ? heatW / 2 : ledHeat(elecW).rowW;
+  const padArea = led.padDims
+    ? Math.min(3.5, led.padDims[0] + 2 * CU_SPREAD_MM) * Math.min(3.5, led.padDims[1] + 2 * CU_SPREAD_MM) * 1e-6
+    : led.pad ? led.pad * 1e-6 : LED_PAD_M2;
   // Package rise uses electrical input per LED. The dielectric carries net heat.
   const ledElecW = elecW / (2 * LEDS_PER_ROW);
   const Q = new Float64Array(N);
@@ -461,7 +464,7 @@ export function simulateThermalAsync(model, opts = {}, onProgress = null, {slice
     return factors.get(h);
   };
   const frames = [], times = [], tmax = [], tj = [], tsink = [], tw = [];
-  let T = new Float64Array(N).fill(Ta), Tw = Ta, t = 0, coeff = s.coefficients(T), lastCoeff = 0;
+  let T = new Float64Array(N).fill(Ta), Tw = Ta, t = 0, coeff = s.coefficients(T), lastCoeff = 0, lastHeat = -Infinity;
   const rhs = new Float64Array(N), x = new Float64Array(N);
   const save = time => {
     const f = new Float32Array(solidIdx.length);
@@ -473,7 +476,7 @@ export function simulateThermalAsync(model, opts = {}, onProgress = null, {slice
   const run = {
     model, ceiling: sourceFor(opts.uvSource).tj_max, cooling: opts.cooling || 'passive', ambientC: Ta, saveEvery, times, frames, tmax, tj, tsink, tw,
     steady: steady.field, steadyMax: steady.tmax, steadyTj: steady.tj, steadyInfo: steady, t95: null,
-    ledW: s.ledW, rowW: s.rowW, heatW: s.rowW * 2, h: steady.h, fan: s.fan, water: s.water, done: false, progress: 0,
+    ledW: steady.ledW, rowW: steady.heatW / 2, heatW: steady.heatW, h: steady.h, fan: s.fan, water: s.water, done: false, progress: 0,
     /** Linear interpolation between saved frames (clamped to what is solved). */
     sample(time) {
       const last = times[times.length - 1];
@@ -492,7 +495,7 @@ export function simulateThermalAsync(model, opts = {}, onProgress = null, {slice
       const until = performance.now() + sliceMs;
       while (t < tEnd - 1e-9 && performance.now() < until) {
         const h = t < 60 ? dt1 : dt2;
-        s.refreshHeat(T);
+        if (t - lastHeat >= (t < 120 ? 5 : 20)) { s.refreshHeat(T); lastHeat = t; }
         if (t - lastCoeff >= (t < 120 ? 10 : 40)) { coeff = s.coefficients(T); lastCoeff = t; }
         const Lf = factorFor(h);
         for (let n = 0; n < N; n++) {

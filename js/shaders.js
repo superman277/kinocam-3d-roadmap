@@ -654,8 +654,12 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
   product.frustumCulled=false;
   product.matrixAutoUpdate=false;
   pass.add(product,blockers);
-  let sourceHead=null,proxy=null;
+  let sourceHead=null,sourceVer=-1,proxy=null;
   const savedColor=new T.Color();
+  function clearBlockers(){
+    for(const c of blockers.children) if(c.isInstancedMesh) c.dispose();
+    blockers.clear();
+  }
   function prepareDensity(renderer,camera,head){
     screen.visible=false;
     const mesh=beams.children[0];
@@ -664,13 +668,22 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     // At rig scale use normal scene depth for all surrounding components.
     const span=camera.position.distanceTo(root.position)*2000*Math.tan(camera.fov*Math.PI/360);
     if(span>135)return;
-    if(head!==sourceHead){
-      blockers.clear();
+    const ver=head?.userData?.blockerVersion||0;
+    if(head!==sourceHead || ver!==sourceVer){
+      clearBlockers();
       sourceHead=head;
+      sourceVer=ver;
       head.updateWorldMatrix(true,true);
       head.traverseVisible(o=>{
-        if(!o.isMesh || o.material.transparent || !/LED_(Emitter|Housing)/.test(o.parent?.name+' '+o.name))return;
-        const stop=new T.Mesh(o.geometry,depthOnly);
+        if(!o.isMesh || o.material?.transparent || !/LED_(Emitter|Housing)|UV_Ceramic/.test((o.parent?.name||'')+' '+o.name))return;
+        let stop;
+        if(o.isInstancedMesh){
+          stop=new T.InstancedMesh(o.geometry,depthOnly,o.count);
+          stop.instanceMatrix.copy(o.instanceMatrix);
+          stop.instanceMatrix.needsUpdate=true;
+        }else{
+          stop=new T.Mesh(o.geometry,depthOnly);
+        }
         stop.matrixAutoUpdate=false;
         stop.matrix.copy(o.matrixWorld);
         blockers.add(stop);
@@ -1121,7 +1134,7 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
     },
     dispose() {
       clearBeams(); beamMat.dispose();
-      blockers.clear(); depthOnly.dispose();
+      clearBlockers(); depthOnly.dispose();
       product.geometry.dispose(); product.material.dispose();
       buffer.dispose(); screen.geometry.dispose(); composite.dispose();
       if (hitLines) hitLines.geometry.dispose();
@@ -1335,10 +1348,8 @@ export function studioFloor(dim, stationSpacing) {
   const c = document.createElement('canvas');
   c.width = c.height = 1024;
   const ctx = c.getContext('2d');
-  const texture = new T.CanvasTexture(c);
-  texture.minFilter = T.LinearMipmapLinearFilter;
-  texture.magFilter = T.LinearFilter;
-  texture.generateMipmaps = true;
+  let texture = null;
+  const shadowUniform = uniform(null);
 
   let curState = { frameOn: true, phase2: false, waterOn: false, highRes: false };
 
@@ -1346,12 +1357,12 @@ export function studioFloor(dim, stationSpacing) {
     const prev = curState;
     curState = { ...curState, ...next };
     const wantSize = curState.highRes ? 2048 : 1024;
-    if (c.width !== wantSize) {
-      c.width = c.height = wantSize;
-    } else if (next.frameOn === prev.frameOn && next.phase2 === prev.phase2 &&
-               next.waterOn === prev.waterOn && next.highRes === prev.highRes && c._drawn) {
+    const resized = !texture || c.width !== wantSize;
+    if (!resized && curState.frameOn === prev.frameOn && curState.phase2 === prev.phase2 &&
+        curState.waterOn === prev.waterOn && curState.highRes === prev.highRes && c._drawn) {
       return;
     }
+    if (resized) c.width = c.height = wantSize;
     c._drawn = true;
     const scale = wantSize / 512;
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
@@ -1399,12 +1410,24 @@ export function studioFloor(dim, stationSpacing) {
     if (curState.waterOn) {
       contact(-dim.gantry.backset_mm - 200, mid, 92, 118, .84);
     }
-    texture.needsUpdate = true;
+    // WebGL2 allocates CanvasTexture storage immutably via texStorage2D; replace
+    // the texture whenever the backing canvas dimensions change (High Res toggle).
+    if (resized) {
+      const old = texture;
+      texture = new T.CanvasTexture(c);
+      texture.minFilter = T.LinearMipmapLinearFilter;
+      texture.magFilter = T.LinearFilter;
+      texture.generateMipmaps = true;
+      shadowUniform.value = texture;
+      if (old) old.dispose();
+    } else {
+      texture.needsUpdate = true;
+    }
   }
   redraw();
 
   const material = new T.ShaderMaterial({
-    uniforms: { shadow: uniform(texture) }, vertexShader: vertex, toneMapped: false,
+    uniforms: { shadow: shadowUniform }, vertexShader: vertex, toneMapped: false,
     fragmentShader: /* glsl */`
       varying vec2 vUV;
       uniform sampler2D shadow;
