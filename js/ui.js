@@ -71,130 +71,128 @@ const FALLBACK_VERIFICATION_DATA = {
   items: [
     {
       id: '1.1',
+      section: '1. Phase 1 — Target: Mid-February',
       category: 'Cameras',
       item: 'VIS & NIR Cameras (KinoCam)',
       status: 'Phase 1 (Mid-Feb)',
-      specification: 'We provide two inline hyperspectral cameras — one VIS and one NIR (KinoCam), without front objectives. Adjustable height 20–40 cm above belt.',
-      notes: 'Camera optical setup will be finalized during our radiometric tests.',
+      specification: 'We provide two inline hyperspectral cameras (one VIS and one NIR, KinoCam), without front objectives, mounted at an adjustable working distance above the belt.',
+      notes: 'Camera and optical configuration will be finalized during our radiometric tests.',
     },
     {
       id: '1.2',
+      section: '1. Phase 1 — Target: Mid-February',
       category: 'Optics',
-      item: 'Front Objectives (16 mm, VIS & NIR)',
+      item: 'Front Objectives (VIS & NIR)',
       status: 'Phase 1 (Mid-Feb)',
-      specification: 'Client provides the two 16 mm C-mount front objectives (one VIS, one NIR).',
-      notes: 'References will be sent by email shortly.',
+      specification: 'Client provides the two C-mount front objectives (one VIS, one NIR).',
+      notes: 'Recommended references confirmed separately by email.',
     },
     {
-      id: '2.1',
+      id: '1.3',
+      section: '1. Phase 1 — Target: Mid-February',
       category: 'Lighting',
-      item: 'Phase 1 LED Bars & T-Light Power',
+      item: 'Illumination System (UV & NIR)',
       status: 'Phase 1 (Mid-Feb)',
-      specification: 'We provide, dimension, and measure the radiance of two separate LED bars (365 nm UV and 980 nm NIR), powered by T-Light units (20 W max each; minimum 2 units).',
-      notes: 'Exact count (1 vs. 2 T-Light units per bar) to be confirmed after power sizing.',
+      specification: 'We provide the illumination system for both VIS (UV excitation) and NIR (~980 nm) stations, as originally agreed. Final optical design, power sizing, and dimensions will be finalized during testing.',
+      notes: '',
     },
     {
-      id: '2.2',
+      id: '1.4',
+      section: '1. Phase 1 — Target: Mid-February',
       category: 'Cooling',
-      item: 'Cooling System (No Airflow)',
+      item: 'Thermal Management (No Airflow on Flour)',
       status: 'Phase 1 (Mid-Feb)',
-      specification: 'Cooling included in Phase 1: either passive (heatsink) or active (isolated fan or water cooling) so no airflow lifts the flour.',
+      specification: 'Cooling is included in Phase 1 and designed so no airflow disturbs or lifts the flour. Final cooling architecture (passive or active) will be confirmed after thermal testing.',
       notes: '',
     },
     {
-      id: '2.3',
-      category: 'Lighting',
-      item: 'T-Link Sync & 4 Pulsed UV Wavelengths',
-      status: 'Phase 2 (TBD)',
-      specification: 'Adds T-Link module to pulse LEDs and synchronize with the camera, enabling 4 UV wavelengths (365 / 375 / 385 / 395 nm).',
-      notes: 'Please confirm the 4 wavelengths needed.',
-    },
-    {
-      id: '2.4',
-      category: 'Lighting',
-      item: 'NIR Source: LED vs. Halogen',
-      status: 'Phase 2 (TBD)',
-      specification: 'LEDs are planned for both VIS and NIR (980 nm) in Phase 1. Using halogen for NIR instead would require a new light-source design.',
-      notes: '',
-    },
-    {
-      id: '2.5',
-      category: 'Lighting',
-      item: 'Lighting Optics, Intensity Profile & Dimensions',
-      status: 'To Be Determined',
-      specification: 'Still to determine: best front optics for the LED bars (cylindrical lens, reflector, or LED array), intensity profile on the belt, and final size of the LED and cooling assembly.',
-      notes: '',
-    },
-    {
-      id: '3.1',
+      id: '1.5',
+      section: '1. Phase 1 — Target: Mid-February',
       category: 'Geometry',
       item: 'Field of View (FOV) & Belt Width',
       status: 'Phase 1 (Mid-Feb)',
-      specification: 'Required field of view across the belt is 4 to 5 cm (full 4 cm coverage at 23.0 cm height, 5 cm coverage at 28.3 cm height with 16 mm objectives).',
-      notes: '',
+      specification: 'Target field of view across the conveyor belt is 4 to 5 cm.',
+      notes: 'Please confirm the exact working width of the flour band if different.',
     },
     {
-      id: '3.2',
+      id: '1.6',
+      section: '1. Phase 1 — Target: Mid-February',
       category: 'Conveyor',
       item: 'Conveyor Speed',
       status: 'Phase 1 (Mid-Feb)',
-      specification: 'Belt speed between 1 and 6 cm/s.',
-      notes: 'Is speed fixed during a run or variable (with a belt encoder)?',
+      specification: 'Operating conveyor speed between 1 and 6 cm/s.',
+      notes: 'Question: Is the conveyor speed fixed during a run or variable (and is a belt speed encoder available)? What is the typical operating speed?',
     },
     {
-      id: '3.3',
-      category: 'Imaging',
-      item: 'Spatial Resolution (X & Y)',
-      status: 'Current Plan',
-      specification: 'Originally targeted 4–5 cm / 8 (~5–6 mm from the 8-collimator concept). Spatial resolution across the belt is set by working height, and along the belt by conveyor speed and exposure time.',
-      notes: 'Please confirm the spatial resolution you actually need along both axes.',
-    },
-    {
-      id: '4.1',
+      id: '1.7',
+      section: '1. Phase 1 — Target: Mid-February',
       category: 'Measurement',
       item: 'Fluorescence (400–720 nm)',
       status: 'Phase 1 (Mid-Feb)',
-      specification: 'Fluorescence measurement between 400 and 720 nm (365 nm excitation in Phase 1).',
+      specification: 'Fluorescence measurement in the visible range (400–720 nm) under UV excitation.',
       notes: '',
     },
     {
-      id: '4.2',
+      id: '1.8',
+      section: '1. Phase 1 — Target: Mid-February',
       category: 'Measurement',
       item: 'Moisture (~980 nm)',
       status: 'Phase 1 (Mid-Feb)',
-      specification: 'Moisture measurement around 980 nm.',
-      notes: 'Please share target moisture range / accuracy if defined.',
+      specification: 'NIR spectral measurement around 980 nm for moisture assessment.',
+      notes: 'Please share target moisture range and accuracy requirements if defined.',
     },
     {
-      id: '4.3',
-      category: 'Measurement',
-      item: 'Scattering / Grain Size (~100 µm, 5% accuracy)',
+      id: '2.1',
+      section: '2. Phase 2 — Target: TBD',
+      category: 'Lighting',
+      item: 'Multi-Wavelength Pulsed UV & Synchronization',
       status: 'Phase 2 (TBD)',
-      specification: 'New study: link NIR scattering / measured optical signal to flour granulation (\'finer granulation = more scattering\', target 5% accuracy around 100 µm).',
-      notes: 'Requires a dedicated feasibility study with NIR spectroscopy. Please confirm exact metric.',
+      specification: 'Adds triggered, synchronized pulsing of multiple UV excitation wavelengths (e.g., 4 UV channels around 365–395 nm) timed with camera acquisition.',
+      notes: 'Please confirm the exact excitation wavelengths needed for Phase 2.',
     },
     {
-      id: '4.4',
-      category: 'Output',
-      item: 'Hyperspectral Cube & External PC',
+      id: '2.2',
+      section: '2. Phase 2 — Target: TBD',
+      category: 'Measurement',
+      item: 'Scattering / Grain Size (~100 µm, 5% target)',
+      status: 'Phase 2 (TBD)',
+      specification: 'Feasibility study linking NIR optical response to flour granulation (\'finer granulation = more scattering\', target ~5% accuracy around 100 µm).',
+      notes: 'Requires a dedicated NIR spectroscopy feasibility study. Please confirm the exact metric and reference samples.',
+    },
+    {
+      id: '3.1',
+      section: '3. Open Points & Decisions',
+      category: 'Computer',
+      item: 'Acquisition PC & Hyperspectral Cube',
+      status: 'To Be Determined',
+      specification: 'An external computer handles acquisition, calibration, and hyperspectral cube output (spectrum per pixel and image by wavelength). Whether we supply the computer (billed separately) or the client provides a compatible PC is still open.',
+      notes: 'Question: Would you like us to quote and provide the acquisition PC (additional cost), or will you supply it? Please also confirm preferred output format (real-time vs. offline).',
+    },
+    {
+      id: '3.2',
+      section: '3. Open Points & Decisions',
+      category: 'Imaging',
+      item: 'Spatial Resolution (X & Y)',
       status: 'Current Plan',
-      specification: 'External industrial PC processes, calibrates, and delivers the hyperspectral cube (spectrum per pixel and image by wavelength).',
-      notes: 'Please confirm preferred file format and whether real-time or offline output is expected.',
+      specification: 'Originally targeted ~5–6 mm (4–5 cm / 8). Final spatial resolution across and along the belt depends on working distance, conveyor speed, and exposure time.',
+      notes: 'Please confirm the spatial resolution needed along both axes.',
     },
     {
-      id: '4.5',
+      id: '3.3',
+      section: '3. Open Points & Decisions',
       category: 'Calibration',
       item: 'White / Dark Reference',
       status: 'To Be Determined',
-      specification: 'Periodic white-tile and dark-frame reference scans to normalize lighting and spectra.',
-      notes: 'Let us know if a reference tile can be scanned between runs.',
+      specification: 'Periodic white and dark reference acquisitions to normalize illumination and spectral response.',
+      notes: 'Please confirm whether a reference tile can be scanned between runs.',
     },
     {
-      id: '4.6',
+      id: '3.4',
+      section: '3. Open Points & Decisions',
       category: 'Mechanical',
-      item: 'Final Hardware Dimensions',
+      item: 'Hardware Envelope & Mounting',
       status: 'To Be Determined',
-      specification: 'Exact L × W × H envelopes for KinoCam, T-Light, and T-Link units to be updated in the 3D CAD model once confirmed.',
+      specification: 'Preliminary hardware envelope is available in the 3D viewer; final dimensions will be shared once subsystems are locked. Mounting structure is not included unless separately agreed.',
       notes: '',
     },
   ],
@@ -701,10 +699,17 @@ async function exportReport(kind) {
     const thermal = await thermalCtrl?.getReportData?.();
     const pc = pcRequirements(m, view.getConfig().pc_indus, targetState.spatialPx);
     const headBox = view.objectBoxMM?.(view.getLedHardware('UV').bar);
-    // Rig overview fitted on every rig part, and the head close-up on the head (both centred).
-    const rigParts = ['Gantry_Base', 'Gantry_Z_Carriage', 'Conveyor_Assembly', 'TLight_1', 'TLight_2', 'External_PC_Group'];
-    const shots = view.captureViews?.([{name: 'isometric', objects: rigParts, dir: [1, -.485, .575], fill: .86},
-      headBox ? {name: 'led', objects: [view.getLedHardware('UV').bar], dir: [1, -.34, .42], fill: .74} : 'led']) || [];
+    // Rig overview fitted on every hardware part without the suggested metal gantry frame.
+    const rigParts = ['Gantry_Z_Carriage', 'LED_Mount_UV', 'LED_Mount_NIR', 'Conveyor_Assembly', 'TLight_1', 'TLight_2', 'Phase2_TLink_Group', 'External_PC_Group'];
+    const hadFrame = Boolean(view.isFrameVisible?.());
+    let shots = [];
+    try {
+      if (hadFrame) view.setFrameVisible?.(false);
+      shots = view.captureViews?.([{name: 'isometric', objects: rigParts, dir: [1, -.485, .575], fill: .86},
+        headBox ? {name: 'led', objects: [view.getLedHardware('UV').bar], dir: [1, -.34, .42], fill: .74} : 'led']) || [];
+    } finally {
+      if (hadFrame) view.setFrameVisible?.(true);
+    }
     const snapshots = shots.map(s => ({url: s.url, caption: s.name === 'led' ? 'LED head close-up (current holder and cooling).' : 'Rig overview.', maxH: s.name === 'led' ? 210 : 260}));
     const sec = $('th-section');
     if (sec && sec.width > 10 && thermalCtrl?.state?.run) snapshots.push({url: sec.toDataURL('image/jpeg', .9), caption: 'Solved holder cross-section (Thermal tab).', maxH: 140});
@@ -841,7 +846,14 @@ async function exportDims(kind) {
     if (status) status.textContent = 'Measuring every optic and holder…';
     await new Promise(r => setTimeout(r, 30));
     const rows = await roughDimensionRows();
-    const shots = view.captureViews?.(stationShots(view), {hide: ['External_PC_Group', 't_lights.glb', 'TLight_1', 'TLight_2']}) || [];
+    const hadFrame = Boolean(view.isFrameVisible?.());
+    let shots = [];
+    try {
+      if (hadFrame) view.setFrameVisible?.(false);
+      shots = view.captureViews?.(stationShots(view), {hide: ['External_PC_Group', 't_lights.glb', 'TLight_1', 'TLight_2']}) || [];
+    } finally {
+      if (hadFrame) view.setFrameVisible?.(true);
+    }
     const caption = {both: 'Front view: both stations (cameras, objectives, LED heads, holders).', one: 'VIS station head: camera, objective, LED head and holder.',
       head: 'LED head and holder (current design).'};
     const snapshots = shots.map(s => ({url: s.url, caption: caption[s.name] || '', maxH: 215}));
@@ -1898,6 +1910,7 @@ function normalizeMatrixItems(raw) {
   const list = Array.isArray(raw) ? raw : raw?.items || raw?.rows || [];
   return list.map((row, idx) => ({
     id: String(row.id ?? `V${String(idx + 1).padStart(2, '0')}`),
+    section: String(row.section ?? ''),
     category: String(row.category ?? row.group ?? 'General'),
     item: String(row.item ?? row.topic ?? row.name ?? row.component ?? '—'),
     status: String(row.status ?? row.phase ?? 'To Be Determined'),
@@ -1998,7 +2011,19 @@ function renderMatrixTable() {
     dom.matrixTbody.appendChild(tr);
   } else {
     const frag = document.createDocumentFragment();
+    let lastSection = null;
     for (const row of rows) {
+      if (row.section && row.section !== lastSection) {
+        lastSection = row.section;
+        const gtr = document.createElement('tr');
+        const sl = row.section.toLowerCase();
+        gtr.className = 'scope-group-row' + (sl.includes('phase 1') ? ' scope-group-row--p1' : sl.includes('phase 2') ? ' scope-group-row--p2' : '');
+        const gtd = document.createElement('td');
+        gtd.colSpan = 6;
+        gtd.textContent = row.section;
+        gtr.appendChild(gtd);
+        frag.appendChild(gtr);
+      }
       const tr = document.createElement('tr');
 
       const tdId = document.createElement('td');
