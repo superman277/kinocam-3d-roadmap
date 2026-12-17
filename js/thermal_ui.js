@@ -267,7 +267,9 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
     const rect = c.getBoundingClientRect();
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const W = Math.max(160, Math.round(rect.width));
-    const H = Math.round(Math.min(W * nz / cols, 150));
+    const resized = dom.mapWin?.classList.contains('is-resized');
+    const maxSecH = resized ? Math.max(150, Math.round((dom.mapWin.clientHeight - 115) * 0.48)) : 150;
+    const H = Math.round(Math.min(W * nz / cols, maxSecH));
     c.style.height = H + 'px';
     if (c.width !== W * dpr || c.height !== H * dpr) { c.width = W * dpr; c.height = H * dpr; }
     const ctx = c.getContext('2d');
@@ -707,6 +709,9 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
         attachView();
         paint(true);
       }
+    },
+    onWindowResize() {
+      if (state.active && !dom.mapWin?.classList.contains('is-min')) paint(true);
     },
     getDesign: () => ({form: form(), cooling: state.cooling, tm: tmOf('uv'), nirTm: tmOf('nir'), liftMm: liftOf()}),
     /** Data for the estimate report: all designs and the current run. */

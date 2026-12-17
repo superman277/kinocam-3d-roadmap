@@ -1696,7 +1696,7 @@ export async function createScene3D(element,options={}) {
   function boxInView(min,max,frac=.12){
     camera.updateMatrixWorld();
     const c=xyz(...min).lerp(xyz(...max),.5).project(camera);
-    if(c.z>1 || Math.abs(c.x)>.85 || Math.abs(c.y)>.85) return false;
+    if(c.z<-1 || c.z>1 || Math.abs(c.x)>.85 || Math.abs(c.y)>.85) return false;
     let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
     for(const p of boxCorners(min,max)){p.project(camera);x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y);}
     return Math.max(x1-x0,y1-y0)>frac;
@@ -1882,8 +1882,8 @@ export async function createScene3D(element,options={}) {
     /** Suggested aluminium mounting frame (off by default). */
     setFrameVisible(on){frameOn=Boolean(on);applyFrame();},
     isFrameVisible:()=>frameOn,
-    /** The VIS imaging line is on screen at a useful size (manual zoom on the belt counts). */
-    lineInView(){const w=state.belt_width_mm||40;return boxInView([-w/2,-3,0],[w/2,3,2],.3);},
+    /** The VIS imaging line is visible inside the viewport FOV (including full-rig views). */
+    lineInView(){const w=state.belt_width_mm||40;return boxInView([-w/2,-3,0],[w/2,3,2],.03);},
     /** Test card on the belt (targets.js tile) or null for the flour. */
     setBeltTarget(canvas,sizeMM=[50,100]){
       if(beltTexture){beltTexture.dispose();beltTexture=null;}

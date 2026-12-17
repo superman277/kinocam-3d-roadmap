@@ -36,7 +36,8 @@ export function createScanPreview(library, getMetrics) {
     frame=0;
     if(panel.hidden)return;
     const m=getMetrics(), fov=m.fov_x_mm, height=fov*h/w;
-    const source=library.get(choice.value);
+    const source=library.getPreview ? library.getPreview(choice.value) : library.get(choice.value);
+    if(!source)return;
     if(source!==card){card=source;sample=integrateCard(card);}
     channel.hidden=m.phase!==2;
     const single=m.phase===2 && channel.value==='single';

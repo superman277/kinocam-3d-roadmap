@@ -1065,7 +1065,7 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
         sync3DScene();
         applyFilter3D();
         getSceneView?.()?.setFocusBand?.(state.band);
-        jumpCameraPreset?.($('btn-lab-end').classList.contains('is-active') ? 'labEnd' : 'led');
+        jumpCameraPreset?.($('btn-lab-end')?.classList.contains('is-active') ? 'labEnd' : 'led');
       });
     }
   }
@@ -1132,6 +1132,13 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     onPowerChange() {
       renderStudyTab();
       sync3DScene({ swapMesh: false });
+    },
+    onWindowResize(which) {
+      if (which === 'filter') {
+        if (state.filterWinOpen) renderFilterPlot();
+      } else if (state.data && !dom.mapWin?.classList.contains('is-min')) {
+        renderStudyTab({ canvasOnly: true });
+      }
     },
     /** Per-optic transmission of the current filter, for the reports (null when unknown). */
     filterFor: id => state.filterRank.get(id + ':' + getBeltWidthMm() / 2 + ':' + specKey()) ?? null,

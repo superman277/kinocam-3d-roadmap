@@ -28,6 +28,7 @@ import { createPcScreen, pcRequirements } from './pc_screen.js';
 import { renderPcPanel } from './pc_panel.js';
 import { filterLabel } from './filters.js';
 import { buildReport, buildDimsReport, download } from './report.js';
+import { makeFloatingWindow } from './floating_windows.js';
 
 const DEFAULT_SHEET_URL =
   'https://docs.google.com/spreadsheets/d/1OKvaHnzRDPgl_QShqen0bXhV_-IW65CeumdWnQP373c/edit';
@@ -523,14 +524,31 @@ function openDrawer(name) {
     pane.classList.toggle('is-active', isAct);
   }
   setDrawerCollapsed(false);
+  syncStagePills();
+}
+
+function syncStagePills() {
+  const inMotion = appState.activeDrawer === 'motion';
+  const lineBtn = $('btn-stage-line-focus');
+  const fullBtn = $('btn-exit-detail');
+  if (lineBtn) {
+    lineBtn.hidden = !inMotion;
+    lineBtn.classList.toggle('is-active', appState.cameraPreset === 'belt');
+  }
+  if (fullBtn) {
+    fullBtn.hidden = !inMotion && appState.cameraPreset === 'isometric';
+    fullBtn.classList.toggle('is-active', inMotion && appState.cameraPreset === 'isometric');
+  }
 }
 
 function setActiveCamPresetMenu(presetName) {
   appState.cameraPreset = presetName;
-  $('btn-exit-detail').hidden=presetName==='isometric';
+  syncStagePills();
   dom.btnLabCloseup?.classList.toggle('is-active',presetName==='led');
   dom.btnLabEnd?.classList.toggle('is-active',presetName==='labEnd');
   dom.btnLabOverview?.classList.toggle('is-active',presetName==='isometric');
+  $('btn-th-closeup')?.classList.toggle('is-active', presetName === 'led');
+  $('btn-th-overview')?.classList.toggle('is-active', presetName === 'isometric');
   for (const btn of dom.camPresetMenuBtns) {
     btn.classList.toggle('is-active', btn.dataset.camPreset === presetName);
   }
@@ -592,6 +610,7 @@ function switchTab(tabName) {
     requestAnimationFrame(() => {
       appState.sceneView?.resize?.();
       resizeFallbackCanvas();
+      syncFloatingWindows();
     });
   } else if (isOptics) {
     mountViewportInto(dom.labViewportStage);
@@ -604,17 +623,33 @@ function switchTab(tabName) {
     }
     requestAnimationFrame(() => {
       appState.sceneView?.resize?.();
+      syncFloatingWindows();
     });
   } else if (isThermal) {
     mountViewportInto(dom.thermalViewportStage);
     appState.sceneView?.setLightingMode?.('thermal');
     if (prevTab !== 'thermal') appState.sceneView?.setPreset?.('led');
     thermalCtrl?.onEnter?.();
-    requestAnimationFrame(() => appState.sceneView?.resize?.());
+    requestAnimationFrame(() => {
+      appState.sceneView?.resize?.();
+      syncFloatingWindows();
+    });
   }
 }
 
 let ledOpticsCtrl = null, thermalCtrl = null, dimsCtrl = null;
+const floatingWindows = [];
+
+function syncFloatingWindows() {
+  for (const w of floatingWindows) w?.sync?.();
+}
+
+function reconcileModeToggles() {
+  document.documentElement.dataset.mode = appState.advancedMode ? 'advanced' : 'simple';
+  if (dom.chkAdvancedMode) dom.chkAdvancedMode.checked = appState.advancedMode;
+  document.documentElement.dataset.hires = appState.highRes ? 'on' : 'off';
+  if (dom.chkHighRes) dom.chkHighRes.checked = appState.highRes;
+}
 
 /* ==========================================================================
    TEST TARGETS, LIVE PC SCREEN, PC SPECIFICATION
@@ -2113,7 +2148,8 @@ function wireControls() {
   dom.btnRailCollapse?.addEventListener('click', () => setDrawerCollapsed(!appState.drawerCollapsed));
   dom.btnRailLab?.addEventListener('click', () => switchTab('optics'));
   dom.btnStageOpenLab?.addEventListener('click', () => switchTab('optics'));
-  $('btn-exit-detail').addEventListener('click',()=>motionView('isometric'));
+  $('btn-stage-line-focus')?.addEventListener('click', () => motionView('belt'));
+  $('btn-exit-detail')?.addEventListener('click', () => motionView('isometric'));
 
   // View Dropdown Menu (Camera presets + Reset + Stills)
   for (const btn of dom.camPresetMenuBtns) {
@@ -2364,6 +2400,18 @@ function wireControls() {
   });
 
   window.addEventListener('resize', resizeFallbackCanvas);
+
+  // Prevent accidental browser page zoom from touchpad pinch / Ctrl+wheel over the console
+  window.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) e.preventDefault();
+  }, { passive: false });
+
+  // Guard against Chrome session/bfcache checkbox restoration silently desyncing Advanced / High Res toggles
+  window.addEventListener('pageshow', () => {
+    reconcileModeToggles();
+    syncFloatingWindows();
+  });
+  window.addEventListener('load', reconcileModeToggles);
 }
 
 /* ==========================================================================
@@ -2453,6 +2501,48 @@ function init() {
   ledOpticsCtrl.init().then(maybeInitThermal);
   loadVerificationMatrix();
   mountScene3D();
+
+  // Wire all four right-side overlay windows to be freely movable, edge-dockable, and resizable
+  floatingWindows.push(
+    makeFloatingWindow($('scan-preview'), {
+      id: 'scan-preview',
+      handleSelector: 'header',
+      minWidth: 280,
+      minHeight: 250,
+      defaultAnchor: 'bottom-right',
+      onResize: () => scan.update(),
+    }),
+    makeFloatingWindow($('lab-map-window'), {
+      id: 'lab-map-window',
+      handleSelector: '.map-win__head',
+      minWidth: 260,
+      minHeight: 180,
+      defaultAnchor: 'bottom-right',
+      onResize: () => ledOpticsCtrl?.onWindowResize?.('map'),
+    }),
+    makeFloatingWindow($('lab-filter-window'), {
+      id: 'lab-filter-window',
+      handleSelector: '.map-win__head',
+      minWidth: 290,
+      minHeight: 230,
+      defaultAnchor: 'top-right',
+      onResize: () => ledOpticsCtrl?.onWindowResize?.('filter'),
+    }),
+    makeFloatingWindow($('th-map-window'), {
+      id: 'th-map-window',
+      handleSelector: '.map-win__head',
+      minWidth: 256,
+      minHeight: 245,
+      defaultAnchor: 'bottom-right',
+      onResize: () => thermalCtrl?.onWindowResize?.(),
+    }),
+  );
+
+  // Reconcile mode switches after browser form-state restoration ticks
+  reconcileModeToggles();
+  requestAnimationFrame(reconcileModeToggles);
+  setTimeout(reconcileModeToggles, 0);
+
   // Phones and narrow meeting windows: start with the 3D view, drawer closed.
   if (window.innerWidth < 700) setDrawerCollapsed(true);
 }

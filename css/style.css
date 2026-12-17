@@ -26,7 +26,7 @@
 
   --topbar-h:    46px;
   --rail-w:      52px;
-  --drawer-w:    292px;
+  --drawer-w:    clamp(240px, 24vw, 292px);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -34,6 +34,7 @@
 html, body {
   margin: 0;
   padding: 0;
+  width: 100%;
   height: 100%;
   background: var(--bg-canvas);
   color: var(--ink);
@@ -42,6 +43,7 @@ html, body {
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
+  overscroll-behavior: none;
 }
 
 /* Global Simple vs. Advanced Mode Gating (Simple = default!) */
@@ -77,8 +79,12 @@ button { cursor: pointer; }
 .console-shell {
   display: flex;
   flex-direction: column;
+  width: 100%;
   height: 100vh;
-  width: 100vw;
+  height: 100dvh;
+  max-width: 100vw;
+  max-height: 100dvh;
+  overflow: hidden;
   background: var(--bg-canvas);
 }
 
@@ -176,7 +182,7 @@ button { cursor: pointer; }
   color: var(--ink-2);
   white-space: nowrap;
 }
-@media (max-width: 1360px) {
+@media (max-width: 1460px) {
   .win-tab__tag { display: none; }
 }
 .win-tab.is-active .win-tab__tag {
@@ -349,27 +355,27 @@ button { cursor: pointer; }
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: var(--ink-2);
+  background: var(--ink-3);
   transition: transform 0.16s, background 0.16s;
 }
 .adv-toggle input:checked + .adv-toggle__track {
-  background: var(--accent-dim);
+  background: rgba(224, 70, 34, 0.34);
   border-color: var(--accent);
 }
 .adv-toggle input:checked + .adv-toggle__track::after {
   transform: translateX(14px);
-  background: var(--accent);
+  background: #ff6a47;
 }
 .adv-toggle input:checked ~ .adv-toggle__label {
   color: var(--ink);
   font-weight: 600;
 }
 .hires-toggle input:checked + .adv-toggle__track {
-  background: rgba(56, 189, 248, 0.18);
+  background: rgba(56, 189, 248, 0.30);
   border-color: #38bdf8;
 }
 .hires-toggle input:checked + .adv-toggle__track::after {
-  background: #38bdf8;
+  background: #7dd3fc;
 }
 .hires-toggle.is-loading .adv-toggle__label {
   color: #7dd3fc;
@@ -1026,6 +1032,11 @@ button { cursor: pointer; }
   backdrop-filter: blur(8px);
 }
 .float-pill:hover { border-color: var(--accent); }
+.float-pill.is-active {
+  border-color: var(--accent);
+  background: rgba(224, 70, 34, 0.18);
+  color: var(--ink);
+}
 .float-pill__dot {
   width: 6px;
   height: 6px;
@@ -1151,7 +1162,7 @@ button { cursor: pointer; }
    WINDOW 2 — RAY-TRACED LIGHTING LAB (SPLIT 3D + FOLDING INSPECTOR)
    ========================================================================== */
 /* The lab reuses .studio-layout (rail | drawer | stage). */
-.lab-layout { --drawer-w: 316px; }
+.lab-layout { --drawer-w: clamp(256px, 25vw, 316px); }
 
 .lab-stage-col {
   display: flex;
@@ -1523,36 +1534,25 @@ button { cursor: pointer; }
 .heat-facts .is-ok { color: var(--ok); }
 .heat-facts p { grid-column: 1 / -1; margin: 4px 0 0; font-size: 11px; line-height: 1.45; color: var(--ink-3); }
 
-.lab-right-dock {
-  position: absolute; right: 12px; bottom: 12px; top: 12px; z-index: 16;
-  width: clamp(312px, 31vw, 444px);
-  display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-end; gap: 10px;
-  pointer-events: none;
-}
-.lab-right-dock > .lab-map-window {
-  position: relative; right: auto; bottom: auto; width: 100%;
-  flex: 0 0 auto;
-  pointer-events: auto;
-}
-.lab-right-dock > .lab-map-window.is-min { width: auto; }
-
 .lab-map-window {
   position: absolute; right: 12px; bottom: 12px; z-index: 16;
   width: clamp(300px, 30vw, 430px);
+  max-height: calc(100% - 24px);
   display: flex; flex-direction: column;
+  overflow: hidden;
   background: rgba(16, 16, 20, .94);
   border: 1px solid var(--border-hi); border-radius: 6px;
   box-shadow: 0 10px 32px rgba(0, 0, 0, .48);
   backdrop-filter: blur(8px);
 }
-.lab-right-dock > .lab-filter-window,
 .lab-filter-window {
-  flex: 0 1 auto;
-  min-height: 0;
-  max-height: calc(100% - 232px);
+  top: 50px; bottom: auto; right: 12px;
+  width: clamp(312px, 31vw, 444px);
+  max-height: calc(100% - 282px);
 }
 .flt-win__body {
   display: flex; flex-direction: column; gap: 8px;
+  flex: 1 1 auto; min-height: 0;
   overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border-hi) transparent;
 }
 .flt-scale-btn {
@@ -1593,6 +1593,7 @@ button { cursor: pointer; }
 .flt-cmp-btn strong { font-family: var(--font-mono); font-size: 11px; color: var(--ink); }
 .flt-note { font-size: 10.5px; line-height: 1.4; color: var(--ink-3); }
 .map-win__head {
+  flex: 0 0 auto;
   display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 6px 0 11px;
   border-bottom: 1px solid var(--border); font-size: 11.5px;
 }
@@ -1601,7 +1602,14 @@ button { cursor: pointer; }
 .lab-map-window.is-min .map-win__body { display: none; }
 .lab-map-window.is-min { width: auto; }
 .lab-map-window.is-min .map-win__head { border-bottom: 0; }
-.map-win__body { padding: 8px 10px 9px; }
+.map-win__body {
+  padding: 8px 10px 9px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-hi) transparent;
+}
 .map-irr .legend-row { margin-bottom: 6px; }
 .map-ray-legend { display: flex; align-items: center; gap: 10px; font-size: 10.5px; color: var(--ink-2); }
 .map-ray-key { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-family: var(--font-mono); font-size: 10px; }
@@ -1656,7 +1664,7 @@ button { cursor: pointer; }
 .spec-card { display: grid; grid-template-columns: minmax(96px, auto) 1fr; gap: 5px 10px; font-size: 11.5px; color: var(--ink-2); }
 .spec-card strong { font-weight: 500; color: var(--ink); text-align: right; line-height: 1.35; }
 .spec-card p { grid-column: 1 / -1; margin: 0 0 4px; font-size: 11px; line-height: 1.45; color: var(--ink-3); }
-.th-map-window { width: clamp(272px, 26.4vw, 383px); }
+.th-map-window { width: clamp(272px, 26.4vw, 383px); max-height: calc(100% - 62px); }
 #th-kpis .lab-kpi { border-bottom: 0; }
 .th-map-window .heat-readouts strong { font-size: 12.5px; }
 .th-map-window .heat-readouts div { padding: 4px 6px; }
@@ -1771,14 +1779,13 @@ button { cursor: pointer; }
 :where(button, summary, a, select, input, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Map windows never leave the stage on short screens (Lab and Thermal) */
-.lab-map-window { max-height: calc(100% - 24px); overflow: auto; }
 @media (max-height: 560px) {
   .th-map-window .heat-chart { height: 72px; }
   .lab-map-window .map-win__body { max-height: calc(100vh - var(--topbar-h) - 90px); overflow: auto; }
 }
 
-/* Compact desktop topbar before floating-drawer breakpoint */
-@media (max-width: 1260px) {
+/* Compact desktop topbar before floating-drawer breakpoint (never overflows even with Advanced mode's Computer menu) */
+@media (max-width: 1340px) {
   .topbar { gap: 6px; padding: 0 10px; }
   .topbar__left, .topbar__center, .topbar__right { gap: 6px; }
   .win-tab { padding: 0 8px; font-size: 12px; }
@@ -1786,7 +1793,7 @@ button { cursor: pointer; }
   .tb-btn { padding: 0 7px; font-size: 11.5px; gap: 5px; }
   .adv-toggle { gap: 5px; font-size: 11.5px; }
 }
-@media (max-width: 1120px) {
+@media (max-width: 1220px) {
   .topbar { grid-template-columns: auto auto auto; justify-content: space-between; gap: 6px; padding: 0 8px; }
   .topbar__left, .topbar__center, .topbar__right { gap: 5px; }
   .wordmark__title, .win-tab__count, .topbar__sep { display: none; }
@@ -1809,8 +1816,7 @@ button { cursor: pointer; }
   .studio-layout > .viewport-stage, .studio-layout > .lab-stage-col { grid-column: 3; grid-row: 1; min-width: 0; }
   .leica-drawer { position: absolute; z-index: 30; top: 0; bottom: 0; left: var(--rail-w);
     width: min(var(--drawer-w), calc(100vw - var(--rail-w) - 36px)); box-shadow: 12px 0 30px rgba(0, 0, 0, .5); }
-  .lab-right-dock { width: min(310px, calc(100vw - var(--rail-w) - 24px)); }
-  .lab-map-window { width: min(300px, calc(100vw - var(--rail-w) - 24px)); }
+  .lab-map-window:not(.is-resized) { width: min(300px, calc(100vw - var(--rail-w) - 24px)); }
   .tb-menu__pop { position: fixed; top: calc(var(--topbar-h) + 4px); right: 8px; left: auto; max-width: calc(100vw - 16px); }
 }
 @media (max-width: 520px) {
@@ -1829,14 +1835,22 @@ button { cursor: pointer; }
 .scan-info { color:#b3edec; font-variant-numeric:tabular-nums; }
 #scan-preview {
   position:absolute; bottom:40px; right:14px; z-index:18; width:min(368px,calc(100% - 28px));
-  max-height:calc(100% - 76px); overflow:auto; background:#14161af7; border:1px solid #444850;
-  color:#e7eaef; border-radius:8px; padding:12px; box-shadow:0 12px 32px #0006;
+  max-height:calc(100% - 76px); display:flex; flex-direction:column; overflow:hidden;
+  background:#14161af7; border:1px solid #444850;
+  color:#e7eaef; border-radius:8px; box-shadow:0 12px 32px #0006;
   font-size:12px; font-variant-numeric:tabular-nums;
+}
+#scan-preview > header {
+  flex:0 0 auto; display:flex; align-items:center; gap:9px;
+  padding:9px 10px 8px 12px; border-bottom:1px solid var(--border);
+}
+#scan-preview .scan-body {
+  flex:1 1 auto; min-height:0; overflow-y:auto; padding:10px 12px 12px;
   scrollbar-width:thin; scrollbar-color:var(--border-hi) transparent;
 }
-#scan-preview header,.scan-controls { display:flex; align-items:center; gap:9px; margin-bottom:9px; }
+.scan-controls { display:flex; align-items:center; gap:9px; margin-bottom:9px; }
 #scan-preview header span { color:#8ddfdc; font-size:10px; letter-spacing:.05em; text-transform:uppercase; }
-#scan-close { margin-left:auto; background:none; color:inherit; border:0; cursor:pointer; font-size:19px; line-height:1; }
+#scan-close { margin-left:auto; background:none; color:inherit; border:0; cursor:pointer; font-size:19px; line-height:1; padding:0 4px; }
 .scan-controls select { flex:1; min-width:0; width:auto; }
 #scan-image { display:block; width:100%; height:auto; border-radius:4px; background:#181b20; }
 #scan-preview table { width:100%; margin:6px 0; border-collapse:collapse; }
@@ -1845,5 +1859,75 @@ button { cursor: pointer; }
 #scan-preview thead th,#scan-caption { color:#b0b6c1; font-weight:400; font-size:11px; line-height:1.4; }
 #scan-preview tbody th { color:#99e4ea; }
 #envelope-hint { padding:0 12px; }
-@media(max-height:720px){ #scan-preview { width:min(305px,calc(100% - 28px)); } }
+@media(max-height:720px){ #scan-preview:not(.is-resized) { width:min(305px,calc(100% - 28px)); } }
+
+/* ==========================================================================
+   FLOATING, DOCKABLE & RESIZABLE OVERLAY WINDOWS (floating_windows.js)
+   ========================================================================== */
+.fw-window.is-dragging, .fw-window.is-resizing {
+  border-color: var(--accent);
+  box-shadow: 0 16px 42px rgba(0, 0, 0, .62);
+  user-select: none;
+}
+.fw-head {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.fw-window.is-dragging .fw-head { cursor: grabbing; }
+.fw-grip {
+  display: inline-block;
+  width: 6px;
+  height: 12px;
+  flex: 0 0 6px;
+  opacity: 0.45;
+  background-image: radial-gradient(circle, currentColor 1.1px, transparent 1.3px);
+  background-size: 3px 4px;
+  color: var(--ink-2);
+}
+.fw-head:hover .fw-grip { opacity: 0.85; color: var(--ink); }
+
+.fw-resizer {
+  position: absolute;
+  z-index: 6;
+  touch-action: none;
+}
+.fw-window.is-min .fw-resizer { display: none; }
+.fw-resizer--n  { top: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+.fw-resizer--s  { bottom: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+.fw-resizer--e  { right: 0; top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
+.fw-resizer--w  { left: 0; top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
+.fw-resizer--ne { top: 0; right: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+.fw-resizer--nw { top: 0; left: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+.fw-resizer--se { bottom: 0; right: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+.fw-resizer--sw { bottom: 0; left: 0; width: 14px; height: 14px; cursor: nesw-resize; }
+/* Subtle Leica corner resize ticks on both bottom corners so right- and left-docked windows show affordability */
+.fw-resizer--se::after, .fw-resizer--sw::after {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  width: 8px;
+  height: 8px;
+  opacity: 0.42;
+  transition: opacity 0.14s ease;
+  pointer-events: none;
+}
+.fw-resizer--se::after {
+  right: 3px;
+  background: linear-gradient(135deg, transparent 42%, var(--ink-3) 42%, var(--ink-3) 54%, transparent 54%, transparent 74%, var(--ink-3) 74%, var(--ink-3) 86%, transparent 86%);
+}
+.fw-resizer--sw::after {
+  left: 3px;
+  background: linear-gradient(225deg, transparent 42%, var(--ink-3) 42%, var(--ink-3) 54%, transparent 54%, transparent 74%, var(--ink-3) 74%, var(--ink-3) 86%, transparent 86%);
+}
+.fw-resizer--se:hover::after, .fw-resizer--sw:hover::after,
+.fw-window.is-resizing .fw-resizer--se::after, .fw-window.is-resizing .fw-resizer--sw::after { opacity: 0.95; }
+
+/* Extended windows smoothly grow their internal plots and bodies */
+.th-map-window.is-resized .map-win__body { display: flex; flex-direction: column; }
+.th-map-window.is-resized .heat-chart { flex: 1 1 120px; height: auto; min-height: 110px; }
+.lab-map-window.is-resized .map-irr { display: flex; flex-direction: column; height: 100%; }
+.lab-map-window.is-resized .emap-canvas { width: 100%; height: auto; flex: 0 0 auto; }
+.lab-filter-window.is-resized { max-height: none; }
+
 
