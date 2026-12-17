@@ -264,7 +264,7 @@ export function buildReport(ctx) {
   d.heading('1. Dimensions (mm)');
   d.table(['Tab', 'Group', 'Dimension', 'Value', 'Unit'], ctx.dims, [12, 22, 46, 12, 7]);
   d.heading('2. Optics and flux (UV ' + led.peak + ' nm / NIR 980 nm, in the ' + ctx.beltMm + ' × 4 mm line)');
-  d.text(`Each head draws ${ctx.powerW} W. The 26 ${led.vendor} ${led.model} LEDs emit ${ctx.choice.uv_flux_W.toFixed(2)} W UV ${led.vf ? 'at 25 °C solder' : 'at the reference efficiency'}. The NIR estimate assumes 26 LEDs at 980 nm and 42% efficiency, emitting ${ctx.choice.nir_flux_W.toFixed(2)} W. ` +
+  d.text(`Each head draws ${ctx.powerW} W across two 12-LED bars at ${ctx.powerW / 2} W each. The 24 ${led.vendor} ${led.model} LEDs emit ${ctx.choice.uv_flux_W.toFixed(2)} W UV ${led.vf ? 'at 25 °C solder' : 'at the reference efficiency'}. The NIR estimate assumes 24 LEDs at 980 nm and 42% efficiency, emitting ${ctx.choice.nir_flux_W.toFixed(2)} W. ` +
     `Mean irradiance includes any fitted filter. Input line power, efficiency, uniformity and valley / crest power (520 k rays each) refer to the unfiltered optic. ` +
     `Monte Carlo trace: ${(ctx.data.trace?.n_per_band / 1e6 || 2.08).toFixed(2)} M rays per band onto the mean flour plane; flour ${ctx.data.trace?.flour_pv_mm ?? 5} mm peak-to-valley; mirrors trimmed at ${ctx.data.trace?.required_clearance_mm ?? 3.5} mm, glass kept ≥ ${ctx.data.trace?.glass_clearance_mm ?? 7.5} mm above the mean flour.`, {size: 8.6});
   const fmt = v => v == null ? '–' : v.toFixed(2);

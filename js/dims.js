@@ -121,7 +121,7 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
     if (t1) {
       const tb = {min: new T.Vector3((t1.min.x + t1.max.x) / 2 - tl.depth_x_mm / 2, (t1.min.y + t1.max.y) / 2 - tl.width_y_mm / 2, c.floor_z_mm + 2),
         max: new T.Vector3((t1.min.x + t1.max.x) / 2 + tl.depth_x_mm / 2, (t1.min.y + t1.max.y) / 2 + tl.width_y_mm / 2, c.floor_z_mm + 2 + tl.height_mm)};
-      g.push({id: 'tlight', name: 'T-Light driver', dims: boxDims('T-Light box', 'T-Light', tb, COLORS[5])});
+      g.push({id: 'tlight', name: 'T-Light driver (×4)', dims: boxDims('T-Light box', 'T-Light', tb, COLORS[5])});
     }
     if (pc) g.push({id: 'pc', name: 'Industrial PC & monitor', dims: [
       ...boxDims('Industrial PC (with fins, feet)', 'PC', pc, COLORS[5]),
@@ -138,6 +138,7 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
     const W = (p) => barToWorld(view, ch, p);
     const lift = geo?.mount_lift_mm ?? 0;
     const F = [tm.F1[0], tm.F1[1] - lift];
+    const length = tm.leds_per_row * tm.led_pitch_mm;
     const optics = view.getLedHardware(ch).bar?.getObjectByName('LED_Optics_UV');
     const ob = boxOf(optics);
     const g = [{id: 'led', name: 'Rows & aim (UV head)', view: [1, -.08, .1], dims: [
@@ -145,7 +146,7 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
       {name: 'Row offset from the line (Y)', tag: 'Row offset', value: tm.F1[0], a: W([34, 0, F[1]]), b: W([34, F[0], F[1]]), dir: [0, 0, 1], off: 8, color: COLORS[0]},
       {name: 'LED → line (aim distance)', tag: 'Aim', value: Math.hypot(tm.F1[0], tm.F1[1]), a: W([34, -F[0], F[1]]), b: W([34, 0, -lift]), dir: [1, 0, 0], off: 2, color: COLORS[0]},
       {name: 'Row tilt from vertical (deg)', value: geo?.tilt_deg ?? 35, noDraw: true, deg: true},
-      {name: 'LED row length (13 × 4 mm pitch)', tag: 'Row', value: 52, a: W([-26, -F[0], F[1] + 1]), b: W([26, -F[0], F[1] + 1]), dir: [0, -1, 0], off: 10, color: COLORS[0]},
+      {name: `LED row length (${tm.leds_per_row} × ${tm.led_pitch_mm.toFixed(2)} mm pitch)`, tag: 'Row', value: length, a: W([-length/2, -F[0], F[1] + 1]), b: W([length/2, -F[0], F[1] + 1]), dir: [0, -1, 0], off: 10, color: COLORS[0]},
     ]}];
     if (ob) g.push({id: 'optics', name: 'Reflectors / optics', view: [1, -.3, .25], dims: [
       ...boxDims('Optics envelope', 'Optics', ob, COLORS[2]),

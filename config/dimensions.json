@@ -24,7 +24,7 @@
     "default_optics": "side_ellipse_sheet",
     "nichia_part": "Nichia NVSU233B U365",
     "length_x_mm": 52, "width_y_mm": 44, "height_mm": 22,
-    "cylindrical_lens_diameter_mm": 4, "diodes": 26,
+    "cylindrical_lens_diameter_mm": 4, "diodes": 24, "leds_per_bar": 12, "bars_per_head": 2,
     "mount_lift_mm": 0, "flour_margin_mm": 1.0, "min_clearance_mm": 3.5, "glass_clearance_mm": 7.5,
     "led_window_height_mm": 20.654, "clearance_mm": 3.5,
     "row_tilt_deg": 35.0,
@@ -35,8 +35,8 @@
   "t_light": {
     "reference": "GoyaLab T-Light (Electrical LED Driver)",
     "depth_x_mm": 60, "width_y_mm": 80, "height_mm": 40,
-    "max_power_w": 20, "units_per_bar": [1, 1],
-    "stack_gap_mm": 6, "clearance_from_inlet_mm": 94, "center_x_mm": 46
+    "max_power_w": 20, "drive_w": 18, "units_per_bar": 1, "units_per_head": [2, 2],
+    "pitch_x_mm": 94, "clearance_from_inlet_mm": 128, "center_x_mm": -142
   },
   "t_link": {"depth_x_mm": 74, "width_y_mm": 84, "height_mm": 32},
   "pc_indus": {

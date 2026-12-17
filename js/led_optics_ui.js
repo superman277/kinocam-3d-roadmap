@@ -16,7 +16,7 @@ import {
   getFilterSpec, setFilterSpec, getFilterMeta, evalFilterCurve, ledSpectrum,
   incidenceDeg, specKey, setUvSpectrum, alternatives, FILTER_TYPES,
 } from './filters.js';
-import {UV_SOURCES, sourceFor, uvPoint} from './led_sources.js';
+import {HEAD_W, LEDS_PER_BAR, LEDS_PER_HEAD, MAX_HEAD_W, UV_SOURCES, sourceFor, uvPoint} from './led_sources.js';
 
 const RAY_MAX = 8192;
 const DRAWER_TITLES = {optics: 'Optics', rays: 'Rays', dims: 'Dims'};
@@ -100,22 +100,21 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
   const sourceData = new Map();
   let configDir = '', requestId = 0;
   function getChoice(id = state.ledChoiceId) {
-    const led = sourceFor(id), P = Math.max(0, Math.min(40, Number(getDrivePowerW?.() ?? 20)));
+    const led = sourceFor(id), P = Math.max(0, Math.min(MAX_HEAD_W, Number(getDrivePowerW?.() ?? HEAD_W)));
     const point = uvPoint(id, P), uv = point.opticalW, nir = P * .42;
     return {id, led, ...point, P_el_W:P, uv_flux_W:uv, nir_flux_W:nir, heat_W:point.heatW,
       wpe_pct:P ? 100*uv/P : 0, scale_uv:uv/15.24, scale_nir:nir/16.8,
-      label:led.vendor + ' ' + led.model + ' · ' + P + ' W per head (26 LEDs)', short:led.model};
+      label:led.vendor + ' ' + led.model + ' · ' + P + ' W per head (2 × ' + LEDS_PER_BAR + ' LEDs)', short:led.model};
   }
 
   function showSource() {
     const {led, uv_flux_W, current, extrapolated, P_el_W} = getChoice();
     $('study-source').hidden = state.band !== 'uv';
-    const drive = current == null ? '26 LEDs' : Math.round(1000*current) + ' mA/LED';
+    const drive = current == null ? LEDS_PER_HEAD + ' LEDs' : Math.round(1000*current) + ' mA/LED';
     const setback = getPreset()?.pcb_setback_mm || 0;
     const mount = setback > 0 ? '<span>PCB setback</span><strong>' + setback.toFixed(2) + ' mm</strong>' : '';
-    const warning = (extrapolated ? '<em>Below 200 mA per LED · extrapolated</em>' : '') +
-      (P_el_W > 20 ? '<em>Above the 20 W T-Light rating</em>' : '');
-    $('study-led-summary').innerHTML = `<span>${led.peak} nm · ${led.fwhm} nm FWHM</span><strong>${led.beam}° · ${led.height.toFixed(2)} mm</strong>
+    const warning = extrapolated ? '<em>Below 200 mA per LED · extrapolated</em>' : '';
+    $('study-led-summary').innerHTML = `<span>2 × ${LEDS_PER_BAR} LEDs</span><strong>${P_el_W/2} W per bar</strong><span>${led.peak} nm · ${led.fwhm} nm FWHM</span><strong>${led.beam}° · ${led.height.toFixed(2)} mm</strong>
       <span>${drive} · ${led.vf ? '25 °C solder' : 'reference'}</span><strong>${uv_flux_W.toFixed(2)} W UV</strong>` + mount + warning;
     const simpleNote = $('study-led-simple-note');
     if (simpleNote) {
@@ -846,7 +845,7 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     if ($('lab-plane')) {
       $('lab-plane').textContent = `Clearance ${g.clearance_mm.toFixed(2)} mm` +
         (g.mount_lift_mm > .01 ? ` · +${g.mount_lift_mm.toFixed(1)} mm lift` : '') +
-        ` · ${getChoice()?.P_el_W ?? 20} W/head`;
+        ` · 2 × ${(getChoice()?.P_el_W ?? HEAD_W)/2} W`;
     }
     if (dom.studyBeltBadge) dom.studyBeltBadge.textContent = `Belt ${beltMm} × 4 mm`;
     if (dom.studyTitle) dom.studyTitle.textContent = preset.label || preset.short;
@@ -912,7 +911,8 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
         sourceStatus('Loading measured LED paths…');
         const res = await fetch(configDir + id + '.json');
         if (!res.ok) throw new Error('Emitter data ' + res.status);
-        const {optics,reference_W} = await res.json();
+        const {optics,reference_W,leds_per_bar} = await res.json();
+        if (leds_per_bar !== LEDS_PER_BAR) throw new Error('Emitter count mismatch');
         if (reference_W !== 15.24) throw new Error('Unexpected reference flux');
         const base = sourceData.get('nichia_20w');
         next = {...base, default_led_choice:id, presets:base.presets.map(p => {

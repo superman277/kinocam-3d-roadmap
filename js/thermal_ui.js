@@ -9,7 +9,7 @@
  * getOpticsPreset(). Every number is an estimate from a 2D model.
  */
 import {buildThermalModel, steadyThermal, simulateThermalAsync, turbo, thermalRange, RESOLUTIONS} from './thermal.js';
-import {uvPoint, sourceFor} from './led_sources.js';
+import {HEAD_W, LEDS_PER_HEAD, MAX_HEAD_W, uvPoint, sourceFor} from './led_sources.js';
 import {FORMS, formById, FAN, WATER} from './holder.js';
 import {attachThermalView} from './thermal_view.js';
 
@@ -24,7 +24,7 @@ const heatGradient = 'linear-gradient(90deg,' + Array.from({length: 41}, (_, i) 
 export function createThermalController({getSceneView, getOpticsPreset, getUvSource, jumpCameraPreset, onDesignChange, onPowerChange}) {
   const $ = id => document.getElementById(id);
   const state = {
-    band: 'uv', powerW: 20, ambientC: 25, cooling: 'passive', form: 'mono_xcut', res: 'standard',
+    band: 'uv', powerW: HEAD_W, ambientC: 25, cooling: 'passive', form: 'mono_xcut', res: 'standard',
     scale: 'absolute', t: 0, equilibrium: false, playing: false, speed: 60, last: 0, raf: 0,
     run: null, runKey: '', model: null, modelKey: '', view: null, compare: null, compareKey: '', compareToken: 0,
     simToken: 0, abort: null, active: false, drawer: 'run', collapsed: false, flow: true,
@@ -211,7 +211,7 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
     dom.clock.textContent = steady ? 'Steady state' : 't = ' + fmtClock(t) + (state.t > solvedT + 1 ? ' (solving)' : '');
     const cls = v => v >= limits().tj_max ? 'is-bad' : v >= limits().tj_rated ? 'is-warn' : '';
     // At fixed electrical input, lost UV output warms the solder and board.
-    const solder = s.tj - state.powerW * limits().rth_js / 26;
+    const solder = s.tj - state.powerW * limits().rth_js / LEDS_PER_HEAD;
     const heat = limits().vf ? uvPoint(sourceId(),state.powerW,solder).heatW : headHeatW();
     dom.heatVal.textContent = heat.toFixed(2) + ' W';
     $('th-uv-flux').textContent = (state.powerW-heat).toFixed(2) + ' W';
@@ -536,10 +536,13 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
     refreshAll();
   }
   function setPower(w, rerun = true) {
-    state.powerW = Math.max(0, Math.min(40, Math.round(w)));
+    state.powerW = Math.max(0, Math.min(MAX_HEAD_W, Math.round(w)));
     dom.power.value = String(state.powerW);
-    dom.power.style.setProperty('--fill', (100 * state.powerW / 40) + '%');
+    dom.power.style.setProperty('--fill', (100 * state.powerW / MAX_HEAD_W) + '%');
     dom.powerVal.textContent = `${state.powerW} W`;
+    $('th-driver-val').textContent = '2 × ' + state.powerW / 2 + ' W';
+    $('th-led-w').textContent = (state.powerW / LEDS_PER_HEAD).toFixed(2) + ' W';
+    dom.power.setAttribute('aria-valuetext', state.powerW+' watts per head, '+state.powerW/2+' watts per bar');
     dom.heatVal.textContent = headHeatW().toFixed(2) + ' W';
     $('th-uv-flux').textContent = (state.powerW - headHeatW()).toFixed(2) + ' W';
     updateToolbar();
@@ -657,7 +660,7 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
     leaveAdvanced() { if (state.drawer === 'compare' || state.drawer === 'dims') openDrawer('run'); },
     /** First fit once the scene and the optics profiles are ready. */
     onSceneReady(powerW) {
-      if (Number.isFinite(powerW)) setPower(Math.min(40, powerW), false);
+      if (Number.isFinite(powerW)) setPower(Math.min(MAX_HEAD_W, powerW), false);
       applyDesign();
       updateToolbar();
       ensureComparison();

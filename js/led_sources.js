@@ -1,9 +1,15 @@
 /** UV head operating points. Temperature is at the solder joint, in °C.
  * Seoul Viosys CUN66A1G rev 5.4 and CUN6GF1A rev 7.4, Tables 1–2 and
- * Figures 2, 3, 5 and 7. Piecewise approximations to typical plots, 26 LEDs.
+ * Figures 2, 3, 5 and 7. Piecewise approximations to typical plots, two equal bars per head.
  * https://www.seoulviosys.com/files/part/98135d2e-5bd4-40a3-b02d-33cb8a57f323.pdf
  * https://www.seoulviosys.com/files/part/182b1a8e-5d69-4219-a224-04a28f3485fa.pdf
  */
+export const LEDS_PER_BAR = 12;
+export const LEDS_PER_HEAD = LEDS_PER_BAR * 2;
+export const DRIVE_W = 18;
+export const HEAD_W = DRIVE_W * 2;
+export const MAX_HEAD_W = 2 * 20;
+
 export const UV_SOURCES = Object.freeze({
   nichia_20w: {model:'NVSU233B', vendor:'Nichia', shape:'Flat', height:1.23, peak:365, fwhm:9,
     beam:120, rated:1.45, tj_max:130, rth_js:3.9, tj_rated:85},
@@ -17,7 +23,9 @@ export const UV_SOURCES = Object.freeze({
 export const sourceFor = id => UV_SOURCES[id] || UV_SOURCES.nichia_20w;
 
 export function wallPlugEfficiency(powerW) {
-  const p = Math.max(0, powerW);
+  // The original Nichia WPE fit used a 26-emitter test head. Evaluate
+  // that curve at equal electrical watts per package for the new board.
+  const p = Math.max(0, powerW) * 26 / LEDS_PER_HEAD;
   return Math.max(.3, Math.min(.415, .398 + (.381 - .398) * (p - 20) / 20));
 }
 
@@ -36,12 +44,12 @@ export function uvPoint(id, powerW, solderC = 25) {
   // Constant electrical input. Below the plotted 200 mA point, use linear
   // flux and the first Vf, and flag the extrapolation in the viewer.
   const dt = Math.min(led.tj_max, Math.max(25, solderC)) - 25;
-  let current = W / (26 * led.vf[0]), voltage;
+  let current = W / (LEDS_PER_HEAD * led.vf[0]), voltage;
   for (let k=0; k<6; k++) {
     voltage = interpolate(led.vf, current*5-1) + dt*led.dv;
-    current = W/(26*voltage);
+    current = W/(LEDS_PER_HEAD*voltage);
   }
   const flux = current < .2 ? current : interpolate(led.rel, current*5-1);
-  const opticalW = 26 * led.rated * flux * interpolate(led.temp, 4*dt/(led.tj_max-25));
+  const opticalW = LEDS_PER_HEAD * led.rated * flux * interpolate(led.temp, 4*dt/(led.tj_max-25));
   return {current, voltage, opticalW, heatW:W-opticalW, extrapolated: W>0 && (current<.2 || solderC<25 || solderC>led.tj_max)};
 }

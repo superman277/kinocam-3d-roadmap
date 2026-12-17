@@ -25,6 +25,7 @@ import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
 import {SMAAPass} from 'three/addons/postprocessing/SMAAPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {ConveyorSimulation, projectSlit} from './physics_engine.js';
+import {HEAD_W, wallPlugEfficiency} from './led_sources.js';
 import {createHeatsinkAssembly, createRemoteCooler} from './heatsink3d.js';
 import {holderEnvelope} from './holder.js';
 import {createOpticalPath, createBeltDetail, createLedOpticsOverlay, studioFloor, createStudioEnvironment} from './shaders.js';
@@ -54,8 +55,8 @@ const defaults = {
   belt_width_mm: 40,
   kinocam: {"reference":"KinoCam","depth_x_mm":50,"width_y_mm":50,"height_mm":140,"interface":"USB 3.0"},
   objective: {"reference":"Thorlabs MVL16M23","focal_length_mm":16,"f_number":4,"grating_diameter_mm":5,"slit_length_mm":3,"slit_width_mm":0.05,"barrel_diameter_mm":33.5,"pupil_to_mount_mm":36.6},
-  led_bar: {"mount_mode":"belt_close","default_optics":"side_ellipse_sheet","nichia_part":"Nichia NVSU233B U365","length_x_mm":52,"width_y_mm":44,"height_mm":22,"cylindrical_lens_diameter_mm":4,"diodes":26,"mount_lift_mm":0,"flour_margin_mm":1,"min_clearance_mm":3.5,"led_window_height_mm":20.53,"clearance_mm":3.54,"row_tilt_deg":35,"offset_y_mm":-14.63,"drop_from_pupil_mm":179.47,"cooling_port_diameter_mm":8,"uv_nm":[365,375,385,395],"nir_nm":980},
-  t_light: {"reference":"GoyaLab T-Light (Electrical LED Driver)","depth_x_mm":60,"width_y_mm":80,"height_mm":40,"max_power_w":20,"units_per_bar":[1,1],"stack_gap_mm":6,"clearance_from_inlet_mm":94,"center_x_mm":46},
+  led_bar: {"mount_mode":"belt_close","default_optics":"side_ellipse_sheet","nichia_part":"Nichia NVSU233B U365","length_x_mm":52,"width_y_mm":44,"height_mm":22,"cylindrical_lens_diameter_mm":4,"diodes":24,"leds_per_bar":12,"bars_per_head":2,"mount_lift_mm":0,"flour_margin_mm":1,"min_clearance_mm":3.5,"glass_clearance_mm":7.5,"led_window_height_mm":20.654,"clearance_mm":3.5,"row_tilt_deg":35,"offset_y_mm":-14.63,"drop_from_pupil_mm":179.47,"cooling_port_diameter_mm":8,"uv_nm":[365,375,385,395],"nir_nm":980},
+  t_light: {"reference":"GoyaLab T-Light (Electrical LED Driver)","depth_x_mm":60,"width_y_mm":80,"height_mm":40,"max_power_w":20,"drive_w":18,"units_per_bar":1,"units_per_head":[2,2],"pitch_x_mm":94,"clearance_from_inlet_mm":128,"center_x_mm":-142},
   t_link: {"depth_x_mm":74,"width_y_mm":84,"height_mm":32},
   pc_indus: {"depth_x_mm":210,"width_y_mm":260,"height_mm":118,"center_x_mm":-80,"clearance_from_outlet_mm":43,"monitor_width_mm":360,"monitor_height_mm":225,"monitor_depth_mm":24,"stand_height_mm":48,"monitor_yaw_deg":-13,"roi_px":[960,1080],"bit_depth":12,"design_fps":60,"spatial_px":960},
   gantry: {"backset_mm":100,"post_width_mm":32,"beam_depth_mm":25,"beam_height_mm":40,"post_outset_mm":115,"slide_width_mm":22},
@@ -66,7 +67,8 @@ const modules = [
    'LED_Mount_UV','LED_Mount_NIR','LED_Bar_UV','LED_Bar_NIR','LED_Emitter_UV','LED_Emitter_NIR',
    'Cooling_Port_UV','Cooling_Port_NIR','Objective_16mm_VIS','Objective_16mm_NIR'],
   ['conveyor.glb','Conveyor_Assembly','Conveyor_Frame','Belt_Surface','Flour_Bed','Roller_In','Roller_Out'],
-  ['t_lights.glb','TLight_1','TLight_2','SPI_Power_Cables'],
+  ['t_lights.glb','TLight_1','TLight_1_Aux','TLight_2','TLight_2_Aux','SPI_Power_Cables',
+    'LED_Power_UV_A','LED_Power_UV_B','LED_Power_NIR_A','LED_Power_NIR_B'],
   ['external_pc.glb','External_PC_Group','PC_Indus_Chassis','PC_Monitor_Hypercube','Cam_Cables_T1_T2','Speed_IO_Cable'],
   ['phase2.glb','Phase2_Group','TLink_Box','TLink_24V_Cable','TLink_Trig_Cables'],
 ];
@@ -111,7 +113,7 @@ function proxy(index,d) {
   const A = o.pupil_to_mount_mm, B = g.backset_mm, R = c.roller_diameter_mm/2;
   const zx = -c.flour_thickness_mm-c.belt_thickness_mm-R;
   const tx = t.center_x_mm, ty = -E-t.clearance_from_inlet_mm-Math.max(t.width_y_mm,d.t_link.width_y_mm)/2;
-  const tz=floor+2+t.height_mm/2, step=t.depth_x_mm+30;
+  const tz=floor+2+t.height_mm/2, step=t.pitch_x_mm;
   const px = p.center_x_mm, py = S+E+p.clearance_from_outlet_mm+p.width_y_mm/2;
   const metal = 0x9eafbf, shell = 0x293848, black = 0x101924, cyan = 0x4fe3ff;
   const accents = [0x926bff,0xff624c];
@@ -173,7 +175,9 @@ function proxy(index,d) {
         const row=group(bar,'LED_Row',0,sign*14.63,20.53);
         row.rotation.x=-sign*35*Math.PI/180;
         box(row,'Housing',[0,0,2],[57,8,3],shell);
-        tube(row,'LED_Emitter_'+key,[0,0,-1],1.7,52,accent,'x',true);
+        const pitch=l.length_x_mm/l.leds_per_bar;
+        for(let j=0;j<l.leds_per_bar;j++)
+          box(row,'LED_Emitter_'+key,[(j-(l.leds_per_bar-1)/2)*pitch,0,-1],[3.5,3.5,1.3],accent,true);
         for(let j=0;j<15;j++)box(row,'Heatsink',[(j-7)*4,0,18],[1.2,7,30],metal);
       }
       tube(bar,'Cooling_Port_'+key,[-30,14,20],4,9,cyan,'x');
@@ -197,14 +201,17 @@ function proxy(index,d) {
     }
   } else if (index===2) {
     const cables=group(root,'SPI_Power_Cables');
-    for (const i of [0,1]) {
-      const x=tx-i*step,unit=group(root,'TLight_'+(i+1),x,ty,tz);
+    for(let j=0;j<4;j++) {
+      const i=Math.floor(j/2),x=tx+j*step,sign=j%2?1:-1;
+      const unit=group(root,'TLight_'+(i+1)+(j%2?'_Aux':''),x,ty,tz);
       box(unit,'Driver',[0,0,0],[t.depth_x_mm,t.width_y_mm,t.height_mm],shell);
       box(unit,'Status',[0,0,t.height_mm/2],[33,55,1],0xf97523);
       box(unit,'AC_DC',[0,107,-6],[56,25,20],shell);
       cable(cables,'Supply',[[x,ty+42,tz],[x,ty+97,tz-6]],black);
-      cable(cables,'LED_Power',[[x,ty-42,tz],[x,ty-90,tz],[-220,ty-90,tz],[-220,ty,tz],
-        [-140,S*i,l.led_window_height_mm],[-30,S*i,l.led_window_height_mm]],black);
+      const lane=tx-step-59-j*10, run=ty-80-j*11, guide=S*i+sign*42, y=S*i+sign*14;
+      cable(cables,'LED_Power_'+(i?'NIR':'UV')+'_'+(j%2?'B':'A'),
+        [[x,ty-40,tz],[x,run,tz],[lane,run,floor+5],[lane,guide,floor+5],
+         [-147,guide,44],[-88,guide,44],[-63,y,18.5],[-29,y,18.5]],black);
     }
   } else if (index===3) {
     const pc=group(root,'External_PC_Group'), z=floor+8+p.height_mm;
@@ -222,12 +229,14 @@ function proxy(index,d) {
     cable(pc,'Speed_IO_Cable',[[px,py,-30],[-131,S+E,-62],[-W/2,S+E-40,zx]],black);
   } else {
     const phase=group(root,'Phase2_Group'), link=d.t_link;
-    const z=floor+2+link.height_mm/2,x=tx-2*step;
+    const z=floor+2+link.height_mm/2,x=tx-step;
     box(phase,'TLink_Box',[x,ty,z],[link.depth_x_mm,link.width_y_mm,link.height_mm],shell);
     cable(phase,'TLink_24V_Cable',[[px,py,0],[-260,py,floor+6],[-260,ty,floor+6],[x,ty,z]],0xffa322);
     const trig=group(phase,'TLink_Trig_Cables');
-    for(const i of [0,1])cable(trig,'Sync',[[x+14-i*28,ty+42,z],[x,ty+87-i*12,z],
-      [tx-i*step,ty+82,tz]],0xffa322);
+    for(let j=0;j<4;j++){
+      const i=Math.floor(j/2);
+      cable(trig,'Sync',[[x+14-i*28,ty+42,z],[x,ty+87-i*12,z],[tx+j*step,ty+82,tz]],0xffa322);
+    }
   }
   return root;
 }
@@ -592,10 +601,10 @@ function indexRig(scene,d) {
     if(o.userData.span) spans.push(o);
     if(o.userData.rail) rails.push([o,o.position.x]);
   });
-  let emitters=[];
+  let emitters=[], nirEmitters=[];
   let heatsinksOn=true,glbHeatsinkHidden=false;
   function refreshEmitters(){
-    emitters=[];
+    emitters=[];nirEmitters=[];
     mounts.forEach((mount,i)=>mount.traverse(o=>{
       if(!o.isMesh)return;
       // Multi-material glTF primitives inherit the parent node's name.
@@ -603,7 +612,7 @@ function indexRig(scene,d) {
       for(const mat of [o.material].flat()){
         if(!mat.emissive || !/emitter|die|glow/i.test(mat.name+' '+o.name+' '+o.parent?.name))continue;
         if(!i)emitters.push(mat);
-        else{mat.color.set('#ff5037');mat.emissive.set('#ff3923');mat.emissiveIntensity=2.2;}
+        else{mat.color.set('#ff5037');mat.emissive.set('#ff3923');nirEmitters.push(mat);}
       }
     }));
     setHeatsinksVisible(heatsinksOn);
@@ -621,7 +630,7 @@ function indexRig(scene,d) {
   }
   function setGlbHeatsinkHidden(hidden){glbHeatsinkHidden=Boolean(hidden);setHeatsinksVisible(heatsinksOn);}
   refreshEmitters();
-  return {mounts,refreshEmitters,setHeatsinksVisible,setGlbHeatsinkHidden,update(h,w,fade,s,uvScale=1) {
+  return {mounts,refreshEmitters,setHeatsinksVisible,setGlbHeatsinkHidden,update(h,w,fade,s,uvScale=1,nirScale=1) {
     carriage.position.z=h*mm;
     for(const mount of mounts) {
       if(mount.userData.mount_mode==='gantry_high')
@@ -635,6 +644,7 @@ function indexRig(scene,d) {
     phase.visible=fade>0;
     for(const m of materials) m.opacity=fade;
     const energy=s.phase===1?2.45:s.exposure_open?1.3+3.1*Math.exp(-4*s.sweep_mm/s.dy_mm):.055;
+    for(const mat of nirEmitters) mat.emissiveIntensity=2.2*nirScale;
     for(const mat of emitters) {
       mat.emissive.set(s.active_uv_color);
       mat.emissiveIntensity=energy*uvScale;
@@ -674,12 +684,12 @@ function viewPose(id, d, state, aspect) {
   let dir, aim, box, fov=22;
   if(id==='power'||id==='camera'){
     const driver=id==='power',t=d.t_light;
-    const units=state.phase===2?3:2;
-    const row=-E-t.clearance_from_inlet_mm-t.width_y_mm/2;
-    aim=driver?xyz(t.center_x_mm-(units-1)*(t.depth_x_mm+30)/2,row+12,floor+15):xyz(0,S/2,h+94);
-    dir=driver?vec(1,-.28,1.88):vec(1,-.25,-.06);
+    const sync=state.phase===2;
+    const row=-E-t.clearance_from_inlet_mm-Math.max(t.width_y_mm,d.t_link.width_y_mm)/2;
+    aim=driver?xyz(t.center_x_mm+(sync?1:1.5)*t.pitch_x_mm,row+8,floor+18):xyz(0,S/2,h+94);
+    dir=driver?vec(.2,-1,2.4):vec(1,-.25,-.06);
     fov=29;
-    const size=driver?Math.max(units*129,312/aspect):Math.max(244,(S+90)/aspect);
+    const size=driver?Math.max(300,(sync?570:475)/aspect):Math.max(244,(S+90)/aspect);
     return {aim,position:aim.clone().addScaledVector(dir.normalize(),size*mm/(2*Math.tan(fov*Math.PI/360))),fov};
   }
   if(id==='screen' && state.monitor) {
@@ -717,6 +727,12 @@ function viewPose(id, d, state, aspect) {
       return {aim,position:aim.clone().addScaledVector(dir.normalize(),dist*mm),fov};
     }
     fov=30;
+    if(state.thermalDetail){
+      // Look towards both strain reliefs from the wired end of the head.
+      aim=xyz(-11,yy,30+12*(k-1));
+      const dist=k*Math.max(108,150/aspect)/(2*Math.tan(fov*Math.PI/360));
+      return {aim,position:aim.clone().addScaledVector(vec(-1,yy?-.36:.36,.74).normalize(),dist*mm),fov};
+    }
     aim=xyz(0,yy,30+12*(k-1));
     const dist=k*Math.max(94,130/aspect)/(2*Math.tan(fov*Math.PI/360));
     return {aim,position:aim.clone().addScaledVector(vec(1,-.46,.48).normalize(),dist*mm),fov};
@@ -729,7 +745,7 @@ function viewPose(id, d, state, aspect) {
     // out of the pole singularity while preserving the plan orientation.
     dir=id==='top'?vec(.004,0,1):vec(1,-.485,.575);
     const t=d.t_light, p=d.pc_indus;
-    const minY=-E-t.clearance_from_inlet_mm-Math.max(t.width_y_mm,d.t_link.width_y_mm)-76;
+    const minY=-E-t.clearance_from_inlet_mm-Math.max(t.width_y_mm,d.t_link.width_y_mm)-94;
     const maxY=S+E+p.clearance_from_outlet_mm+(p.width_y_mm+p.monitor_width_mm)/2;
     box=[[-g.backset_mm-70,minY,floor],[83,maxY,top]];
   }
@@ -742,7 +758,7 @@ function viewPose(id, d, state, aspect) {
   // Fit each occupied envelope separately; the tall camera assembly is central.
   const areas=id==='front'?[box]:[
     [[-160,-g.post_outset_mm-25,floor],[56,S+g.post_outset_mm+24,top]],
-    [[-268,box[0][1],floor],[72,-E,80]],
+    [[-347,box[0][1],floor],[202,-E,20]],
     [[-160,S+E,floor],[65,box[1][1],floor+8+d.pc_indus.height_mm+d.pc_indus.stand_height_mm+d.pc_indus.monitor_height_mm]],
   ];
   const pts=[];
@@ -896,7 +912,7 @@ export async function createScene3D(element,options={}) {
     }));
     let batched=0;
     for(const root of loaded){
-      for(const name of ['Gantry_Base','Gantry_Z_Carriage','External_PC_Group','TLight_1','TLight_2','Phase2_Group']) {
+      for(const name of ['Gantry_Base','Gantry_Z_Carriage','External_PC_Group','TLight_1','TLight_1_Aux','TLight_2','TLight_2_Aux','Phase2_Group']) {
         const sub = root.name === name ? root : root.getObjectByName(name);
         if(sub) batched += batchStatic(sub);
       }
@@ -1002,7 +1018,7 @@ export async function createScene3D(element,options={}) {
   let dirty=true,width=1,height=1,raf=0,previous=0,disposed=false,suspended=false;
   const customHS=[null,null];   // procedural holder / fan assemblies per LED bar
   let hsSpec=null,cooler=null,beltTexture=null,filterGroup=null,ghostOn=false;
-  let uvScale=1, uvFit=null, uvKit=null;
+  let uvScale=1, nirScale=1, uvFit=null, uvKit=null;
   const holderGhosts=new Map(), holderHidden=new Set(), ghosted=new Map();
   let state=sim.snapshot(),h=state.height_mm,blend=state.phase-1;
   let preset=null,goal=null,frameTime=0,sampleCount=0;
@@ -1026,7 +1042,7 @@ export async function createScene3D(element,options={}) {
     if(!preset) return;
     const band=lightingMode!=='simple'?labBand:'uv';
     const ledScale=Math.min(1.9,Math.max(1,(customHS[band==='nir'?1:0]?.span||0)/72));
-    const raw=viewPose(preset,dims,{...sim.metrics,labBand:band,opticalDetail:lightingMode==='raytraced',ledScale,ledHeight,ledOffset,monitor:scene.getObjectByName('PC_Monitor_Hypercube')},safeFitAspect());
+    const raw=viewPose(preset,dims,{...sim.metrics,labBand:band,thermalDetail:lightingMode==='thermal',opticalDetail:lightingMode==='raytraced',ledScale,ledHeight,ledOffset,monitor:scene.getObjectByName('PC_Monitor_Hypercube')},safeFitAspect());
     goal=offsetPoseForSafeRect(raw,camera.aspect,safeRect);
     if(immediate) { setPose(goal); goal=null; }
   }
@@ -1181,7 +1197,7 @@ export async function createScene3D(element,options={}) {
       unsampled_mm:Math.max(0,s.gap_mm-projection.dy_slit_mm)
     });
     state=s;
-    rig.update(h,w,fade,s,uvScale);
+    rig.update(h,w,fade,s,uvScale,nirScale);
     if(prevH!==h||prevBlend!==blend||prevW!==w)renderer.shadowMap.needsUpdate=true;
     if((prevBlend>0.01)!==(blend>0.01)) syncFloorShadow();
     belt.update(w,s.belt_mm,pv);
@@ -1311,7 +1327,12 @@ export async function createScene3D(element,options={}) {
     for(const a of customHS)if(a)a.root.visible=!lab||labHeatsinks;
     if(cooler)cooler.root.visible=hsSpec?.cooling==='water';
     applyFrame();
-    for(const o of harness) o.visible=!lab;
+    // Clear the optical section only. The thermal view and overviews show the wiring.
+    for(const o of harness) o.visible=!lab || preset==='isometric' || preset==='power' || preset==='top';
+    for(const row of ['A','B']){
+      const lead=scene.getObjectByName('LED_Power_UV_'+row);
+      if(lead)lead.visible=!cutaway;
+    }
     ghostHolder(lab);
     for(let i=0;i<2;i++){
       const hidden=cutaway && i===0;
@@ -1504,7 +1525,8 @@ export async function createScene3D(element,options={}) {
   function setUvPackage(choice, tm, lift) {
     if (!tm) return;
     uvFit=[choice,tm,lift];
-    uvScale=choice.uv_flux_W/7.96;
+    uvScale=choice.uv_flux_W/(HEAD_W*wallPlugEfficiency(HEAD_W));
+    nirScale=choice.P_el_W/HEAD_W;
     dirty=true;
     const bar=installed[0], led=choice.led;
     if (uvKit?.bar===bar && uvKit.id===choice.id && uvKit.tm===tm && uvKit.highRes===highRes) return;

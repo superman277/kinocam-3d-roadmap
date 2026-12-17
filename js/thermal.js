@@ -26,7 +26,7 @@ import {BOARD, HOLDER, FAN, WATER, holderSection, pointInPolygon, rowCoords, for
 export const AL6061 = Object.freeze({k: 167, rho: 2700, c: 896});
 export const AL6063 = Object.freeze({k: 201, rho: 2700, c: 900});
 export const MCPCB = Object.freeze({k: 138, rho: 2690, c: 910});   // 1.6 mm Al-core board
-import {sourceFor, wallPlugEfficiency, uvPoint} from './led_sources.js';
+import {HEAD_W, LEDS_PER_BAR, sourceFor, wallPlugEfficiency, uvPoint} from './led_sources.js';
 export {wallPlugEfficiency};
 export const NICHIA = sourceFor('nichia_20w');
 export const RESOLUTIONS = Object.freeze({standard: .5, fine: .25});
@@ -38,7 +38,7 @@ const CU_SPREAD_MM = 0.70; // 2 oz Cu (70 um) lateral spreading over 75 um diele
 const EMISSIVITY = 0.85;  // black anodised
 const AIR = Object.freeze({mu: 1.85e-5, rho: 1.16, nu: 1.6e-5, k: .0263, pr: .71});
 const H2O = Object.freeze({mu: 7.97e-4, rho: 996, k: .615, cp: 4180, pr: 5.4});
-const LEDS_PER_ROW = 13;
+const LEDS_PER_ROW = LEDS_PER_BAR;
 
 const EMPTY = 0, BODY = 1, PCB = 2, FIN = 3, PIN = 4, FLUID = 5;
 const AIRKIND = {open: 0, channel: 1, slot: 2, cavity: 3};
@@ -315,7 +315,7 @@ function solveBand(L, rhs, nx, N, out) {
   return out;
 }
 
-function setup(model, {uvSource = null, powerW = 20, heatW = null, electricalW = null, cooling = 'passive', ambientC = 25} = {}) {
+function setup(model, {uvSource = null, powerW = HEAD_W, heatW = null, electricalW = null, cooling = 'passive', ambientC = 25} = {}) {
   const {N, src, A, fin, form, solidIdx} = model;
   const Ta = ambientC + 273.15;
   const led = sourceFor(uvSource);

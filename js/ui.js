@@ -19,6 +19,7 @@ import {
   heightForFullWidth,
   toSlider,
 } from './physics_engine.js';
+import { HEAD_W } from './led_sources.js';
 import { createLedOpticsController } from './led_optics_ui.js';
 import { createThermalController } from './thermal_ui.js';
 import { createDimsController } from './dims.js';
@@ -52,12 +53,12 @@ const BUILTIN_LED_PRESETS = {
   side_ellipse: {
     label: 'UV Sim · Side Elliptical Reflectors (Machined)',
     glb: null,
-    note: 'UV simulation profile: machined coated elliptical reflectors · 4.66 W/cm² mean, 91.5% uniformity along 50 mm (26× Nichia NVSU233B, 40 W).',
+    note: 'Machined coated elliptical reflectors · two 12-LED bars per head.',
   },
   side_ellipse_sheet: {
     label: 'UV Sim · Side Elliptical Reflectors (Sheet Al)',
     glb: null,
-    note: 'UV simulation profile: formed UV aluminium sheet reflectors · 4.57 W/cm² mean, 91.5% uniformity along 50 mm (40 W budget).',
+    note: 'Formed UV aluminium reflectors · two 12-LED bars per head.',
   },
   side_rod: {
     label: 'UV Sim · Dual Rod Lens Bar',
@@ -798,7 +799,7 @@ async function exportReport(kind) {
     const pc = pcRequirements(m, view.getConfig().pc_indus, targetState.spatialPx);
     const headBox = view.objectBoxMM?.(view.getLedHardware('UV').bar);
     // Rig overview fitted on every hardware part without the suggested metal gantry frame.
-    const rigParts = ['Gantry_Z_Carriage', 'LED_Mount_UV', 'LED_Mount_NIR', 'Conveyor_Assembly', 'TLight_1', 'TLight_2', 'Phase2_TLink_Group', 'External_PC_Group'];
+    const rigParts = ['Gantry_Z_Carriage', 'LED_Mount_UV', 'LED_Mount_NIR', 'Conveyor_Assembly', 'TLight_1', 'TLight_1_Aux', 'TLight_2', 'TLight_2_Aux', 'Phase2_Group', 'External_PC_Group'];
     const hadFrame = Boolean(view.isFrameVisible?.());
     let shots = [];
     try {
@@ -815,7 +816,7 @@ async function exportReport(kind) {
     const notes = [
       `Holder: ${des?.form?.label || ''}, cooling ${des?.cooling || ''}. Optic: ${ledOpticsCtrl.getPreset()?.label || ''}.`,
       `Flour reference for the optical study is a 3 mm layer with 5 mm peak-to-valley relief (0.5 to 5.5 mm above the belt). The displayed relief is ${(view.getFlourPV?.() ?? 5).toFixed(1)} mm. Nominal minimum clearances above the mean are 3.5 mm for mirrors and 7.5 mm for glass.`,
-      'NIR LEDs: no datasheet yet. Assumed 26 × 980 nm LEDs in the NVSU233B footprint and emission pattern, 42 % wall-plug efficiency (8.4 W optical at 20 W).',
+      'Each of the four T-Lights supplies one 12-LED bar. The NIR estimate uses 24 emitters at 980 nm per head and assumes 42% efficiency with the reference angular pattern.',
       `UV head uses ${ledOpticsCtrl.getChoice().label}. The reference spectrum peaks at ${ledOpticsCtrl.getChoice().led.peak} nm with ${ledOpticsCtrl.getChoice().led.fwhm} nm FWHM. Transmission through ${filterLabel()} is evaluated per ray.`,
       ledOpticsCtrl.getChoice().led.vf
         ? 'Seoul UV output uses a 25 °C solder reference and measured 1 A ray distributions. Heat includes temperature feedback. Below 200 mA per LED the drive curve is extrapolated. The PCB moves back for filter clearance on close lenses. Filter estimates assume full coverage and exclude plate refraction and reflected heat.'
@@ -834,7 +835,7 @@ async function exportReport(kind) {
     }
     const {pdf, xlsx} = buildReport({data: lab.data, choice: ledOpticsCtrl.getChoice(), beltMm: m.belt_width_mm, presetId: lab.presetId,
       filterT: lab.filter ? lab.filterT : null, filter: {on: Boolean(lab.filter), label: filterLabel(), band: lab.band}, filterFor: ledOpticsCtrl.filterFor,
-      powerW: thermalCtrl?.state?.powerW ?? 20, dims: dimsCtrl?.allTables?.() || [], thermal, pc, metrics: m, snapshots, notes});
+      powerW: thermalCtrl?.state?.powerW ?? HEAD_W, dims: dimsCtrl?.allTables?.() || [], thermal, pc, metrics: m, snapshots, notes});
     const day = new Date().toISOString().slice(0, 10);
     download(kind === 'xlsx' ? xlsx : pdf, `KinoCam_estimates_${day}.${kind === 'xlsx' ? 'xlsx' : 'pdf'}`);
     if (status) status.textContent = (kind === 'xlsx' ? 'Excel workbook' : 'PDF') + ' saved to your downloads.';
@@ -948,7 +949,7 @@ async function exportDims(kind) {
     let shots = [];
     try {
       if (hadFrame) view.setFrameVisible?.(false);
-      shots = view.captureViews?.(stationShots(view), {hide: ['External_PC_Group', 't_lights.glb', 'TLight_1', 'TLight_2']}) || [];
+      shots = view.captureViews?.(stationShots(view), {hide: ['External_PC_Group', 't_lights.glb', 'TLight_1', 'TLight_1_Aux', 'TLight_2', 'TLight_2_Aux']}) || [];
     } finally {
       if (hadFrame) view.setFrameVisible?.(true);
     }
@@ -2549,7 +2550,7 @@ function init() {
     beforeUvChange: () => thermalCtrl?.beforeUvChange?.(),
     onUvChange: () => thermalCtrl?.onUvChange?.(),
     // One operating point: the Thermal tab's drive power sets the light too.
-    getDrivePowerW: () => thermalCtrl?.state?.powerW ?? 20,
+    getDrivePowerW: () => thermalCtrl?.state?.powerW ?? HEAD_W,
   });
   thermalCtrl = createThermalController({
     getSceneView: () => appState.sceneView,

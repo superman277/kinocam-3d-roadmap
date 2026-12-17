@@ -770,20 +770,21 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
       mat.uniforms.intensity.value=Math.max(.31,Math.min(1,17/Math.sqrt(n)))*dim;
     }
   }
-  // Uniform is a balanced *display* sample across both rows and 13 packages.
+  // Uniform is a balanced *display* sample across both rows at the installed package pitch.
   // Never synthesize intersections or reweight the radiometry.
   function sample(paths, n) {
     if (!state.uniform) return paths.slice(0, n);
-    const bins = Array.from({length: 26}, () => []);
+    const {leds_per_row: count, led_pitch_mm: pitch} = presetData.thermal_model;
+    const bins = Array.from({length: 2 * count}, () => []);
     for (const p of paths) {
-      const x = Math.min(12, Math.max(0, Math.round(p[0] / 4) + 6));
+      const x = Math.min(count-1, Math.max(0, Math.floor(p[0]/pitch + count/2)));
       bins[2 * x + (p[1] > 0 ? 1 : 0)].push(p);
     }
     const result = [];
     for (let i = 0; i < paths.length && result.length < n; i++) {
       let any = false;
-      for (let j = 0; j < 26 && result.length < n; j++) {
-        const p = bins[(j * 11 + 5) % 26][i];
+      for (let j = 0; j < bins.length && result.length < n; j++) {
+        const p = bins[(j * 11 + 5) % bins.length][i];
         if (p) { result.push(p); any = true; }
       }
       if (!any) break;
@@ -1387,17 +1388,17 @@ export function studioFloor(dim, stationSpacing) {
     const pc = dim.pc_indus, t = dim.t_light;
     const pcY = stationSpacing + extent + pc.clearance_from_outlet_mm + pc.width_y_mm / 2;
     const driverY = -extent - t.clearance_from_inlet_mm - Math.max(t.width_y_mm, dim.t_link.width_y_mm) / 2;
-    const xStep = Math.max(t.depth_x_mm, dim.t_link.depth_x_mm) + 30;
+    const xStep = t.pitch_x_mm;
     // Conveyor body & feet
     contact(-16, mid, 108, mid + extent + 95, .60);
     for (const s of [-1, 1]) contact(0, mid + s * (mid + extent - 56), 103, 37, .88);
     // Industrial PC & monitor pole foot
     contact(pc.center_x_mm, pcY, pc.depth_x_mm * .92, pc.width_y_mm * .88, .87);
-    // Phase 1 T-Light 1 & 2 + AC/DC bricks
-    for (let i = 0; i < 2; i++) {
-      const x = t.center_x_mm - i * xStep;
+    // Each 12-LED bar has its own driver and adapter.
+    for (let i = 0; i < t.units_per_head.reduce((a,b)=>a+b,0); i++) {
+      const x = t.center_x_mm + i * xStep;
       contact(x, driverY, t.depth_x_mm * .94, t.width_y_mm * .86, .90);
-      contact(x, driverY + 107, 45, 24, .85);
+      contact(x, driverY + 106, 45, 24, .85);
     }
     // Suggested mounting frame feet (ONLY drawn when frame is visible!)
     if (curState.frameOn) {
@@ -1407,7 +1408,7 @@ export function studioFloor(dim, stationSpacing) {
     }
     // Phase 2 T-Link sync hub (ONLY drawn when Phase 2 is active!)
     if (curState.phase2) {
-      const xLink = t.center_x_mm - 2 * xStep;
+      const xLink = t.center_x_mm - xStep;
       contact(xLink, driverY, dim.t_link.depth_x_mm * .96, dim.t_link.width_y_mm * .88, .90);
     }
     // Remote liquid cooler behind gantry (ONLY drawn when Water cooling is active!)
