@@ -1366,7 +1366,9 @@ export async function createScene3D(element,options={}) {
     if(i<0) throw new RangeError('Expected UV or NIR');
     const ticket=++serial[i];
     let bar=original[i];
-    if(source!==null) {
+    // A procedural head (Object3D: the new UV head) is installed as it is.
+    if(source?.isObject3D) bar=source;
+    else if(source!==null) {
       const file=source instanceof Blob?await source.arrayBuffer():source;
       let gltf;
       if (file instanceof ArrayBuffer) {
@@ -1422,7 +1424,8 @@ export async function createScene3D(element,options={}) {
     customHS[i]?.dispose();
     customHS[i]=null;
     for(const stray of installed[i].children.filter(c=>c.name==='Custom_Heatsink_Assembly')) stray.removeFromParent();
-    if(!wantsAssembly(hsSpec)) return;
+    // The UV head carries its own clamp frame and heatsink.
+    if(!wantsAssembly(hsSpec) || installed[i].userData.uvHead) return;
     const a=createHeatsinkAssembly({form:hsSpec.form,tm:holderModel(i),cooling:hsSpec.cooling,liftMm:hsSpec.liftMm||0,highRes});
     a.signature=hsSignature(i);
     const envBox=holderEnvelope(hsSpec.form,holderModel(i));
@@ -1529,6 +1532,7 @@ export async function createScene3D(element,options={}) {
     nirScale=choice.P_el_W/HEAD_W;
     dirty=true;
     const bar=installed[0], led=choice.led;
+    if(bar.userData.uvHead){removeUvKit();return;}
     if (uvKit?.bar===bar && uvKit.id===choice.id && uvKit.tm===tm && uvKit.highRes===highRes) return;
     if (!led.vf && !uvKit) return;
     removeUvKit();
