@@ -20,6 +20,10 @@ const GEOMETRY = ['optic', 'deg', 'L', 'g', 'b', 'trim', 't', 'face', 'n', 'layo
 const SHARED = ['n', 'I', 'Ta', 't', 'tau', 'layout', 'sink', 'span', 'depth', 'base', 'height', 'fins', 'thick', 'inset', 'R', 'rays', 'rjs', 'rb', 'Rm', 'trim'];
 const PER = ['deg', 'L', 'g', 'b'];
 const QUICK = 15;
+const SINK_AREA_KEYS = ['span', 'depth', 'base', 'height', 'fins', 'thick'];
+/** Wetted area of a plate-fin extrusion (mm²): fin faces, fin tips, base between fins, base ends. */
+export const sinkArea = s => 2 * s.fins * s.depth * s.height + s.fins * s.thick * s.depth + (s.span - s.fins * s.thick) * s.depth
+  + 2 * s.span * (s.base + s.height) * .25;
 const fmtS = ms => ms < 950 ? '<1 s' : ms < 60000 ? (ms / 1000).toFixed(ms < 9500 ? 1 : 0) + ' s' : Math.floor(ms / 60000) + ' min ' + Math.round(ms % 60000 / 1000) + ' s';
 
 export function createUvHead({getSceneView, onChange} = {}) {
@@ -28,7 +32,7 @@ export function createUvHead({getSceneView, onChange} = {}) {
   shared.sink = 'cut';
   const per = Object.fromEntries(OPTICS.map(o => [o.id, {...o.p, ...TUNED[o.id]}]));
   const state = {optic: 'rod8', result: null, key: '', busy: false, progress: 0, phase: '', error: '', eta: null,
-    started: 0, lastRate: null, explode: 0, heat: false, presets: new Map(), model: null, modelKey: '', sinkOn: true};
+    started: 0, lastRate: null, explode: 0, heat: false, presets: new Map(), model: null, modelKey: '', sinkOn: true, autoR: true};
   const cache = new Map();
   const listeners = new Set(onChange ? [onChange] : []);
   const emit = what => { for (const f of listeners) try { f(what, api); } catch (e) { console.warn('KinoCam UV head', e); } };
@@ -55,7 +59,7 @@ export function createUvHead({getSceneView, onChange} = {}) {
     renderProgress(); emit('busy');
     const my = ++ticket;
     timer = setTimeout(() => {
-      worker = new Worker(new URL('./uv_worker.js?v=uv1', import.meta.url), {type: 'module'});
+      worker = new Worker(new URL('./uv_worker.js?v=uv2', import.meta.url), {type: 'module'});
       worker.onmessage = ({data}) => {
         if (my !== ticket) return;
         if (data.progress != null) {
@@ -273,15 +277,22 @@ export function createUvHead({getSceneView, onChange} = {}) {
 
   /* ---------------- edits ---------------- */
   function set(changes, {optic = state.optic, now = false} = {}) {
-    let geom = false;
+    let geom = false, sinkDims = false;
     for (const [k, v] of Object.entries(changes)) {
       if (k === 'sink' && profiles[v]) {
         const pr = {...profiles.cut, ...profiles[v]};
         Object.assign(shared, {sink: v, span: pr.span, depth: pr.depth, base: pr.base, height: pr.height, fins: pr.fins, thick: pr.thick, inset: pr.inset, R: pr.R});
         geom = true; continue;
       }
+      if (k === 'autoR') { state.autoR = Boolean(v); sinkDims = true; continue; }
       if (PER.includes(k)) per[optic][k] = v; else if (SHARED.includes(k)) shared[k] = v; else continue;
       if (GEOMETRY.includes(k)) geom = true;
+      if (SINK_AREA_KEYS.includes(k)) sinkDims = true;
+    }
+    // GPT's profiles carry a sink-to-air resistance R. Edited dimensions scale it by the wetted area.
+    if (sinkDims && state.autoR) {
+      const pr = {...profiles.cut, ...profiles[shared.sink]};
+      shared.R = +(pr.R * sinkArea(pr) / sinkArea(shared)).toFixed(3);
     }
     if (geom) installSoon();
     schedule(now ? 0 : 320);
@@ -299,10 +310,19 @@ export function createUvHead({getSceneView, onChange} = {}) {
     per[optic] = {...o.p, ...TUNED[optic]};
     install(); schedule(0); emit('params');
   }
+  /** Everything back to the shipped head (Ø8 rod, GPT's cut sink and source). */
+  function resetAll() {
+    for (const k of SHARED) shared[k] = headDefaults[k];
+    shared.sink = 'cut';
+    for (const o of OPTICS) per[o.id] = {...o.p, ...TUNED[o.id]};
+    state.autoR = true;
+    state.optic = 'rod8';
+    install(); schedule(0); emit('params'); emit('optic');
+  }
 
   const api = {
-    OPTICS, STEPS, state, shared, per, params, prepared, schedule, install, preset, rank, thermalRun, select, set, resetOptic,
-    setExplode, setHeatMode, paintHeat, renderProgress,
+    OPTICS, STEPS, CLEAR, TUNED, state, shared, per, params, prepared, schedule, install, preset, rank, thermalRun, select, set, resetOptic,
+    setExplode, setHeatMode, paintHeat, renderProgress, resetAll,
     envelope: (optic = state.optic) => { const d = prepared(optic); return d ? envelope(d) : null; },
     subscribe(f) { listeners.add(f); return () => listeners.delete(f); },
     setSinkVisible(on) { state.sinkOn = Boolean(on); state.model?.setSinkVisible(state.sinkOn); getSceneView?.()?.invalidate?.(); },

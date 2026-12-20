@@ -220,12 +220,13 @@ const note = arr => Object.assign(arr, {note: true});
 /* ------------------------------------------------------------------ */
 /* Report content                                                      */
 /* ------------------------------------------------------------------ */
-function opticsRows(data, choice, beltMm, filterFor = null) {
-  const is40 = beltMm <= 45, rows = [], w = is40 ? '40' : '50';
+function opticsRows(data, choice, beltMm, filterFor = null, uvRows = null) {
+  const is40 = beltMm <= 45, rows = [...(uvRows || [])], w = is40 ? '40' : '50';
   for (const p of data.presets) {
     if (p.camera_view !== 'clear') continue;
     const g = p.geometry || {};
-    for (const band of ['uv', 'nir']) {
+    // With the new UV head, UV rows come from its live trace (uvRows); NIR keeps the profiles.
+    for (const band of uvRows ? ['nir'] : ['uv', 'nir']) {
       const m = band === 'nir' ? (is40 ? p.metrics_nir_40mm : p.metrics_nir_50mm) : (is40 ? p.metrics_uv_40mm : p.metrics_uv_50mm);
       if (!m) continue;
       const scale = band === 'nir' ? (choice?.scale_nir ?? 1) : (choice?.scale_uv ?? 1);
@@ -248,7 +249,8 @@ function opticsRows(data, choice, beltMm, filterFor = null) {
 export function buildReport(ctx) {
   const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
   const fl = ctx.filter;      // {on, label, band} | null
-  const optics = opticsRows(ctx.data, ctx.choice, ctx.beltMm, fl?.on ? ctx.filterFor : null);
+  const optics = opticsRows(ctx.data, ctx.choice, ctx.beltMm, fl?.on ? ctx.filterFor : null, ctx.uvHead?.rows);
+  const uvh = ctx.uvHead;
   const m = ctx.metrics, pc = ctx.pc;
   const led = ctx.choice.led;
   const caseLine = `${led.model} · ${ctx.powerW} W per LED head (light and heat) · excitation filter ${fl?.on ? 'ON (' + fl.label + ')' : 'off'} · ` +
@@ -264,7 +266,8 @@ export function buildReport(ctx) {
   d.heading('1. Dimensions (mm)');
   d.table(['Tab', 'Group', 'Dimension', 'Value', 'Unit'], ctx.dims, [12, 22, 46, 12, 7]);
   d.heading('2. Optics and flux (UV ' + led.peak + ' nm / NIR 980 nm, in the ' + ctx.beltMm + ' × 4 mm line)');
-  d.text(`Each head draws ${ctx.powerW} W across two 12-LED bars at ${ctx.powerW / 2} W each. The 24 ${led.vendor} ${led.model} LEDs emit ${ctx.choice.uv_flux_W.toFixed(2)} W UV ${led.vf ? 'at 25 °C solder' : 'at the reference efficiency'}. The NIR estimate assumes 24 LEDs at 980 nm and 42% efficiency, emitting ${ctx.choice.nir_flux_W.toFixed(2)} W. ` +
+  if (uvh) d.text(uvh.text + ` The NIR estimate assumes 24 LEDs at 980 nm and 42% efficiency at ${ctx.powerW} W per head, emitting ${ctx.choice.nir_flux_W.toFixed(2)} W.`, {size: 8.6});
+  else d.text(`Each head draws ${ctx.powerW} W across two 12-LED bars at ${ctx.powerW / 2} W each. The 24 ${led.vendor} ${led.model} LEDs emit ${ctx.choice.uv_flux_W.toFixed(2)} W UV ${led.vf ? 'at 25 °C solder' : 'at the reference efficiency'}. The NIR estimate assumes 24 LEDs at 980 nm and 42% efficiency, emitting ${ctx.choice.nir_flux_W.toFixed(2)} W. ` +
     `Mean irradiance includes any fitted filter. Input line power, efficiency, uniformity and valley / crest power (520 k rays each) refer to the unfiltered optic. ` +
     `Monte Carlo trace: ${(ctx.data.trace?.n_per_band / 1e6 || 2.08).toFixed(2)} M rays per band onto the mean flour plane; flour ${ctx.data.trace?.flour_pv_mm ?? 5} mm peak-to-valley; mirrors trimmed at ${ctx.data.trace?.required_clearance_mm ?? 3.5} mm, glass kept ≥ ${ctx.data.trace?.glass_clearance_mm ?? 7.5} mm above the mean flour.`, {size: 8.6});
   const fmt = v => v == null ? '–' : v.toFixed(2);
@@ -283,7 +286,7 @@ export function buildReport(ctx) {
   if (th) {
     d.text(`Ambient ${th.ambientC} °C. The ${led.model} junction estimate includes the board dielectric and ${led.rth_js} K/W from solder to junction, with an 85 °C design target and a ${led.tj_max} °C UV limit. NIR uses 3.9 K/W and 130 °C as assumptions.`, {size: 8.6});
     d.table(['Head', 'Design', 'Cooling', 'Heat (W)', 'Tj (°C)', 'Holder max', 'R holder (K/W)', 'Mass (g)', 'Surface (cm²)', 'Coolant (°C)'],
-      th.designs.map(r => [r.band.toUpperCase(), r.form.short, r.cooling, r.heatW.toFixed(1), r.tj.toFixed(1), r.tmax.toFixed(1), r.rSink.toFixed(2), r.mass_g.toFixed(0), r.area_cm2.toFixed(0), r.tWater ? r.tWater.toFixed(1) : '–']),
+      [...(uvh?.thermal ? [uvh.thermal] : []), ...th.designs.filter(r => !uvh || r.band !== 'uv').map(r => [r.band.toUpperCase(), r.form.short, r.cooling, r.heatW.toFixed(1), r.tj.toFixed(1), r.tmax.toFixed(1), r.rSink.toFixed(2), r.mass_g.toFixed(0), r.area_cm2.toFixed(0), r.tWater ? r.tWater.toFixed(1) : '–'])],
       [7, 22, 9, 8, 8, 9, 10, 8, 10, 9]);
   }
   d.heading('4. Acquisition PC (required)');
@@ -323,7 +326,8 @@ export function buildReport(ctx) {
         : [[], ['Excitation filter: not fitted']])]},
     {name: 'Thermal', widths: [8, 30, 10, 10, 10, 12, 14, 14, 10, 14, 14], rows: [note(['Steady-state estimates, 2D model, ambient ' + (th?.ambientC ?? 25) + ' °C.']),
       header(['Head', 'Design', 'Cooling', 'Heat (W)', 'Tj (°C)', 'Holder max (°C)', 'R holder (K/W)', 'R junction-air', 'Mass (g)', 'Surface (cm2)', 'Coolant (°C)']),
-      ...(th?.designs || []).map(r => [r.band.toUpperCase(), r.form.short, r.cooling, r.heatW, r.tj, r.tmax, r.rSink, r.rJA, r.mass_g, r.area_cm2, r.tWater ?? ''])]},
+      ...(uvh?.thermalX ? [uvh.thermalX] : []),
+      ...(th?.designs || []).filter(r => !uvh || r.band !== 'uv').map(r => [r.band.toUpperCase(), r.form.short, r.cooling, r.heatW, r.tj, r.tmax, r.rSink, r.rJA, r.mass_g, r.area_cm2, r.tWater ?? ''])]},
     {name: 'PC', widths: [34, 60], rows: [note(['Estimated requirements for 2 cameras and live cubes.']), header(['Item', 'Value']),
       ...(pc ? [['Capture (fps)', pc.fps], ['USB 3.0 ports', 2]] : []),
       ['Belt speed (mm/s)',m.speed_mm_s],['Exposure (ms)',m.exp_ms],

@@ -8,6 +8,7 @@
   <meta name="description" content="KinoCam dual-station VIS + NIR inline inspection 3D studio and optical lighting lab.">
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/rod.css">
+  <link rel="stylesheet" href="css/uvhead.css?v=uvhead1">
   <script type="importmap">
 {
   "imports": {
@@ -45,6 +46,11 @@
                   aria-selected="false" aria-controls="panel-thermal" data-tab="thermal">
             Thermal
             <span class="win-tab__tag">Holder</span>
+          </button>
+          <button id="tab-btn-design" class="win-tab" type="button" role="tab"
+                  aria-selected="false" aria-controls="panel-design" data-tab="design">
+            Design
+            <span class="win-tab__tag">UV head</span>
           </button>
           <button id="tab-btn-matrix" class="win-tab" type="button" role="tab"
                   aria-selected="false" aria-controls="panel-matrix" data-tab="matrix">
@@ -103,11 +109,8 @@
           </div>
         </details>
 
-        <button type="button" id="rod-section" class="tb-btn adv-only" aria-pressed="false" title="Move a section plane through the LED assembly" aria-label="Section plane">
-          <svg class="tb-icon" viewBox="0 0 18 18"><path d="M3 3h12v12H3zM1 12l13-6 3 1-13 6z"/></svg><span>Section</span>
-        </button>
-        <button type="button" id="rod-assembly" class="tb-btn adv-only" aria-pressed="false" title="Explode the source and assemble it step by step" aria-label="Exploded assembly">
-          <svg class="tb-icon" viewBox="0 0 18 18"><path d="M1 5l8-4 8 4-8 4zM1 9l8 4 8-4M1 13l8 4 8-4"/></svg><span>Explode</span>
+        <button type="button" id="btn-section" class="tb-btn" aria-pressed="false" title="Section view: click a face, the cut plane lies on it (SolidWorks style)" aria-label="Section view">
+          <svg class="tb-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 3h12v12H3zM1 12l13-6 3 1-13 6z"/></svg><span>Section</span>
         </button>
         <details id="menu-pc" class="tb-menu adv-only">
           <summary class="tb-btn" title="Industrial PC specification and live load">
@@ -118,6 +121,27 @@
           </summary>
           <div class="tb-menu__pop tb-menu__pop--pc" role="dialog" aria-label="Industrial PC specification">
             <div id="pc-panel" class="pcp"></div>
+          </div>
+        </details>
+
+        <details id="menu-explode" class="tb-menu">
+          <summary class="tb-btn" title="Exploded assembly of the UV head, step by step">
+            <span>Explode</span>
+            <svg class="tb-caret" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="M3 4.5L6 7.5L9 4.5"/>
+            </svg>
+          </summary>
+          <div class="tb-menu__pop tb-menu__pop--explode" role="dialog" aria-label="Exploded assembly">
+            <div class="tb-menu__group">UV head · service sequence</div>
+            <div id="explode-steps" class="explode-steps"></div>
+            <input id="explode-slider" class="slider" type="range" min="0" max="8" step="0.01" value="0" aria-label="Explode amount">
+            <div class="explode-transport">
+              <button id="btn-explode-prev" class="btn-outline btn-xs" type="button" title="Previous step">◀</button>
+              <button id="btn-explode-play" class="btn-primary btn-xs" type="button">▶ Explode</button>
+              <button id="btn-explode-next" class="btn-outline btn-xs" type="button" title="Next step">▶</button>
+              <button id="btn-explode-reset" class="btn-outline btn-xs" type="button">Assemble</button>
+            </div>
+            <p id="explode-note" class="tb-menu__note"></p>
           </div>
         </details>
 
@@ -150,14 +174,6 @@
           <span class="adv-toggle__label">Advanced</span>
         </label>
 
-        <button type="button" id="rod-rays" class="tb-btn rod-trigger" aria-pressed="false" title="Live ray tracing · Nichia Ø8 mm · Advanced">
-          <svg class="tb-icon" viewBox="0 0 18 18"><path d="M1 3l15 6-15 6M1 9h15M7 2v14"/></svg>
-          <span>Live rays</span>
-        </button>
-        <button type="button" id="rod-heat" class="tb-btn rod-trigger" aria-pressed="false" title="Live thermal propagation · Advanced">
-          <svg class="tb-icon" viewBox="0 0 18 18"><path d="M3 16c5-6-4-7 1-14m5 14c5-6-4-7 1-14m4 14c5-6-4-7 1-14"/></svg>
-          <span>Heat flow</span>
-        </button>
 
         <!-- Minimal status indicator dot (Cycles bridge health in tooltip) -->
         <span id="backend-status-badge" class="status-led" title="Checking local Cycles bridge…">
@@ -797,13 +813,13 @@
               <details class="fold" open>
                 <summary class="fold__head"><span>Optical design</span><span class="mono-muted" id="lab-rank-title">UV output</span></summary>
                 <div class="fold__body">
-                  <button type="button" class="btn-outline rod-link" data-rod="optics" title="New 4–8 LED study with its own power and filter">Ø8 silica rod · Live trace ↗</button>
-                  <small class="rod-reference">Reference optics below use the original head. The Ø8 study traces two adjustable Nichia bars separately.</small>
+                  <div class="uv-progress" data-uv-progress aria-live="polite"></div>
+                  <button type="button" class="btn-outline btn-xs btn-block" data-goto-design title="Tilt, aim, gap, LEDs, current, heatsink and holder">Sizes &amp; holder · Design tab ↗</button>
                   <div id="study-compare-bars" class="bar-list" role="listbox" aria-label="Optical design"></div>
                 </div>
               </details>
 
-              <details class="fold" open>
+              <details class="fold" id="lab-filter-fold" open>
                 <summary class="fold__head"><span>Excitation filter</span></summary>
                 <div class="fold__body">
                   <div id="filter-switch" class="ctrl__row">
@@ -1006,7 +1022,7 @@
                 </div>
                 <span id="th-solve-state" class="mono-muted">–</span>
               </div>
-              <button type="button" class="btn-outline rod-link" data-rod="thermal">Nichia · Passive bar heat flow ↗</button>
+              <div class="uv-progress" data-uv-progress data-uv-only aria-live="polite"></div>
                 <section class="uv-source" id="th-source" aria-label="UV emitter">
                 <label for="th-led-choice">UV LED</label>
                 <select class="sel sel--sm" id="th-led-choice" disabled></select>
@@ -1031,11 +1047,11 @@
                 </div>
               </details>
               <details class="fold" open>
-                <summary class="fold__head"><span>Power per head</span><span id="th-power-val" class="mono-val">72 W</span></summary>
+                <summary class="fold__head"><span id="th-power-label">Power per head</span><span id="th-power-val" class="mono-val">72 W</span></summary>
                 <div class="fold__body">
                   <input id="th-power" class="slider" type="range" min="0" max="80" step="1" value="72" aria-label="Electrical power per LED head">
-                  <div class="scale-row"><span>0 W</span><span>2 T-Lights per head</span><span>80 W</span></div>
-                  <div class="kv-row" title="One T-Light per 12-LED bar; each T-Light has 2 channels of 18 W nominal, 20 W maximum"><span>Per bar (1 T-Light, 2 channels)</span><strong id="th-driver-val" class="mono-val">36 W · 2 × 18 W</strong></div>
+                  <div class="scale-row" id="th-power-scale"><span>0 W</span><span>2 T-Lights per head</span><span>80 W</span></div>
+                  <div class="kv-row" title="One T-Light per 12-LED bar; each T-Light has 2 channels of 18 W nominal, 20 W maximum"><span id="th-driver-lbl">Per bar (1 T-Light, 2 channels)</span><strong id="th-driver-val" class="mono-val">36 W · 2 × 18 W</strong></div>
                   <div class="kv-row adv-only"><span>Electrical per LED</span><strong id="th-led-w" class="mono-val">3.00 W</strong></div>
                   <div class="kv-row adv-only"><span>Heat into the head</span><strong id="th-heat-val" class="mono-val">–</strong></div>
                   <div class="kv-row adv-only"><span>Emitted light now</span><strong id="th-uv-flux" class="mono-val">–</strong></div>
@@ -1146,7 +1162,67 @@
     </main>
 
     <!-- ================================================================
-         WINDOW 4 — SCOPE / VERIFICATION MATRIX
+         WINDOW 4 — DESIGN: ALL SIZES OF THE UV HEAD (LIVE RECALCULATION)
+         ================================================================ -->
+    <main id="panel-design" class="win-panel" role="tabpanel" aria-labelledby="tab-btn-design" hidden>
+      <div id="design-layout" class="studio-layout lab-layout">
+        <aside class="leica-rail" aria-label="Design tool rail">
+          <div class="leica-rail__top">
+            <button class="rail-btn is-active" type="button" data-ds-drawer="optic" title="Optic, tilt, aim and clearances" aria-pressed="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="7" r="3.4"/><path d="M3 17l7-6.5 7 6.5"/></svg>
+              <span>Optic</span>
+            </button>
+            <button class="rail-btn" type="button" data-ds-drawer="source" title="LEDs, current, window, ambient" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="12" width="14" height="4" rx="1"/><path d="M7 12V9h6v3M10 2v4M5 4l1.6 2.4M15 4l-1.6 2.4"/></svg>
+              <span>Source</span>
+            </button>
+            <button class="rail-btn" type="button" data-ds-drawer="sink" title="Heatsink extrusion" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6h14M5 6v10M8.5 6v10M11.5 6v10M15 6v10"/></svg>
+              <span>Sink</span>
+            </button>
+            <button class="rail-btn" type="button" data-ds-drawer="holder" title="Cartridge and clamp frame" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="5" width="3" height="11"/><rect x="14.5" y="5" width="3" height="11"/><rect x="5.5" y="7" width="9" height="4" rx="1"/><path d="M10 16v-3"/></svg>
+              <span>Holder</span>
+            </button>
+            <button class="rail-btn" type="button" data-ds-drawer="calc" title="Rays, timing and export" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><path d="M10 5.5V10l3 2"/></svg>
+              <span>Calc</span>
+            </button>
+          </div>
+          <div class="leica-rail__bottom">
+            <button id="btn-ds-rail-collapse" class="rail-btn" type="button" title="Toggle control drawer">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12.5 5.5L8 10l4.5 4.5"/></svg>
+            </button>
+          </div>
+        </aside>
+        <aside id="design-drawer" class="leica-drawer" aria-label="Design controls">
+          <div class="drawer-head">
+            <h2 id="ds-drawer-title">Optic</h2>
+            <button id="btn-ds-drawer-close" class="icon-btn" type="button" aria-label="Hide panel" title="Hide panel (full-screen 3D)">✕</button>
+          </div>
+          <div class="drawer-scroll">
+            <div class="uv-progress" data-uv-progress aria-live="polite"></div>
+            <section id="ds-kpis" class="lab-kpis"></section>
+            <div id="ds-pane-optic" class="drawer-pane is-active"></div>
+            <div id="ds-pane-source" class="drawer-pane" hidden></div>
+            <div id="ds-pane-sink" class="drawer-pane" hidden></div>
+            <div id="ds-pane-holder" class="drawer-pane" hidden></div>
+            <div id="ds-pane-calc" class="drawer-pane" hidden></div>
+          </div>
+        </aside>
+        <section class="lab-stage-col" aria-label="Design 3D viewport">
+          <div id="design-viewport-stage" class="lab-viewport-stage">
+            <div class="stage-top-right">
+              <button id="btn-ds-closeup" class="float-pill is-active" type="button">Close-Up</button>
+              <button id="btn-ds-overview" class="float-pill" type="button">Full Rig</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- ================================================================
+         WINDOW 5 — SCOPE / VERIFICATION MATRIX
          ================================================================ -->
     <main id="panel-matrix" class="win-panel" role="tabpanel" aria-labelledby="tab-btn-matrix" hidden>
       <div class="scope-shell">
@@ -1223,6 +1299,21 @@
       </div>
     </form>
   </dialog>
-  <script type="module" src="js/ui.js?v=nichia1"></script>
+  <div id="section-panel" class="section-panel" role="dialog" aria-label="Section view" hidden>
+    <div class="section-panel__head"><strong>Section</strong><span class="sec-hint mono-muted"></span></div>
+    <div class="section-panel__row">
+      <label class="ctrl__label">Offset</label>
+      <input class="slider sec-offset" type="range" min="-10" max="100" step="0.1" value="0" aria-label="Section offset" data-sec-needs-plane>
+      <span class="mono-val sec-offset-val">0.0 mm</span>
+    </div>
+    <div class="section-panel__row">
+      <button type="button" class="btn-outline btn-xs sec-flip" data-sec-needs-plane title="Keep the other side">Flip</button>
+      <button type="button" class="btn-outline btn-xs sec-normal" data-sec-needs-plane title="Look straight at the cut">Normal to</button>
+      <button type="button" class="btn-outline btn-xs sec-repick" title="Pick another face">Pick face</button>
+      <label class="motion-option"><input type="checkbox" class="sec-show" checked> Plane</label>
+      <button type="button" class="btn-primary btn-xs sec-close">Close</button>
+    </div>
+  </div>
+  <script type="module" src="js/ui.js?v=uvhead1"></script>
 </body>
 </html>

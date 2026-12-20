@@ -10,7 +10,7 @@
 // through a reusable graphite pad. Swap the sink: back off two thumbscrews and
 // slide it out sideways. Swap the LEDs or the optic: unclip the cartridge.
 import * as T from 'three';
-import {palette} from './rod_view.js';
+import {turbo} from './thermal.js';
 import {CARTRIDGE} from './uv_optics.js';
 
 export const STEPS = ['Assembled', 'Thumbscrews and disc springs', 'Pressure shoes', 'Heatsink (slides out sideways)',
@@ -121,9 +121,9 @@ export function buildUvHead(d) {
     const CART = [5, 0, 0, -24], OPT = [6, 0, 0, 22], WIN = [7, 0, 0, 12], BOARD = [8, 0, 0, -16];
 
     // --- Heatsink: base plate and fins, no holes.
-    add(side, box(-half, half, U0, U1, baseW, top), M.sink, 'UVHead_Holder_Sink_Base', [[3, half + 70, 0, 0]]);
+    add(side, box(-half, half, U0, U1, baseW, top), M.sink, 'UVHead_Holder_Heatsink_Base', [[3, half + 70, 0, 0]]);
     const fins = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), M.sink, d.fins);
-    fins.name = 'UVHead_Holder_Sink_Fins';
+    fins.name = 'UVHead_Holder_Heatsink_Fins';
     const mx = new T.Matrix4();
     for (let i = 0; i < d.fins; i++) {
       const x = -half + d.thick / 2 + i * (d.span - d.thick) / Math.max(1, d.fins - 1);
@@ -254,7 +254,7 @@ export function buildUvHead(d) {
     heatOn = Boolean(on && result);
     for (const c of heatCells) { c.removeFromParent(); c.geometry.dispose(); c.material.dispose(); c.dispose(); }
     heatCells.length = 0;
-    if (!heatOn) { for (const m of solids) m.visible = !/Sink/.test(m.name) || sinkOn; return; }
+    if (!heatOn) { for (const m of solids) m.visible = !/Heatsink/.test(m.name) || sinkOn; return; }
     heatData = result;
     const rows = [];
     result.boxes.forEach(([k, x, u, w, l, b, h], i) => {
@@ -276,7 +276,8 @@ export function buildUvHead(d) {
   function setHeat(result, frame, lo, hi) {
     if (!heatOn || !heatCells.length) return;
     const n = result.boxes.length, C = new T.Color();
-    const col = t => { const [r, g2, b] = palette((t - lo) / Math.max(1e-6, hi - lo), 'heat'); return C.setRGB(r / 255, g2 / 255, b / 255, T.SRGBColorSpace); };
+    // Same colour scale as the Thermal tab section and chart.
+    const col = t => { const [r, g2, b] = turbo(Math.max(0, Math.min(1, (t - lo) / Math.max(1e-6, hi - lo)))); return C.setRGB(r, g2, b, T.SRGBColorSpace); };
     for (const cells of heatCells) {
       const ids = cells.userData.ids;
       for (let j = 0; j < ids.length; j++) cells.setColorAt(j, col(result.values[frame * n + ids[j]]));
@@ -294,7 +295,7 @@ export function buildUvHead(d) {
   let sinkOn = true;
   function setSinkVisible(on) {
     sinkOn = Boolean(on);
-    for (const m of solids) if (/Sink/.test(m.name)) m.visible = sinkOn && !heatOn;
+    for (const m of solids) if (/Heatsink/.test(m.name)) m.visible = sinkOn && !heatOn;
   }
   function dispose() {
     root.traverse(o => {
