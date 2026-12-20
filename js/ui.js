@@ -8,6 +8,7 @@
  *  - config/verification_items.json (AI-4 / AI-6): Phase 1 vs. Phase 2 verification matrix
  */
 
+import { createRodLab } from './rod_lab.js';
 import {
   ConveyorSimulation,
   DEFAULTS, LINE_PX, CROP_FPS,
@@ -250,7 +251,6 @@ const sim = new ConveyorSimulation({ ...DEFAULTS, usb:true, extendedHistory:true
 const appState = {
   activeTab: 'studio',
   advancedMode: false,
-  highRes: false,
   activeDrawer: 'rig',
   drawerCollapsed: false,
   ledPreset: 'baseline',
@@ -314,8 +314,6 @@ const dom = {
   backendStatusText: $('backend-status-text'),
   headerSheetLink: $('header-sheet-link'),
   chkAdvancedMode: $('chk-advanced-mode'),
-  chkHighRes: $('chk-high-res'),
-  hiresLabel: $('hires-label'),
   menuView: $('menu-view'),
   camPresetMenuBtns: Array.from(document.querySelectorAll('[data-cam-preset]')),
 
@@ -457,7 +455,14 @@ const dom = {
 /* ==========================================================================
    SIMPLE VS. ADVANCED MODE & LEICA ICON RAIL DRAWER
    ========================================================================== */
+let rodLab;
 function setAdvancedMode(enabled) {
+  if (enabled && !appState.advancedMode && !rodLab?.isUnlocked()) {
+    if (dom.chkAdvancedMode) dom.chkAdvancedMode.checked = false;
+    rodLab?.request();
+    return;
+  }
+  if (!enabled) rodLab?.lock();
   appState.advancedMode = Boolean(enabled);
   document.documentElement.dataset.mode = appState.advancedMode ? 'advanced' : 'simple';
   if (dom.chkAdvancedMode) dom.chkAdvancedMode.checked = appState.advancedMode;
@@ -471,28 +476,6 @@ function setAdvancedMode(enabled) {
   }
   if (!appState.advancedMode && appState.activeDrawer === 'render') {
     openDrawer('rig');
-  }
-}
-
-async function setHighRes(enabled) {
-  const on = Boolean(enabled);
-  appState.highRes = on;
-  document.documentElement.dataset.hires = on ? 'on' : 'off';
-  if (dom.chkHighRes) dom.chkHighRes.checked = on;
-  const wrap = dom.chkHighRes?.closest('.hires-toggle');
-  if (!appState.sceneView?.setHighRes) return;
-  try {
-    if (wrap) wrap.classList.add('is-loading');
-    if (dom.hiresLabel) dom.hiresLabel.textContent = on ? 'High Res…' : 'High Res';
-    if (appState.activeTab === 'thermal') thermalCtrl?.onLeave?.();
-    await appState.sceneView.setHighRes(on);
-    if (appState.activeTab === 'thermal') thermalCtrl?.onEnter?.();
-    else thermalCtrl?.onHighResChanged?.();
-  } catch (err) {
-    console.warn('KinoCam: High Res toggle warning', err);
-  } finally {
-    if (wrap) wrap.classList.remove('is-loading');
-    if (dom.hiresLabel) dom.hiresLabel.textContent = 'High Res';
   }
 }
 
@@ -513,7 +496,8 @@ function setDrawerCollapsed(collapsed) {
 function openDrawer(name) {
   if (!dom.drawerPanes[name]) return;
   if (name === 'render' && !appState.advancedMode) {
-    setAdvancedMode(true);
+    rodLab?.request(() => openDrawer('render'));
+    return;
   }
   appState.activeDrawer = name;
   appState.rtOpen = name === 'render';
@@ -573,6 +557,7 @@ function mountViewportInto(targetStage) {
 
 function switchTab(tabName) {
   const prevTab = appState.activeTab;
+  const rodVisible = rodLab?.syncTab(tabName);
   appState.activeTab = tabName;
   const isStudio = tabName === 'studio';
   const isMatrix = tabName === 'matrix';
@@ -601,6 +586,10 @@ function switchTab(tabName) {
   if (prevTab === 'optics' && !isOptics) ledOpticsCtrl?.onLeaveLab?.();
   if (prevTab === 'thermal' && !isThermal) thermalCtrl?.onLeave?.();
   dimsCtrl?.onTab?.(tabName);
+  if (rodVisible) {
+    if (prevTab === 'thermal' && isThermal) thermalCtrl?.onLeave?.();
+    return;
+  }
   if (isStudio) {
     mountViewportInto(dom.viewportStage);
     appState.sceneView?.setLightingMode?.('simple');
@@ -711,8 +700,6 @@ function syncFloatingWindows() {
 function reconcileModeToggles() {
   document.documentElement.dataset.mode = appState.advancedMode ? 'advanced' : 'simple';
   if (dom.chkAdvancedMode) dom.chkAdvancedMode.checked = appState.advancedMode;
-  document.documentElement.dataset.hires = appState.highRes ? 'on' : 'off';
-  if (dom.chkHighRes) dom.chkHighRes.checked = appState.highRes;
 }
 
 /* ==========================================================================
@@ -1307,7 +1294,6 @@ function attachSceneView(view) {
   view.setFrameVisible?.($('chk-frame').checked);
   view.setSimpleHud?.(!appState.advancedMode);
   view.setLightingMode?.(appState.activeTab === 'optics' ? 'raytraced' : appState.activeTab === 'thermal' ? 'thermal' : 'simple');
-  if (appState.highRes) setHighRes(true);
   (view.setFlourPV || view.setFlourSigma)?.call(view, Number($('flour-sigma').value));
   if(appState.activeTab==='optics')view.setPreset?.('led',true);
   view.resize?.();
@@ -1619,6 +1605,7 @@ async function applyLedPreset(presetId) {
    COLLAPSIBLE RAY TRACING MENU (OFF BY DEFAULT) & BLENDER CYCLES API
    ========================================================================== */
 function setRayTracingDrawerOpen(open) {
+  if (open && !appState.advancedMode) return rodLab?.request(() => setRayTracingDrawerOpen(true));
   appState.rtOpen = Boolean(open);
   if (appState.rtOpen) {
     if (appState.activeTab !== 'studio') switchTab('studio');
@@ -2193,11 +2180,6 @@ function wireControls() {
   dom.chkAdvancedMode?.addEventListener('change', () => {
     setAdvancedMode(dom.chkAdvancedMode.checked);
   });
-  // High Res Toggle (Blender HD models, PBR textures, GTAO, MSAA/SMAA, 4K shadows)
-  dom.chkHighRes?.addEventListener('change', () => {
-    setHighRes(dom.chkHighRes.checked);
-  });
-
   // Leica Icon Rail & Collapsible Single Context Drawer
   for (const btn of dom.railBtns) {
     btn.addEventListener('click', () => {
@@ -2220,6 +2202,7 @@ function wireControls() {
   for (const btn of dom.camPresetMenuBtns) {
     btn.addEventListener('click', () => {
       const p = btn.dataset.camPreset;
+      if (rodLab?.camera(p)) { dom.menuView.open = false; return; }
       if(appState.activeTab==='matrix' || (p==='belt' && appState.activeTab==='optics'))switchTab('studio');
       appState.sceneView?.setPreset?.(p);
       setActiveCamPresetMenu(p);
@@ -2401,6 +2384,7 @@ function wireControls() {
   });
 
   dom.btnReset3d.addEventListener('click', () => {
+    if (rodLab?.camera('isometric')) { dom.menuView.open = false; return; }
     appState.sceneView?.resetView?.();
     setActiveCamPresetMenu('isometric');
     if (dom.menuView) dom.menuView.open = false;
@@ -2474,8 +2458,9 @@ function wireControls() {
     if (e.ctrlKey) e.preventDefault();
   }, { passive: false });
 
-  // Guard against Chrome session/bfcache checkbox restoration silently desyncing Advanced / High Res toggles
-  window.addEventListener('pageshow', () => {
+  // Guard against Chrome session/bfcache checkbox restoration silently desyncing the Advanced toggle
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) setAdvancedMode(false);
     reconcileModeToggles();
     syncFloatingWindows();
   });
@@ -2493,7 +2478,6 @@ const publicApi = {
   setParams: (patch) => applyParams(patch, { syncControls: true }),
   setPhase: (phase) => applyParams({ phase: phase === 2 ? 2 : 1 }, { syncControls: true }),
   setAdvancedMode,
-  setHighRes,
   openDrawer,
   switchTab,
   setRayTracingOpen: setRayTracingDrawerOpen,
@@ -2530,6 +2514,8 @@ function init() {
     dom.cmbRuler.appendChild(opt);
   }
 
+  rodLab = createRodLab({ switchTab, setAdvancedMode, current: () => appState.activeTab,
+    belt: () => sim.metrics.belt_width_mm ?? 50 });
   wireControls();
   wireTargets();
   syncControlsFromMetrics(sim.metrics);
