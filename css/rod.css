@@ -92,3 +92,6 @@ html[data-rod-live] .topbar {grid-template-columns:1fr auto}
  #rod-layout .leica-drawer {height:100%}
  #rod-status,#rod-warning {font-size:10px}
 }
+
+/* Hidden on the live site: GPT's rod overlay entry points (code kept in js/rod_*.js). */
+#rod-section,#rod-assembly,#rod-rays,#rod-heat,.rod-link{display:none!important}
