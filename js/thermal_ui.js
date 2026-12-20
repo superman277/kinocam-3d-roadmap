@@ -21,13 +21,8 @@ const fmtClock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padSta
 const turboCss = t => { const [r, g, b] = turbo(t); return `rgb(${Math.round(255 * r)},${Math.round(255 * g)},${Math.round(255 * b)})`; };
 const heatGradient = 'linear-gradient(90deg,' + Array.from({length: 41}, (_, i) => turboCss(i / 40)).join(',') + ')';
 
-// The new UV head (Nichia NVSU233B, cartridge + clamp frame) is solved by rod_heat.js in uv_worker.js.
-const NV_LIMITS = {model: 'NVSU233B', tj_max: 130, tj_rated: 85, rth_js: 5.7, vf: true};
-
-export function createThermalController({getSceneView, getOpticsPreset, getUvSource, jumpCameraPreset, onDesignChange, onPowerChange, uvHead = null}) {
+export function createThermalController({getSceneView, getOpticsPreset, getUvSource, jumpCameraPreset, onDesignChange, onPowerChange}) {
   const $ = id => document.getElementById(id);
-  /** UV band on the new head: the run comes from the shared UV head calculation. */
-  const live = () => Boolean(uvHead) && state.band === 'uv';
   const state = {
     band: 'uv', powerW: HEAD_W, ambientC: 25, cooling: 'passive', form: 'mono_xcut', res: 'standard',
     scale: 'absolute', t: 0, equilibrium: false, playing: false, speed: 60, last: 0, raf: 0,
@@ -58,7 +53,7 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
   const form = () => formById(state.form);
   const channel = () => state.band === 'nir' ? 'NIR' : 'UV';
   const sourceId = (band = state.band) => band === 'uv' ? getUvSource?.() : null;
-  const limits = () => live() ? NV_LIMITS : sourceFor(sourceId());
+  const limits = () => sourceFor(sourceId());
   const tjClass = v => v >= limits().tj_max ? 'is-bad' : v >= limits().tj_rated ? 'is-warn' : 'is-ok';
   const tjColor = v => v >= limits().tj_max ? '#ef4444' : v >= limits().tj_rated ? '#f59e0b' : '#34d399';
   function headHeatW(p = state.powerW, band = state.band) {
@@ -116,8 +111,6 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
   function attachView() {
     state.view?.detach();
     state.view = null;
-    if (uvHead) uvHead.setHeatMode(live() && state.active);
-    if (live()) return;
     const view = getSceneView?.(), model = ensureModel();
     if (!view || !model || !state.active) return;
     try {
@@ -125,24 +118,12 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
     } catch (err) { console.warn('KinoCam: heat view unavailable', err); }
   }
 
-  const runKey = () => live() ? 'uv|' + uvHead.state.key : [state.modelKey, state.band, sourceId(), state.cooling, state.powerW, state.ambientC].join('|');
+  const runKey = () => [state.modelKey, state.band, sourceId(), state.cooling, state.powerW, state.ambientC].join('|');
 
   let resimTimer = 0;
   /** New transient; the warm-up animation restarts from switch-on. */
   function resimulate(now = false) {
     clearTimeout(resimTimer);
-    if (live()) {
-      // Warm-up of the new head: already solved with the optics (same calculation).
-      state.abort?.abort();
-      ++state.simToken;
-      state.run = uvHead.thermalRun();
-      state.runKey = runKey();
-      state.t = 0; state.lastPainted = -1;
-      dom.solveState.textContent = state.run ? 'rod_heat · ' + uvHead.state.phase.replace(/^Calculated in /, '') : uvHead.state.busy ? 'calculating…' : '';
-      renderKpis(); renderCoolingFacts(); renderList(); renderFacts(); drawCompare(); updateToolbar();
-      if (state.run) { paint(true); if (state.active && !state.userPaused) setPlaying(!state.equilibrium); }
-      return;
-    }
     const go = () => {
       const model = ensureModel();
       if (!model) return;
@@ -189,7 +170,6 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
 
   /** Steady state of every design (and each of its cooling modes) at 0.5 mm. */
   function ensureComparison(force = false) {
-    if (live()) return;
     const p = optics(), tm = tmOf();
     if (!tm) return;
     const key = [p?.id, state.band, sourceId(), state.powerW, state.ambientC].join('|');
@@ -214,102 +194,9 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
   const selectedRow = () => state.compare?.find(r => r.form.id === state.form) || null;
 
   /* ---------------- painting ---------------- */
-  /** UV head: rod_heat frames on the 3D cells, the bar section and the chart. */
-  function paintLive(force) {
-    const run = state.run;
-    const t = Math.min(state.t, 3600);
-    if (!force && Math.abs(t - state.lastPainted) < .25) return;
-    state.lastPainted = t;
-    const steady = state.equilibrium, s = steady ? run.steadyInfo : run.sample(t);
-    const r = run.result, n = r.boxes.length, frame = s.frame, vals = r.values.subarray(frame * n, (frame + 1) * n);
-    let lo, hi;
-    if (state.scale === 'absolute') { lo = Math.floor(run.ambientC / 5) * 5; hi = NV_LIMITS.tj_max; }
-    else { lo = Infinity; hi = -Infinity; for (const v of vals) { lo = Math.min(lo, v); hi = Math.max(hi, v); } hi = Math.max(hi, s.tj, lo + 1); }
-    uvHead.paintHeat(frame, lo, hi);
-    const row = r.hist[frame];
-    $('btn-th-steady').setAttribute('aria-pressed', String(steady));
-    dom.time.value = String(Math.round(state.t));
-    dom.time.style.setProperty('--fill', (100 * state.t / 3600) + '%');
-    dom.clock.textContent = steady ? 'Steady state' : 't = ' + fmtClock(t);
-    const cls = v => v >= NV_LIMITS.tj_max ? 'is-bad' : v >= NV_LIMITS.tj_rated ? 'is-warn' : '';
-    dom.heatVal.textContent = (2 * row[9]).toFixed(2) + ' W';
-    $('th-uv-flux').textContent = (2 * row[8]).toFixed(2) + ' W';
-    dom.tmax.textContent = s.tmax.toFixed(1) + ' °C';
-    dom.tj.textContent = s.tj.toFixed(1) + ' °C';
-    dom.tj.className = cls(s.tj);
-    const led = $('th-led-value');
-    if (led) {
-      led.textContent = dom.tj.textContent;
-      led.className = 'lab-kpi__val ' + tjClass(s.tj);
-      if ($('th-led-label')) $('th-led-label').textContent = steady ? 'Steady LED' : 'LED now';
-    }
-    dom.steady.textContent = run.steadyTj.toFixed(1) + ' °C';
-    dom.steady.className = cls(run.steadyTj);
-    dom.bar.style.background = heatGradient;
-    dom.barLo.textContent = lo.toFixed(0) + ' °C';
-    dom.barHi.textContent = (state.scale === 'absolute' ? '≥' : '') + hi.toFixed(state.scale === 'absolute' ? 0 : 1) + ' °C';
-    dom.mapSub.textContent = steady ? 'Steady state' : `t ${fmtClock(t)}`;
-    drawSectionLive(r, vals, s, lo, hi);
-    drawChart(run, steady ? null : t, Math.floor(run.ambientC / 5) * 5);
-    const st = run.steadyInfo, bad = st.tj >= NV_LIMITS.tj_max, warn = !bad && st.tj >= NV_LIMITS.tj_rated;
-    dom.note.className = 'heat-note' + (bad ? ' is-bad' : '');
-    dom.note.textContent = `Steady ${st.tj.toFixed(0)} °C junction · window ${st.glass.toFixed(0)} °C · fins ${st.sink.toFixed(0)} °C`
-      + (bad ? `· at or above the ${NV_LIMITS.tj_max} °C limit` : warn ? ' · above the 85 °C target' : '');
-  }
-  /** Section of one bar through the LED nearest the centre (u across, flour below). */
-  function drawSectionLive(r, vals, s, lo, hi) {
-    const c = dom.section;
-    if (!c) return;
-    const d = r.d, xs = d.xs.filter(v => v >= -1e-7)[0] ?? 0, rod = d.optic === 'rod8' || d.optic === 'rod4';
-    const cells = [];
-    r.boxes.forEach(([k, x, u, w, l, b, h], i) => {
-      if (k === 5 && !rod) return;
-      if (Math.abs(xs - x) <= l / 2 + 1e-9) cells.push([u, w, b, h, vals[i]]);
-    });
-    if (!cells.length) return;
-    let u0 = Infinity, u1 = -Infinity, w0 = Infinity, w1 = -Infinity;
-    for (const [u, w, b, h] of cells) { u0 = Math.min(u0, u - b / 2); u1 = Math.max(u1, u + b / 2); w0 = Math.min(w0, w - h / 2); w1 = Math.max(w1, w + h / 2); }
-    const rect = c.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
-    const W = Math.max(160, Math.round(rect.width));
-    const resized = dom.mapWin?.classList.contains('is-resized');
-    const maxH = resized ? Math.max(90, Math.min(360, Math.round((dom.mapWin.clientHeight - 135) * .46))) : 170;
-    const H = Math.max(80, Math.round(Math.min(maxH, (W - 8) * (w1 - w0) / (u1 - u0) + 18)));
-    c.style.height = H + 'px';
-    if (c.width !== W * dpr || c.height !== H * dpr) { c.width = W * dpr; c.height = H * dpr; }
-    const ctx = c.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, H);
-    const sc = Math.min((W - 8) / (u1 - u0), (H - 18) / (w1 - w0)), ox = (W - (u1 - u0) * sc) / 2, oy = 3;
-    const px = u => ox + (u - u0) * sc, pw = w => oy + (w - w0) * sc;   // flour (+w) at the bottom
-    for (const [u, w, b, h, v] of cells) {
-      ctx.fillStyle = turboCss((v - lo) / (hi - lo));
-      ctx.fillRect(px(u - b / 2), pw(w - h / 2), Math.max(.6, b * sc + .4), Math.max(.6, h * sc + .4));
-    }
-    ctx.fillStyle = turboCss((s.tj - lo) / (hi - lo));
-    ctx.beginPath(); ctx.arc(px(0), pw(-.6), 3.2, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#17171a'; ctx.lineWidth = .8; ctx.stroke();
-    const by = H - 7;
-    ctx.font = '10px "JetBrains Mono", Consolas, monospace'; ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(125,211,252,.9)';
-    ctx.fillText(`section x ${xs.toFixed(1)} mm`, 4, by);
-    // Junction label beside the LED dot (outlined so it reads on any colour).
-    ctx.textAlign = 'left'; ctx.font = '600 10px "JetBrains Mono", Consolas, monospace';
-    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(14,14,17,.85)';
-    ctx.strokeText(`Tj ${s.tj.toFixed(0)} °C`, px(0) + 7, pw(-.6));
-    ctx.fillStyle = '#f4f4f6';
-    ctx.fillText(`Tj ${s.tj.toFixed(0)} °C`, px(0) + 7, pw(-.6));
-    ctx.font = '10px "JetBrains Mono", Consolas, monospace';
-    const sb = 10 * sc;
-    ctx.strokeStyle = 'rgba(244,244,246,.8)'; ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.moveTo(W - 6 - sb, by); ctx.lineTo(W - 6, by); ctx.stroke();
-    ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(244,244,246,.8)';
-    ctx.fillText('10 mm', W - 10 - sb, by);
-  }
-
   function paint(force = false) {
     const run = state.run;
     if (!run || !state.active) return;
-    if (run.live) { if (live()) paintLive(force); return; }
     const solvedT = run.times[run.times.length - 1];
     const t = Math.min(state.t, solvedT);
     if (!force && Math.abs(t - state.lastPainted) < .25) return;
@@ -504,13 +391,6 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
     const rows = state.compare, el = dom.list;
     if (dom.formNote) dom.formNote.textContent = '';
     if (!el) return;
-    if (live()) {
-      const sh = uvHead.shared;
-      el.innerHTML = `<div class="hs-note">New UV head: sealed LED cartridge (board, ZWB2, optic, snap-on caps, keyed connector) on dowels in two end plates.
-        Plain cut extrusion ${sh.span} × ${sh.depth} × ${sh.base + sh.height} mm with no holes, pressed by 2 captive thumbscrews and pressure shoes
-        through a 0.2 mm graphite pad. Sizes in the Design tab; assembly in Explode.</div>`;
-      return;
-    }
     if (!rows) { el.innerHTML = '<span class="mono-muted">Solving…</span>'; return; }
     const pick = r => r.res[effectiveCooling(r.form)];
     const sorted = rows.slice().sort((a, b) => pick(a).tj - pick(b).tj);
@@ -535,24 +415,6 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
 
   function renderCoolingFacts() {
     const run = state.run;
-    if (live()) {
-      for (const b of document.querySelectorAll('[data-th-cooling]')) {
-        const on = b.dataset.thCooling === 'passive';
-        b.classList.toggle('is-active', on); b.setAttribute('aria-pressed', String(on));
-        b.disabled = !on;
-        b.title = on ? 'Natural convection and radiation from the fins' : 'Not modelled for the new UV head (passive fins only)';
-      }
-      if ($('th-flow-row')) $('th-flow-row').hidden = true;
-      if (!dom.coolFacts) return;
-      const st = run?.steadyInfo, r = run?.result;
-      dom.coolFacts.innerHTML = !st ? '<span>Calculating…</span><strong></strong>'
-        : `<span>Heat retained (pair)</span><strong>${st.heatW.toFixed(1)} W</strong>
-          <span>Electrical · UV emitted (pair)</span><strong>${st.electricalW.toFixed(1)} W · ${st.uvW.toFixed(2)} W</strong>
-          <span>Fins · board · window</span><strong>${st.sink.toFixed(1)} · ${st.board.toFixed(1)} · ${st.glass.toFixed(1)} °C</strong>
-          <span>Solver</span><strong>${r.info.nodes.toLocaleString('en-US')} cells · energy error ${(1000 * r.info.energyError).toFixed(2)} mW</strong>`;
-      return;
-    }
-    for (const b of document.querySelectorAll('[data-th-cooling]')) { b.disabled = false; b.title = b.dataset.coolTitle || b.title; }
     for (const b of document.querySelectorAll('[data-th-cooling]')) {
       const on = b.dataset.thCooling === state.cooling;
       b.classList.toggle('is-active', on);
@@ -585,7 +447,6 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
   function renderFacts() {
     const row = selectedRow();
     if (!dom.facts) return;
-    if (live()) { dom.facts.innerHTML = '<span>Compare</span><strong>NIR head designs (switch to NIR)</strong>'; return; }
     if (!row) { dom.facts.innerHTML = ''; return; }
     const c = effectiveCooling(row.form), st = row.res[c], m = row.model;
     const G = st.heatW > 1e-6 && st.rSink > 0 ? 1 / st.rSink : 0;
@@ -600,7 +461,6 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
   /** Grouped horizontal bars: steady Tj per design and cooling, sorted by the best mode. */
   function drawCompare() {
     const c = dom.compare, rows = state.compare;
-    if (live() && c) { c.style.height = '0px'; if (dom.compareBody) dom.compareBody.innerHTML = ''; return; }
     if (!c || !rows) return;
     const rect = c.getBoundingClientRect();
     if (rect.width < 10) return;
@@ -650,13 +510,6 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
 
   function updateToolbar() {
     $('th-source').hidden = state.band === 'nir';
-    renderPowerControl();
-    for (const el of document.querySelectorAll('#th-drawer-run [data-uv-only]')) el.hidden = !live();
-    if (live()) {
-      document.querySelector('.th-compare-intro').textContent = '85 °C target · 130 °C limit';
-      if (dom.toolbarTitle) dom.toolbarTitle.textContent = `Nichia head · cartridge + clamp · ${Math.round(1000 * uvHead.shared.I)} mA`;
-      return;
-    }
     document.querySelector('.th-compare-intro').textContent = '85 °C target · ' + limits().tj_max + (state.band === 'uv' ? ' °C limit' : ' °C reference');
     if (dom.toolbarTitle) dom.toolbarTitle.textContent = `${form().short} · ${COOL_LABEL[state.cooling]} · ${state.powerW} W · ${state.band === 'nir' ? 'NIR' : limits().model} head`;
   }
@@ -682,33 +535,7 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
     else if (mode !== 'water' && !f.cooling.includes(mode)) state.form = 'mono_xcut';
     refreshAll();
   }
-  /** The slider drives watts per head (NIR) or the current per LED (new UV head). */
-  function renderPowerControl() {
-    const L = live(), sh = uvHead?.shared;
-    if ($('th-power-label')) $('th-power-label').textContent = L ? 'Drive current per LED' : 'Power per head';
-    if ($('th-power-scale')) $('th-power-scale').innerHTML = L ? '<span>100 mA</span><span>NVSU233B</span><span>1000 mA</span>' : '<span>0 W</span><span>2 T-Lights per head</span><span>80 W</span>';
-    if ($('th-driver-lbl')) $('th-driver-lbl').textContent = L ? 'Electrical per bar' : 'Per bar (1 T-Light, 2 channels)';
-    if (dom.fine) dom.fine.disabled = L;
-    if (L) {
-      const mA = Math.round(1000 * sh.I), st = state.run?.steadyInfo;
-      Object.assign(dom.power, {min: '100', max: '1000', step: '10'});
-      dom.power.value = String(mA);
-      dom.power.style.setProperty('--fill', (100 * (mA - 100) / 900) + '%');
-      dom.powerVal.textContent = mA + ' mA';
-      dom.power.setAttribute('aria-valuetext', mA + ' milliamps per LED');
-      $('th-driver-val').textContent = st ? (st.electricalW / 2).toFixed(1) + ' W · ' + sh.n + ' LEDs' : '…';
-      $('th-led-w').textContent = st ? (st.electricalW / 2 / sh.n).toFixed(2) + ' W' : '…';
-      if (dom.ambient) dom.ambient.value = String(sh.Ta);
-    } else {
-      Object.assign(dom.power, {min: '0', max: String(MAX_HEAD_W), step: '1'});
-      dom.power.value = String(state.powerW);
-      dom.power.style.setProperty('--fill', (100 * state.powerW / MAX_HEAD_W) + '%');
-      dom.powerVal.textContent = state.powerW + ' W';
-      if (dom.ambient) dom.ambient.value = String(state.ambientC);
-    }
-  }
   function setPower(w, rerun = true) {
-    if (live()) { renderPowerControl(); return; }
     state.powerW = Math.max(0, Math.min(MAX_HEAD_W, Math.round(w)));
     dom.power.value = String(state.powerW);
     dom.power.style.setProperty('--fill', (100 * state.powerW / MAX_HEAD_W) + '%');
@@ -789,16 +616,7 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
         x.setAttribute('aria-pressed', String(x === b));
       }
     });
-    dom.power.addEventListener('input', () => {
-      if (live()) {
-        const mA = Number(dom.power.value);
-        dom.powerVal.textContent = mA + ' mA';
-        dom.power.style.setProperty('--fill', (100 * (mA - 100) / 900) + '%');
-        uvHead.set({I: mA / 1000});
-        return;
-      }
-      setPower(Number(dom.power.value));
-    });
+    dom.power.addEventListener('input', () => setPower(Number(dom.power.value)));
     dom.ambient.addEventListener('change', () => {
       // Empty or invalid input keeps the last valid value (it never becomes 5 °C).
       const raw = dom.ambient.value.trim(), v = dom.ambient.valueAsNumber;
@@ -807,7 +625,6 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
         dom.ambient.title = 'Ambient 5–50 °C';
         return;
       }
-      if (live()) { const Ta = Math.max(5, Math.min(50, v)); dom.ambient.value = String(Ta); uvHead.set({Ta}, {now: true}); return; }
       state.ambientC = Math.max(5, Math.min(50, v));
       dom.ambient.value = String(state.ambientC);
       resimulate(); ensureComparison();
@@ -839,14 +656,6 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
   }
 
   wire();
-  for (const b of document.querySelectorAll('[data-th-cooling]')) b.dataset.coolTitle = b.title;
-  uvHead?.subscribe(what => {
-    if (!live()) return;
-    if (what === 'result') resimulate(true);
-    else if (what === 'busy') { dom.solveState.textContent = 'calculating…'; renderPowerControl(); }
-    else if (what === 'params') renderPowerControl();
-    else if (what === 'model' && state.active) uvHead.setHeatMode(true);
-  });
   return {
     state,
     leaveAdvanced() { if (state.drawer === 'compare' || state.drawer === 'dims') openDrawer('run'); },
@@ -899,7 +708,6 @@ export function createThermalController({getSceneView, getOpticsPreset, getUvSou
       setPlaying(false);
       state.view?.detach();
       state.view = null;
-      uvHead?.setHeatMode(false);
     },
     onHighResChanged() {
       setFlowVisible(state.flow);

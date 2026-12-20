@@ -9,10 +9,6 @@
  */
 
 import { createRodLab } from './rod_lab.js';
-import { createUvHead } from './uv_head.js';
-import { createDesignController } from './design_ui.js';
-import { createExplodeMenu } from './explode_menu.js';
-import { createSectionTool } from './section_tool.js';
 import {
   ConveyorSimulation,
   DEFAULTS, LINE_PX, CROP_FPS,
@@ -312,8 +308,6 @@ const dom = {
   panelMatrix: $('panel-matrix'),
   panelOptics: $('panel-optics'),
   panelThermal: $('panel-thermal'),
-  panelDesign: $('panel-design'),
-  designViewportStage: $('design-viewport-stage'),
   thermalViewportStage: $('thermal-viewport-stage'),
   matrixCountPill: $('matrix-count-pill'),
   backendStatusBadge: $('backend-status-badge'),
@@ -569,7 +563,6 @@ function switchTab(tabName) {
   const isMatrix = tabName === 'matrix';
   const isOptics = tabName === 'optics';
   const isThermal = tabName === 'thermal';
-  const isDesign = tabName === 'design';
 
   for (const btn of dom.tabButtons) {
     const active = btn.dataset.tab === tabName;
@@ -589,14 +582,9 @@ function switchTab(tabName) {
     dom.panelThermal.classList.toggle('is-active', isThermal);
     dom.panelThermal.hidden = !isThermal;
   }
-  if (dom.panelDesign) {
-    dom.panelDesign.classList.toggle('is-active', isDesign);
-    dom.panelDesign.hidden = !isDesign;
-  }
 
   if (prevTab === 'optics' && !isOptics) ledOpticsCtrl?.onLeaveLab?.();
   if (prevTab === 'thermal' && !isThermal) thermalCtrl?.onLeave?.();
-  if (prevTab === 'design' && !isDesign) designCtrl?.onLeave?.();
   dimsCtrl?.onTab?.(tabName);
   if (rodVisible) {
     if (prevTab === 'thermal' && isThermal) thermalCtrl?.onLeave?.();
@@ -606,7 +594,7 @@ function switchTab(tabName) {
     mountViewportInto(dom.viewportStage);
     appState.sceneView?.setLightingMode?.('simple');
     updateViewportSafeRect({ animate: false, immediate: true });
-    if (prevTab === 'optics' || prevTab === 'thermal' || prevTab === 'design') {
+    if (prevTab === 'optics' || prevTab === 'thermal') {
       appState.sceneView?.setPreset?.('isometric');
       setActiveCamPresetMenu('isometric');
     }
@@ -639,24 +627,15 @@ function switchTab(tabName) {
       appState.sceneView?.resize?.();
       syncFloatingWindows();
     });
-  } else if (isDesign) {
-    mountViewportInto(dom.designViewportStage);
-    appState.sceneView?.setLightingMode?.('simple');
-    updateViewportSafeRect({ animate: false, immediate: true });
-    designCtrl?.onEnter?.();
-    requestAnimationFrame(() => appState.sceneView?.resize?.());
   }
-  requestAnimationFrame(() => sectionTool?.place?.());
 }
 
 let ledOpticsCtrl = null, thermalCtrl = null, dimsCtrl = null;
-let uvHead = null, designCtrl = null, explodeMenu = null, sectionTool = null;
 const floatingWindows = [];
 
 function activeStageEl() {
   if (appState.activeTab === 'optics') return dom.labViewportStage;
   if (appState.activeTab === 'thermal') return dom.thermalViewportStage;
-  if (appState.activeTab === 'design') return dom.designViewportStage;
   if (appState.activeTab === 'studio') return dom.viewportStage;
   return null;
 }
@@ -825,8 +804,10 @@ async function exportReport(kind) {
       `Holder: ${des?.form?.label || ''}, cooling ${des?.cooling || ''}. Optic: ${ledOpticsCtrl.getPreset()?.label || ''}.`,
       `Flour reference for the optical study is a 3 mm layer with 5 mm peak-to-valley relief (0.5 to 5.5 mm above the belt). The displayed relief is ${(view.getFlourPV?.() ?? 5).toFixed(1)} mm. Nominal minimum clearances above the mean are 3.5 mm for mirrors and 7.5 mm for glass.`,
       'Each of the four T-Lights supplies one 12-LED bar. The NIR estimate uses 24 emitters at 980 nm per head and assumes 42% efficiency with the reference angular pattern.',
-      `UV head: ${ledOpticsCtrl.getChoice().label}, ${uvHead.OPTICS.find(o => o.id === uvHead.state.optic).label}. Sealed LED cartridge (board, ZWB2 window, optic, snap-on caps) on dowels in two end plates; plain cut heatsink with no holes, pressed by 2 captive thumbscrews through a 0.2 mm graphite pad.`,
-      'UV light and heat are one calculation: Monte Carlo trace of each bar (LED, carrier aperture and ZWB2 window as in the Ø8 rod study) and the 3D transient heat model of the bar, warm-up to steady state. The six optics are ranked at the same LED output.',
+      `UV head uses ${ledOpticsCtrl.getChoice().label}. The reference spectrum peaks at ${ledOpticsCtrl.getChoice().led.peak} nm with ${ledOpticsCtrl.getChoice().led.fwhm} nm FWHM. Transmission through ${filterLabel()} is evaluated per ray.`,
+      ledOpticsCtrl.getChoice().led.vf
+        ? 'Seoul UV output uses a 25 °C solder reference and measured 1 A ray distributions. Heat includes temperature feedback. Below 200 mA per LED the drive curve is extrapolated. The PCB moves back for filter clearance on close lenses. Filter estimates assume full coverage and exclude plate refraction and reflected heat.'
+        : 'Light and heat use the same head drive and reference wall-plug efficiency.',
       'Thermal model: 2D cross-section (uniform along the line), natural convection by channel correlations, generic 30 mm fan curve, generic 120 mm radiator (0.11 K/W).',
       `Two dedicated USB 3.0 controllers. Belt across-line pitch ${(1000*m.dx_mm).toFixed(2)} µm; confirm timing and sustained USB rates in testing.`,
       `Estimated line pitch ${m.step_mm.toFixed(4)} mm, including ${m.dy_mm.toFixed(4)} mm travel over ${m.exp_ms} ms. Total along-belt footprint spans ${m.dy_eff_mm.toFixed(4)} mm. Cycle spacing per UV band ${(m.cycle_pitch_mm ?? m.step_mm).toFixed(4)} mm.`,
@@ -839,17 +820,7 @@ async function exportReport(kind) {
       if (status) status.textContent = 'Settings changed during export. Please run the report again.';
       return;
     }
-    const uvp = uvHead?.preset(), run = uvHead?.thermalRun(), st = run?.steadyInfo;
-    const uvRows = uvHead ? uvHead.rank(m.belt_width_mm).filter(r => r.p).map(({o, p}) => {
-      const mm = m.belt_width_mm <= 45 ? p.metrics_uv_40mm : p.metrics_uv_50mm;
-      return {design: o.short + ' (new head)', id: 'uv_' + o.id, band: 'UV', P: mm.P_target_W, eta: mm.eta, U: mm.U_minmax, Emean: mm.E_mean_W_cm2,
-        meanAtBelt: mm.E_mean_W_cm2, Epeak: mm.E_peak_W_cm2, setback: 0, lift: 0, clearance: p.env.metal, camMargin: p.env.camera, valley: null, crest: null, T: null, after: null};
-    }) : null;
-    const uvReport = uvHead && uvp && st ? {rows: uvRows,
-      text: `UV head: 2 bars × ${uvHead.shared.n} Nichia NVSU233B at ${Math.round(1000 * uvHead.shared.I)} mA draw ${st.electricalW.toFixed(1)} W and emit ${st.uvW.toFixed(2)} W UV at steady state (junction ${st.tj.toFixed(0)} °C, ambient ${uvHead.shared.Ta} °C). Optic: ${uvp.label}, tilt ${uvp.geometry.tilt_deg}°, aim ${uvHead.params().L} mm.`,
-      thermal: ['UV', 'Cartridge + clamp (new head)', 'passive', st.heatW.toFixed(1), st.tj.toFixed(1), st.tmax.toFixed(1), (uvHead.shared.R).toFixed(2), '–', '–', '–'],
-      thermalX: ['UV', 'Cartridge + clamp (new head)', 'passive', st.heatW, st.tj, st.tmax, uvHead.shared.R, '', '', '', '']} : null;
-    const {pdf, xlsx} = buildReport({uvHead: uvReport, data: lab.data, choice: ledOpticsCtrl.getChoice(), beltMm: m.belt_width_mm, presetId: uvReport ? 'uv_' + uvHead.state.optic : lab.presetId,
+    const {pdf, xlsx} = buildReport({data: lab.data, choice: ledOpticsCtrl.getChoice(), beltMm: m.belt_width_mm, presetId: lab.presetId,
       filterT: lab.filter ? lab.filterT : null, filter: {on: Boolean(lab.filter), label: filterLabel(), band: lab.band}, filterFor: ledOpticsCtrl.filterFor,
       powerW: thermalCtrl?.state?.powerW ?? HEAD_W, dims: dimsCtrl?.allTables?.() || [], thermal, pc, metrics: m, snapshots, notes});
     const day = new Date().toISOString().slice(0, 10);
@@ -1009,8 +980,8 @@ function wireTargets() {
 }
 /** The holder design needs both the scene and the optics profiles. */
 function maybeInitThermal() {
-  if (!appState.sceneView || !ledOpticsCtrl?.getNirPreset?.()) return;
-  thermalCtrl?.onSceneReady?.(ledOpticsCtrl.getChoice?.()?.nir_P_el_W ?? ledOpticsCtrl.getChoice?.()?.P_el_W);
+  if (!appState.sceneView || !ledOpticsCtrl?.getPreset?.()) return;
+  thermalCtrl?.onSceneReady?.(ledOpticsCtrl.getChoice?.()?.P_el_W);
 }
 
 /* ==========================================================================
@@ -2240,8 +2211,7 @@ function wireControls() {
   }
   document.addEventListener('click', (e) => {
     for (const menu of document.querySelectorAll('details.tb-menu[open]'))
-      // The Explode menu stays open while orbiting the 3D view.
-      if (!menu.contains(e.target) && !(menu.id === 'menu-explode' && e.target.closest?.('canvas'))) menu.open = false;
+      if (!menu.contains(e.target)) menu.open = false;
   });
 
   // Window 2 Lighting Lab Floating View Pills
@@ -2548,7 +2518,6 @@ function init() {
     belt: () => sim.metrics.belt_width_mm ?? 50 });
   wireControls();
   wireTargets();
-  for (const b of document.querySelectorAll('[data-goto-design]')) b.addEventListener('click', () => switchTab('design'));
   syncControlsFromMetrics(sim.metrics);
   updatePhaseUI(sim.metrics.phase);
   updateReadouts(sim.metrics);
@@ -2558,10 +2527,7 @@ function init() {
     appState.sceneView?.setPreset?.(presetName);
     setActiveCamPresetMenu(presetName);
   };
-  // The new UV head (Nichia bars, cartridge + clamp frame): one design for every tab.
-  uvHead = createUvHead({ getSceneView: () => appState.sceneView });
   ledOpticsCtrl = createLedOpticsController({
-    uvHead,
     getSceneView: () => appState.sceneView,
     getBeltWidthMm: () => sim.metrics.belt_width_mm,
     switchTab,
@@ -2573,10 +2539,8 @@ function init() {
     getDrivePowerW: () => thermalCtrl?.state?.powerW ?? HEAD_W,
   });
   thermalCtrl = createThermalController({
-    uvHead,
     getSceneView: () => appState.sceneView,
-    // The old holder models serve the NIR head; the UV head is solved by uv_head.js.
-    getOpticsPreset: () => ledOpticsCtrl?.getNirPreset?.(),
+    getOpticsPreset: () => ledOpticsCtrl?.getPreset?.(),
     getUvSource: () => ledOpticsCtrl?.getState().ledChoiceId,
     jumpCameraPreset,
     onDesignChange: () => dimsCtrl?.refresh?.(),
@@ -2586,13 +2550,8 @@ function init() {
     getSceneView: () => appState.sceneView,
     getMetrics: () => appState.sceneView?.getState?.() || sim.metrics,
     getDesign: () => thermalCtrl?.getDesign?.(),
-    getOpticsPreset: () => ledOpticsCtrl?.getNirPreset?.(),
+    getOpticsPreset: () => ledOpticsCtrl?.getPreset?.(),
   });
-  explodeMenu = createExplodeMenu({ uvHead, getSceneView: () => appState.sceneView, jumpCameraPreset, menu: $('menu-explode') });
-  designCtrl = createDesignController({ uvHead, getSceneView: () => appState.sceneView, jumpCameraPreset,
-    openExplode: () => explodeMenu?.open() });
-  sectionTool = createSectionTool({ getSceneView: () => appState.sceneView, button: $('btn-section'), panel: $('section-panel') });
-  uvHead.schedule(0);
   checkCyclesHealth();
   ledOpticsCtrl.init().then(maybeInitThermal);
   loadVerificationMatrix();

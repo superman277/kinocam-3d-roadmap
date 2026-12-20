@@ -32,11 +32,7 @@ function escHtml(v) {
 const sliderToRays = pos => Math.max(1, Math.round(Math.exp(pos / 1000 * Math.log(RAY_MAX))));
 const raysToSlider = n => Math.round(1000 * Math.log(Math.max(1, n)) / Math.log(RAY_MAX));
 
-// The UV head: two bars of Nichia NVSU233B (365 nm, 3.5 × 3.5 mm, Lambertian).
-export const NVSU233B = {vendor: 'Nichia', model: 'NVSU233B', shape: '3.5 × 3.5 mm', peak: 365, fwhm: 9, beam: 120, height: 1.33,
-  vf: true, rth_js: 5.7, tj_max: 130};
-
-export function createLedOpticsController({ getSceneView, getBeltWidthMm, switchTab, jumpCameraPreset, onOpticsChanged, onDrawer, getDrivePowerW, beforeUvChange, onUvChange, uvHead = null }) {
+export function createLedOpticsController({ getSceneView, getBeltWidthMm, switchTab, jumpCameraPreset, onOpticsChanged, onDrawer, getDrivePowerW, beforeUvChange, onUvChange }) {
   const $ = (id) => document.getElementById(id);
 
   const state = {
@@ -96,29 +92,14 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     filterHover: $('flt-plot-hover'),
   };
 
-  /** NIR (and reference) optics from the measured profiles. */
-  function nirPreset(id = state.presetId) {
+  function getPreset(id = state.presetId) {
     return state.data?.presets?.find((p) => p.id === id) || state.data?.presets?.[0] || null;
-  }
-  /** The current optic of the band shown. UV comes from the live Nichia head (id 'uv_<optic>'). */
-  function getPreset(id) {
-    if (uvHead && (id == null ? state.band === 'uv' : String(id).startsWith('uv_')))
-      return uvHead.preset(id == null ? undefined : String(id).slice(3));
-    return nirPreset(id ?? state.presetId);
   }
 
   // Geometry is shared. Each package owns its UV paths, map and line statistics.
   const sourceData = new Map();
   let configDir = '', requestId = 0;
   function getChoice(id = state.ledChoiceId) {
-    if (uvHead) {
-      // UV: the computed head (steady state at the chosen current). NIR: the drive power.
-      const pw = uvHead.preset()?.powers, sh = uvHead.shared, P = Math.max(0, Math.min(MAX_HEAD_W, Number(getDrivePowerW?.() ?? HEAD_W)));
-      const uv = pw?.pairUv ?? 0, el = pw?.pairEl ?? 0;
-      return {id: 'nichia_nvsu233b', led: NVSU233B, current: sh.I, extrapolated: false, P_el_W: el, uv_flux_W: uv, heat_W: el - uv,
-        wpe_pct: el ? 100 * uv / el : 0, scale_uv: 1, nir_P_el_W: P, nir_flux_W: P * .42, scale_nir: P * .42 / 16.8,
-        label: `Nichia NVSU233B · 2 × ${sh.n} LEDs at ${Math.round(1000 * sh.I)} mA`, short: 'NVSU233B'};
-    }
     const led = sourceFor(id), P = Math.max(0, Math.min(MAX_HEAD_W, Number(getDrivePowerW?.() ?? HEAD_W)));
     const point = uvPoint(id, P), uv = point.opticalW, nir = P * .42;
     return {id, led, ...point, P_el_W:P, uv_flux_W:uv, nir_flux_W:nir, heat_W:point.heatW,
@@ -127,18 +108,6 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
   }
 
   function showSource() {
-    if (uvHead) {
-      const c = getChoice(), p = uvHead.preset(), sh = uvHead.shared;
-      $('study-source').hidden = state.band !== 'uv';
-      const tj = p?.powers?.tj;
-      $('study-led-summary').innerHTML = `<span>2 bars × ${sh.n} LEDs</span><strong>${Math.round(1000 * sh.I)} mA per LED</strong>
-        <span>Electrical (pair)</span><strong>${c.P_el_W.toFixed(1)} W</strong><span>UV emitted (pair)</span><strong>${c.uv_flux_W.toFixed(2)} W</strong>
-        <span>Steady junction</span><strong>${tj ? tj.toFixed(0) + ' °C' : '…'}</strong><span>Window</span><strong>ZWB2 · ${uvHead.shared.t} mm</strong>`;
-      const simpleNote = $('study-led-simple-note');
-      if (simpleNote) { simpleNote.hidden = false; simpleNote.textContent = 'Steady state at ' + Math.round(1000 * sh.I) + ' mA · sizes in the Design tab'; }
-      if ($('th-led-summary')) $('th-led-summary').innerHTML = `<span>Junction to solder</span><strong>${NVSU233B.rth_js} K/W · ${NVSU233B.tj_max} °C max</strong>`;
-      return;
-    }
     const {led, uv_flux_W, current, extrapolated, P_el_W} = getChoice();
     $('study-source').hidden = state.band !== 'uv';
     const drive = current == null ? LEDS_PER_HEAD + ' LEDs' : Math.round(1000*current) + ' mA/LED';
@@ -205,8 +174,7 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
         ? (is40 ? preset.metrics_nir_40mm : preset.metrics_nir_50mm)
         : (is40 ? preset.metrics_uv_40mm : preset.metrics_uv_50mm);
     if (!base) return null;
-    // Live UV presets already carry absolute watts at the computed drive.
-    const scale = band === 'nir' ? (choice?.scale_nir ?? 1.0) : preset.live ? 1 : (choice?.scale_uv ?? 1.0);
+    const scale = band === 'nir' ? (choice?.scale_nir ?? 1.0) : (choice?.scale_uv ?? 1.0);
     return {
       P_target_W: base.P_target_W * scale,
       E_mean_W_cm2: base.E_mean_W_cm2 * scale,
@@ -246,34 +214,10 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
 
   async function sync3DScene({ swapMesh = false } = {}) {
     const view = getSceneView?.();
-    if (!view) return;
-    if (uvHead) {
-      // UV is always the new Nichia head; only the NIR head swaps its optic.
-      await uvHead.install();
-      const nir = nirPreset();
-      if (swapMesh && nir?.glb && nir.id !== state.loadedGlbId && view.swapLEDBar) {
-        const previous = state.loadedGlbId;
-        try {
-          state.loadedGlbId = null;
-          const lift = (nir.geometry?.mount_lift_mm ?? 0) - (nirPreset(state.data.default_preset)?.geometry?.mount_lift_mm ?? 0);
-          const ok = await view.swapLEDBar('NIR', nir.id === state.data.default_preset ? null : nir.glb, {liftMm: lift});
-          if (!ok || nir.id !== state.presetId) return;
-          state.loadedGlbId = nir.id;
-          onOpticsChanged?.(nir);
-        } catch (err) {
-          console.warn('KinoCam: NIR optic unavailable', err);
-          if (state.presetId !== nir.id) return;
-          state.presetId = previous || state.data.default_preset;
-          renderStudyTab();
-          await sync3DScene({swapMesh: true});
-          return;
-        }
-      }
-    }
     const preset = getPreset();
-    if (!preset) return;
+    if (!view || !preset) return;
 
-    if (!uvHead && swapMesh && preset.glb && preset.id !== state.loadedGlbId && view.swapLEDBar) {
+    if (swapMesh && preset.glb && preset.id !== state.loadedGlbId && view.swapLEDBar) {
       const previous = state.loadedGlbId;
       try {
         state.loadedGlbId = null;
@@ -309,7 +253,7 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
       // Only paths ending on the selected width qualify. Constrain the input
       // to the actual recorded population in target-only and spill modes.
       const band = state.band;
-      const full = preset.live ? preset.raySet : await loadRays(preset, band);
+      const full = await loadRays(preset, band);
       if (preset !== getPreset() || band !== state.band) return;
       const source = full || (band === 'nir' ? preset.rays_nir_mm : preset.rays_kino_mm);
       const half = getBeltWidthMm() / 2;
@@ -321,10 +265,10 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
       const count = Math.min(state.rayCount, maximum);
       const tm = preset.thermal_model;
       const wkey = preset.id + ':' + specKey();
-      const weight = state.filter && band === 'uv' && tm && !preset.live ? (state._weight?.key === wkey ? state._weight.fn
+      const weight = state.filter && band === 'uv' && tm ? (state._weight?.key === wkey ? state._weight.fn
         : (state._weight = {key: wkey, fn: rayTransmission('led', tm)}).fn) : null;
       const m = computeEffectiveMetrics(preset, getChoice(), band, getBeltWidthMm());
-      if (!uvHead) view.setUvPackage?.(getChoice(), tm, preset.geometry.mount_lift_mm || 0);
+      view.setUvPackage?.(getChoice(), tm, preset.geometry.mount_lift_mm || 0);
       const displayed = view.setLedOpticsOverlay({
         preset, band, rayCount: count, uniformRays: state.uniformRays,
         rayWeight: weight, powerScale: m?.scale ?? 1,
@@ -368,7 +312,7 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
       keyLabel.title = state.smooth ? 'Dim to bright · relative path density within this optic. Read absolute irradiance on the belt map.' : '';
       keyLabel.style.setProperty('--density-ramp',band==='uv'?'#39207a, #9155f7, #ecdfff':'#782236, #ff6640, #ffe2cc');
       $('lab-target').style.setProperty('--ray-color', band === 'uv' ? '#ad99ff' : '#ff7765');
-      if (band === 'uv' && tm && !preset.live) updateFilterFacts(preset, source);
+      if (band === 'uv' && tm) updateFilterFacts(preset, source);
       renderStudyTab({canvasOnly: true});
     }
 
@@ -537,37 +481,8 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
   }
 
   /** The single optic selector: a ranked list that also compares the designs. */
-  /** UV: the six optics of the Nichia head, each re-traced at the same LED output. */
-  function renderUvRanking(beltMm) {
-    const rows = uvHead.rank(beltMm), current = uvHead.state.optic;
-    if (!rows.length) {
-      dom.studyCompare.innerHTML = '<p class="hs-note">Tracing the six optics of the new head…</p>';
-      return;
-    }
-    const maxP = Math.max(.001, ...rows.map(r => r.P));
-    dom.studyCompare.innerHTML = rows.map(({o, p, P, eta, clear}) => {
-      const active = o.id === current, pct = !P ? 0 : Math.max(1, P / maxP * 100);
-      const badge = o.tag === 'New' ? '<span class="study-tag study-tag--new">New</span>' : o.tag === 'Rig' ? '<span class="study-tag study-tag--win">Rig</span>' : '';
-      const warn = p && !clear ? '<span class="study-tag study-tag--blk" title="Outside the camera or flour clearance">Check</span>' : '';
-      const g = p?.geometry;
-      const title = `${o.label} · ${g ? g.tilt_deg.toFixed(1) + '° tilt, ' + uvHead.per[o.id].L.toFixed(1) + ' mm aim' : 'not traced'} · ${o.part}`;
-      return `
-        <button type="button" role="option" aria-selected="${active}" class="study-bar-row ${active ? 'is-active' : ''}"
-                data-pick-preset="uv_${escHtml(o.id)}" title="${escHtml(title)}" ${p ? '' : 'disabled'}>
-          <span class="study-bar-top">
-            <span class="study-bar-title"><span class="study-bar-name">${escHtml(o.short)}</span>${badge}${warn}</span>
-            <span class="study-bar-val">${!p ? '—' : `<span class="simple-only">${Math.round(pct)}%</span><span class="adv-only">${P.toFixed(2)} W <small>(${(eta * 100).toFixed(0)}%)</small></span>`}</span>
-          </span>
-          <span class="study-bar-track"><span class="study-bar-fill" style="width:${pct.toFixed(1)}%"></span></span>
-        </button>`;
-    }).join('');
-    for (const btn of dom.studyCompare.querySelectorAll('[data-pick-preset]'))
-      btn.addEventListener('click', () => selectPreset(btn.dataset.pickPreset));
-  }
-
   function renderComparisonBars(beltMm) {
     if (!dom.studyCompare || !state.data) return;
-    if (uvHead && state.band === 'uv') { renderUvRanking(beltMm); return; }
     const choice = getChoice();
     const filtered = state.filter && state.band === 'uv';
     const rows = state.data.presets.map((p) => {
@@ -669,12 +584,6 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
   }
   const rankT = p => state.filter && state.band === 'uv' ? state.filterRank.get(p.id + ':' + getBeltWidthMm() / 2 + ':' + specKey()) : 1;
   function applyFilter3D() {
-    if (uvHead) {
-      // The ZWB2 window in the cartridge is the UV filter (traced). No extra plate.
-      getSceneView?.()?.setExcitationFilter?.(false);
-      if ($('lab-filter-badge')) $('lab-filter-badge').hidden = true;
-      return;
-    }
     const p = getPreset();
     if (!p) return;
     // The plate belongs to the VIS illuminator even while inspecting NIR.
@@ -938,27 +847,16 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     const choice = getChoice();
     const beltMm = getBeltWidthMm();
     const m = computeEffectiveMetrics(preset, choice, state.band, beltMm);
-    if (!preset || !choice || !m) {
-      // UV head still calculating: list and progress only.
-      if (!canvasOnly && uvHead && state.band === 'uv') {
-        if (dom.studyTitle) dom.studyTitle.textContent = uvHead.OPTICS.find(o => o.id === uvHead.state.optic)?.label || '';
-        if (dom.studyKpis) dom.studyKpis.innerHTML = '';
-        showSource();
-        renderComparisonBars(beltMm);
-      }
-      return;
-    }
+    if (!preset || !choice || !m) return;
     if (canvasOnly) {
       renderHeatmapCanvas(preset,m,beltMm); renderKpis(preset,m);
       return;
     }
     const g = preset.geometry;
     if ($('lab-plane')) {
-      $('lab-plane').textContent = preset.live
-        ? `Metal ${preset.env.metal.toFixed(2)} mm · glass ${Number.isFinite(preset.env.glass) ? preset.env.glass.toFixed(2) + ' mm' : '–'} above the mean flour · camera +${preset.env.camera.toFixed(2)} mm · ${g.tilt_deg.toFixed(1)}° tilt · aim ${uvHead.params().L.toFixed(1)} mm`
-        : `Clearance ${g.clearance_mm.toFixed(2)} mm` +
+      $('lab-plane').textContent = `Clearance ${g.clearance_mm.toFixed(2)} mm` +
         (g.mount_lift_mm > .01 ? ` · +${g.mount_lift_mm.toFixed(1)} mm lift` : '') +
-        ` · 2 bars × ${(getChoice()?.nir_P_el_W ?? getChoice()?.P_el_W ?? HEAD_W)/2} W`;
+        ` · 2 bars × ${(getChoice()?.P_el_W ?? HEAD_W)/2} W`;
     }
     if (dom.studyBeltBadge) dom.studyBeltBadge.textContent = `Belt ${beltMm} × 4 mm`;
     if (dom.studyTitle) dom.studyTitle.textContent = preset.label || preset.short;
@@ -988,16 +886,6 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
   function populateDropdowns() {
     if (!state.data) return;
     if (dom.tabPill) dom.tabPill.textContent = String(state.data.presets.length);
-    if (uvHead) {
-      // One UV source: the Nichia head (sizes and current in the Design tab).
-      for (const el of [$('study-led-choice'), $('th-led-choice')]) {
-        el.replaceChildren(new Option('Nichia NVSU233B · 365 nm · 3.5 × 3.5 mm', 'nichia_nvsu233b'));
-        el.value = 'nichia_nvsu233b';
-        el.disabled = true;
-        el.title = 'Current, LED count and layout: Design tab';
-      }
-      return;
-    }
     for (const el of [$('study-led-choice'), $('th-led-choice')]) {
       el.replaceChildren(...Object.entries(UV_SOURCES).map(([id, led]) =>
         new Option(led.vendor+' '+led.model+' · '+led.shape, id)));
@@ -1008,14 +896,6 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
   }
 
   async function selectPreset(id) {
-    if (uvHead && String(id).startsWith('uv_')) {
-      const view = getSceneView?.(), looking = view?.opticsInView?.('uv');
-      uvHead.select(String(id).slice(3));
-      renderStudyTab();
-      await sync3DScene();
-      if (!looking) view?.focusOptics?.('uv');
-      return;
-    }
     const p = getPreset(id);
     if (!p || p.camera_view !== 'clear') return;
     const view = getSceneView?.();
@@ -1030,7 +910,7 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
   }
 
   async function selectChoice(id) {
-    if (uvHead || !Object.hasOwn(UV_SOURCES, id) || !state.data) return;
+    if (!Object.hasOwn(UV_SOURCES, id) || !state.data) return;
     const token = ++requestId;
     const selects = [$('study-led-choice'), $('th-led-choice')];
     for (const el of selects) el.value = id;
@@ -1214,17 +1094,6 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
         state.ledChoiceId = 'nichia_20w';
         sourceData.set(state.ledChoiceId, state.data);
         setUvSpectrum(state.ledChoiceId);
-        if (uvHead) {
-          state.filter = false;
-          if ($('chk-exc-filter')) $('chk-exc-filter').checked = false;
-          if ($('lab-filter-fold')) $('lab-filter-fold').hidden = true;
-          uvHead.subscribe(what => {
-            if (what === 'result' || what === 'optic' || what === 'error') {
-              renderStudyTab();
-              if (what !== 'error') sync3DScene();
-            } else if (what === 'busy' && state.band === 'uv' && !uvHead.state.result) renderStudyTab();
-          });
-        }
         populateDropdowns();
         renderStudyTab();
         applyFilter3D();
@@ -1253,10 +1122,9 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
       sync3DScene({ swapMesh: false });
     },
     getCyclesExtras(isRaytracedWindow = false) {
-      const p = uvHead ? nirPreset() : getPreset();
+      const p = getPreset();
       return {
-        uv_source: uvHead ? 'nichia_nvsu233b' : state.ledChoiceId,
-        uv_head: uvHead ? uvHead.params() : null,
+        uv_source: state.ledChoiceId,
         led_optics: p && p.camera_view === 'clear' ? p.id : 'side_ellipse_sheet',
         show_rays: isRaytracedWindow && state.showRays && !state.smooth && getChoice()?.P_el_W > 0,
         show_irradiance: isRaytracedWindow ? state.showIrradiance && getChoice()?.P_el_W > 0 : false,
@@ -1269,11 +1137,7 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
     selectChoice,
     setSmooth,
     getPreset: () => getPreset(),
-    getNirPreset: () => nirPreset(),
-    getUvPreset: () => uvHead ? uvHead.preset() : getPreset(),
     getChoice: () => getChoice(),
-    render: () => renderStudyTab(),
-    sync: opts => sync3DScene(opts),
     getState: () => state,
     /** The drive power changed in the Thermal tab: light scales with it. */
     onPowerChange() {

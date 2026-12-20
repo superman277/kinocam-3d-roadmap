@@ -75,7 +75,7 @@ function buildSolver(m){
     throw Error('Heat solver did not converge. Check the mounting and loss assumptions.');
   };
 }
-export function thermal(d,op,progress){
+export function thermal(d,op){
   const m=mesh(d),{boxes,by,spread,contact,effi,lands}=m,n=boxes.length;
   const solve=buildSolver(m),x=vector(n),b=vector(n),uv=vector(n),hist=[],led=[],frames=[];
   const other=1-op.exit-op.absorb,rod=Math.min(other,.0004);
@@ -112,11 +112,11 @@ export function thermal(d,op,progress){
     frames.push(Float32Array.from(x,v=>v+d.Ta));
   }
   load();snapshot(0);
-  let time=0,done=0;
+  let time=0;
   // Short implicit steps resolve glass heating. Samples remain dense near switch-on.
   for(const [end,dt] of [[1,.2],[5,1],[15,2],[60,5],[180,15],[600,30],[1800,60],[3600,120],[7200,300]]){
     const steps=Math.round((end-time)/dt);
-    for(let j=0;j<steps;j++){step(1/dt);snapshot(time+(j+1)*dt);progress?.(++done/92)}
+    for(let j=0;j<steps;j++){step(1/dt);snapshot(time+(j+1)*dt)}
     time=end;
   }
   for(let j=0;j<10;j++)step(0);

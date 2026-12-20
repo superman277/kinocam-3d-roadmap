@@ -1366,9 +1366,7 @@ export async function createScene3D(element,options={}) {
     if(i<0) throw new RangeError('Expected UV or NIR');
     const ticket=++serial[i];
     let bar=original[i];
-    // A procedural head (Object3D: the new UV head) is installed as it is.
-    if(source?.isObject3D) bar=source;
-    else if(source!==null) {
+    if(source!==null) {
       const file=source instanceof Blob?await source.arrayBuffer():source;
       let gltf;
       if (file instanceof ArrayBuffer) {
@@ -1401,7 +1399,7 @@ export async function createScene3D(element,options={}) {
     if(i===0) removeUvKit();
     if(customHS[i]){ customHS[i].dispose(); customHS[i]=null; }
     for(const stray of installed[i].children.filter(c=>c.name==='Custom_Heatsink_Assembly')) stray.removeFromParent();
-    if(ports[i])ports[i].visible=!bar.userData.uvHead && !bar.getObjectByName('Cooling_Port_'+channel) && hsSpec?.form.kind!=='mono';
+    if(ports[i])ports[i].visible=!bar.getObjectByName('Cooling_Port_'+channel) && hsSpec?.form.kind!=='mono';
     if(bar!==original[i])bar.position.z=liftMm*mm;
     installed[i].removeFromParent();
     if(installed[i]!==original[i]) release(installed[i]);
@@ -1424,8 +1422,7 @@ export async function createScene3D(element,options={}) {
     customHS[i]?.dispose();
     customHS[i]=null;
     for(const stray of installed[i].children.filter(c=>c.name==='Custom_Heatsink_Assembly')) stray.removeFromParent();
-    // The UV head carries its own clamp frame and heatsink.
-    if(!wantsAssembly(hsSpec) || installed[i].userData.uvHead) return;
+    if(!wantsAssembly(hsSpec)) return;
     const a=createHeatsinkAssembly({form:hsSpec.form,tm:holderModel(i),cooling:hsSpec.cooling,liftMm:hsSpec.liftMm||0,highRes});
     a.signature=hsSignature(i);
     const envBox=holderEnvelope(hsSpec.form,holderModel(i));
@@ -1532,7 +1529,6 @@ export async function createScene3D(element,options={}) {
     nirScale=choice.P_el_W/HEAD_W;
     dirty=true;
     const bar=installed[0], led=choice.led;
-    if(bar.userData.uvHead){removeUvKit();return;}
     if (uvKit?.bar===bar && uvKit.id===choice.id && uvKit.tm===tm && uvKit.highRes===highRes) return;
     if (!led.vf && !uvKit) return;
     removeUvKit();
@@ -1891,8 +1887,6 @@ export async function createScene3D(element,options={}) {
       return b.isEmpty()?null:{min:b.min.multiplyScalar(1000).toArray(),max:b.max.multiplyScalar(1000).toArray()};
     },
     getBelt:()=>belt,
-    /** Hardware roots a section plane cuts (rig, both heads, cooler); not the floor or overlays. */
-    sectionRoots:()=>[...activeAssets,cooler?.root].filter(Boolean),
     getLedField:()=>ledOverlay.getField(),
     getLedRays:()=>ledOverlay.getDrawnRays(),
     /** JPEG snapshots of camera presets (3D + overlay), then the view is restored. */
