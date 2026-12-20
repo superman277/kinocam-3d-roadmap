@@ -1,0 +1,94 @@
+/* Use the instrument console's rail, drawers, typography, tokens and buttons. */
+.topbar__right .tb-icon {fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round}
+#rod-pin {padding:0;color:var(--ink);background:var(--bg-console);border:1px solid var(--border-hi);border-radius:7px;max-width:min(340px,90vw);margin:auto;box-shadow:0 16px 60px #0008}
+#rod-pin::backdrop {background:#070709b0}
+#rod-pin .fold__body {padding:18px}
+#rod-pin small,.rod-reference {font-size:11px;color:var(--ink-3);line-height:1.5}
+#rod-code {font:18px var(--font-mono);letter-spacing:.4em;text-align:center;height:40px}
+#rod-pin-error {color:#ff9a7e}
+#rod-pin-error:empty {display:none}
+.rod-link {width:100%;font-size:11.5px}
+#rod-layout {min-width:0;min-height:0;position:relative;overflow:hidden}
+#rod-layout .leica-rail {min-height:0;overflow-y:auto;scrollbar-width:none}
+#rod-layout .leica-drawer {max-height:100%}
+#rod-layout .rail-btn {min-height:46px}
+#rod-layout .drawer-scroll {overflow-x:hidden}
+#rod-layout p {color:var(--ink-2);font-size:11.5px;line-height:1.55}
+#rod-layout a {color:var(--ink);font-size:12px;text-underline-offset:3px}
+.rod-field {display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center;color:var(--ink-2);font-size:11.5px}
+.rod-field input,.rod-field select {grid-column:1/-1;width:100%;min-width:0}
+#rod-layout output {font:11.5px var(--font-mono);color:var(--ink);white-space:nowrap}
+.rod-stack {display:flex;flex-direction:column;gap:13px}
+#rod-layout .kv-row {font-size:11px;line-height:1.55;gap:5px}
+#rod-layout .kv-row strong {font:11px var(--font-mono);color:var(--ink);white-space:nowrap}
+.rod-drill {width:100%;fill:var(--ink);font:10px var(--font-mono);text-anchor:middle}
+.rod-rank {margin:7px 0}
+.rod-rank i {display:block;height:3px;background:var(--border-hi)}
+.rod-highlight i {background:var(--accent)}
+.rod-highlight .kv-row span {color:#ff9278}
+#rod-stage {position:relative;grid-column:3;grid-row:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--bg-canvas);overflow:hidden}
+#rod-stage .tb-btn {font-size:11px;padding:0 8px;height:25px}
+.rod-head,.rod-row {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.rod-head {justify-content:space-between;color:var(--ink);font-size:12px;background:var(--bg-console);padding:8px 12px;border-bottom:1px solid var(--border)}
+.rod-row {font-size:11px;color:var(--ink-2)}
+.rod-row label {display:inline-flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap}
+.rod-row input[type=checkbox] {accent-color:var(--accent)}
+.rod-row .slider {flex:1;min-width:62px;width:auto}
+.rod-row .sel {width:auto;max-width:145px}
+#rod-layout .rod-row .btn-outline {height:26px;padding:0 9px;font-size:11px}
+#rod-tools {padding:9px 12px;background:var(--bg-surface);border-bottom:1px solid var(--border-hi)}
+#rod-slicer:not([hidden])+#rod-motion {margin-top:8px}
+#rod-step {font:11px var(--font-mono);color:var(--ink-2);margin-top:7px}
+#rod-viewer {isolation:isolate;position:relative;flex:1;min-height:0;overflow:hidden;background:radial-gradient(ellipse at 50% 45%,#222227,var(--bg-canvas) 80%)}
+#rod-viewer canvas {touch-action:none;position:absolute;inset:0;display:block;outline:none}
+#rod-overlay,.rod-key {position:absolute;z-index:1;pointer-events:none;display:flex;gap:6px;padding:3px 6px;color:var(--ink-2);font:11px/1.5 var(--font-mono);background:rgb(14 14 17 / .72);border-radius:3px}
+#rod-overlay {top:9px;left:10px;max-width:calc(100% - 20px);flex-direction:column;gap:1px}
+#rod-warning {color:#ffb25c}
+#rod-warning:empty {display:none}
+.rod-key {bottom:9px;left:50%;transform:translateX(-50%);align-items:center;white-space:nowrap}
+#rod-scale {display:block;width:clamp(72px,14vw,210px);height:6px;border-radius:2px}
+#rod-bottom {border-top:1px solid var(--border);background:var(--bg-console);padding:11px 14px;display:flex;align-items:center;gap:18px;justify-content:space-between}
+.rod-data {min-width:0;flex:1}
+#rod-kpi {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+#rod-kpi div {display:flex;flex-direction:column;gap:5px;color:var(--ink-3);font-size:11px}
+#rod-kpi strong {font:500 clamp(12px,1.15vw,18px) var(--font-mono);color:var(--ink);white-space:nowrap}
+#rod-time {margin-top:12px}
+.rod-plot {width:clamp(210px,25%,350px)}
+#rod-plot-label {font-size:10px;line-height:1.5;color:var(--ink-2);margin-bottom:4px}
+#rod-chart {display:block;width:100%;height:70px}
+.rod-busy #rod-bottom,.rod-busy #rod-viewer canvas {opacity:.48}
+.rod-busy #rod-status {color:var(--warn)}
+html[data-rod-live] #menu-report,html[data-rod-live] #btn-pause,html[data-rod-live] #menu-pc,html[data-rod-live] .topbar__center {display:none}
+html[data-rod-live] .topbar {grid-template-columns:1fr auto}
+@media(max-width:1650px){
+ .topbar .win-tab__tag,.topbar .topbar__sep {display:none}
+ .topbar__right {gap:4px}
+ .topbar__right .tb-btn {padding:0 6px;gap:4px}
+}
+@media(max-width:1460px){
+ .topbar #rod-section span,.topbar #rod-assembly span,.topbar #btn-pause span {display:none}
+ .topbar .win-tab {padding:0 7px}
+ .topbar #rod-section svg,.topbar #rod-assembly svg {width:17px;height:17px}
+}
+@media(max-width:1290px){
+ .topbar .wordmark__title,.topbar .win-tab__count,.topbar .rod-trigger svg,.topbar .tb-caret {display:none}
+ .topbar__left,.topbar__center,.topbar__right,.topbar {gap:4px}
+ .topbar .tb-btn {font-size:11px;padding:0 5px}
+ .topbar .phase-seg__btn {padding:4px 6px;font-size:11px}
+}
+@media(max-width:1120px){
+ .topbar {display:flex;overflow-x:auto;scrollbar-width:thin}
+ .topbar__left,.topbar__center,.topbar__right {flex-shrink:0}
+ .topbar__right {margin-left:auto}
+ .topbar .tb-menu__pop {position:fixed;top:var(--topbar-h);right:10px;left:auto;max-height:80vh;overflow:auto}
+}
+@media(max-width:1040px),(max-height:590px){.rod-plot{display:none}}
+@media(max-width:700px){
+ #rod-kpi {grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ #rod-kpi div {gap:2px}
+ #rod-bottom {padding:8px}
+ #rod-stage .rod-head strong {display:none}
+ .rod-head,#rod-tools {padding:6px}
+ #rod-layout .leica-drawer {height:100%}
+ #rod-status,#rod-warning {font-size:10px}
+}

@@ -7,6 +7,7 @@
   <title>KinoCam — Hyperspectral 3D Instrument Console</title>
   <meta name="description" content="KinoCam dual-station VIS + NIR inline inspection 3D studio and optical lighting lab.">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/rod.css">
   <script type="importmap">
 {
   "imports": {
@@ -102,6 +103,12 @@
           </div>
         </details>
 
+        <button type="button" id="rod-section" class="tb-btn adv-only" aria-pressed="false" title="Move a section plane through the LED assembly" aria-label="Section plane">
+          <svg class="tb-icon" viewBox="0 0 18 18"><path d="M3 3h12v12H3zM1 12l13-6 3 1-13 6z"/></svg><span>Section</span>
+        </button>
+        <button type="button" id="rod-assembly" class="tb-btn adv-only" aria-pressed="false" title="Explode the source and assemble it step by step" aria-label="Exploded assembly">
+          <svg class="tb-icon" viewBox="0 0 18 18"><path d="M1 5l8-4 8 4-8 4zM1 9l8 4 8-4M1 13l8 4 8-4"/></svg><span>Explode</span>
+        </button>
         <details id="menu-pc" class="tb-menu adv-only">
           <summary class="tb-btn" title="Industrial PC specification and live load">
             <span>Computer</span>
@@ -143,12 +150,14 @@
           <span class="adv-toggle__label">Advanced</span>
         </label>
 
-        <!-- High-Res Graphics & HD Blender Models Toggle -->
-        <label class="adv-toggle hires-toggle" title="High-resolution Blender models, 2K PBR textures, GTAO ambient occlusion, MSAA/SMAA &amp; 4K shadows">
-          <input id="chk-high-res" type="checkbox" autocomplete="off">
-          <span class="adv-toggle__track" aria-hidden="true"></span>
-          <span id="hires-label" class="adv-toggle__label">High Res</span>
-        </label>
+        <button type="button" id="rod-rays" class="tb-btn rod-trigger" aria-pressed="false" title="Live ray tracing · Nichia Ø8 mm · Advanced">
+          <svg class="tb-icon" viewBox="0 0 18 18"><path d="M1 3l15 6-15 6M1 9h15M7 2v14"/></svg>
+          <span>Live rays</span>
+        </button>
+        <button type="button" id="rod-heat" class="tb-btn rod-trigger" aria-pressed="false" title="Live thermal propagation · Advanced">
+          <svg class="tb-icon" viewBox="0 0 18 18"><path d="M3 16c5-6-4-7 1-14m5 14c5-6-4-7 1-14m4 14c5-6-4-7 1-14"/></svg>
+          <span>Heat flow</span>
+        </button>
 
         <!-- Minimal status indicator dot (Cycles bridge health in tooltip) -->
         <span id="backend-status-badge" class="status-led" title="Checking local Cycles bridge…">
@@ -788,6 +797,8 @@
               <details class="fold" open>
                 <summary class="fold__head"><span>Optical design</span><span class="mono-muted" id="lab-rank-title">UV output</span></summary>
                 <div class="fold__body">
+                  <button type="button" class="btn-outline rod-link" data-rod="optics" title="New 4–8 LED study with its own power and filter">Ø8 silica rod · Live trace ↗</button>
+                  <small class="rod-reference">Reference optics below use the original head. The Ø8 study traces two adjustable Nichia bars separately.</small>
                   <div id="study-compare-bars" class="bar-list" role="listbox" aria-label="Optical design"></div>
                 </div>
               </details>
@@ -995,7 +1006,8 @@
                 </div>
                 <span id="th-solve-state" class="mono-muted">–</span>
               </div>
-              <section class="uv-source" id="th-source" aria-label="UV emitter">
+              <button type="button" class="btn-outline rod-link" data-rod="thermal">Nichia · Passive bar heat flow ↗</button>
+                <section class="uv-source" id="th-source" aria-label="UV emitter">
                 <label for="th-led-choice">UV LED</label>
                 <select class="sel sel--sm" id="th-led-choice" disabled></select>
                 <span class="uv-loading" role="status" hidden></span>
@@ -1199,6 +1211,18 @@
     </main>
   </div>
 
+  <dialog id="rod-pin" aria-labelledby="rod-pin-heading">
+    <form id="rod-pin-form">
+      <div class="drawer-head"><h2 id="rod-pin-heading">Advanced mode</h2><button type="button" id="rod-close-pin" class="icon-btn" aria-label="Cancel">×</button></div>
+      <div class="fold__body">
+        <label for="rod-code">Enter the six-digit PIN to unlock engineering controls.</label>
+        <input id="rod-code" class="txt-input" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required autocomplete="off" autofocus>
+        <span id="rod-pin-error" role="alert"></span>
+        <button class="btn-primary">Unlock</button>
+        <small>Presentation lock only. Switch Advanced off to lock again.</small>
+      </div>
+    </form>
+  </dialog>
   <script type="module" src="js/ui.js"></script>
 </body>
 </html>

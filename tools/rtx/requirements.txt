@@ -1,0 +1,5 @@
+numpy==2.2.6
+scipy==1.15.3
+cupy-cuda13x==14.2.0
+Pillow>=9
+
