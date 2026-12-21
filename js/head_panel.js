@@ -26,8 +26,12 @@ export function createHeadPanel({setAdvancedMode,changed}){
  const frame=document.createElement('iframe');
  frame.id='head-panel';frame.title='B01 light source';frame.hidden=true;
  document.getElementById('panel-studio').parentElement.appendChild(frame);
- let tab='sleep',ready=false;
- const post=()=>{if(ready)frame.contentWindow.postMessage({kind:'headMode',tab,advanced:unlocked},location.origin)};
+ let tab='sleep',ready=false,rig=null;
+ const post=()=>{
+   if(!ready)return;
+   frame.contentWindow.postMessage({kind:'headMode',tab,advanced:unlocked},location.origin);
+   if(rig)frame.contentWindow.postMessage({kind:'rigState',rig},location.origin);
+ };
  window.addEventListener('message',e=>{
    if(e.origin!==location.origin||e.source!==frame.contentWindow)return;
    if(e.data?.kind==='barReady'){ready=true;post()}
@@ -39,6 +43,10 @@ export function createHeadPanel({setAdvancedMode,changed}){
    if(!frame.hidden&&!frame.hasAttribute('src'))frame.src='bar/index.html';
    post();return !frame.hidden
  }
+ function syncRig(next){
+   rig={...next};
+   if(ready)frame.contentWindow.postMessage({kind:'rigState',rig},location.origin);
+ }
  function lock(){unlocked=false;pending=null;if($('pin').open)$('pin').close();$('code').value='';post()}
- return {syncTab,post,lock,request,isUnlocked:()=>unlocked};
+ return {syncTab,syncRig,post,lock,request,isUnlocked:()=>unlocked};
 }

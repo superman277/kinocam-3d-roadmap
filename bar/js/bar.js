@@ -46,4 +46,4 @@ export function getBar(){
  };
  });
 }
-export function disposeBar(root){root.traverse(o=>{if(o.userData.ownGeometry){o.geometry.dispose();o.material.dispose()}});root.removeFromParent()}
+export function disposeBar(root){root.traverse(o=>{if(o.userData.ownGeometry)o.geometry?.dispose();if(o.userData.ownGeometry||o.userData.ownMaterial)for(const m of [o.material].flat())m?.dispose()});root.removeFromParent()}

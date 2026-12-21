@@ -751,14 +751,18 @@ function viewPose(id, d, state, aspect) {
     return {aim,position:aim.clone().addScaledVector(normal,dist).add(vec(0,0,dist*.04)),fov};
   }
   if(id==='belt') {
-    // At small ruler spans keep both belt edges and the full slit in view.
+    // Scale smoothly with ruler_mm so changing speed in 1–6 cm/s visibly adjusts
+    // the close-up framing around Δy while keeping both belt edges and the slit in view.
     fov=34;
-    const span=Math.max(state.fov_x_mm+15,state.belt_width_mm+33);
-    const along=Math.min(2*E,Math.max(92,state.ruler_mm*1.35));
+    const r=Math.max(1,state.ruler_mm||5);
+    const zoom=clamp(Math.log10(r),0,1.4)/1.4;
+    const baseSpan=Math.max(state.fov_x_mm,state.belt_width_mm);
+    const span=baseSpan+10+26*zoom;
+    const along=Math.min(2*E,Math.max(46+48*zoom,r*1.35));
     const dist=Math.max(span,along/aspect)/(2*Math.tan(fov*Math.PI/360));
-    aim=xyz(4,6,0);
-    dir=vec(.64,-.13,1).normalize();
-    return {aim,position:aim.clone().addScaledVector(dir,dist*mm*1.09),fov};
+    aim=xyz(2,Math.min(18,2+r*.28),0);
+    dir=vec(.58,-.16,1).normalize();
+    return {aim,position:aim.clone().addScaledVector(dir,dist*mm*1.06),fov};
   }
   if(id==='led'||id==='labEnd') {
     const yy=state.labBand==='nir'?S:0, k=state.ledScale||1;
@@ -970,7 +974,12 @@ export async function createScene3D(element,options={}) {
 
   let highRes = false;
   const tierCache = { standard: null, hd: null };
-  const stdSet = await loadModuleSet(base, { highRes: false, allowFallback: true });
+  // Load B01 bar library in parallel with the rig so the new heatsinks mount before frame 0
+  // and legacy GLB bars never flash before the B01 heads appear.
+  const [stdSet] = await Promise.all([
+    loadModuleSet(base, { highRes: false, allowFallback: true }),
+    getBar().catch(() => null),
+  ]);
   tierCache.standard = stdSet.assets;
   let activeAssets = stdSet.assets;
   scene.add(...activeAssets);
@@ -1344,31 +1353,47 @@ export async function createScene3D(element,options={}) {
   scene.updateMatrixWorld(true);
   let ports = rig.mounts.map((mount,i)=>{
     const port=mount.getObjectByName('Cooling_Port_'+LIGHTS[i]);
-    if(port)mount.attach(port);
+    if(port){mount.attach(port);port.visible=false;}
     return port;
   });
   let installed = original.slice();
-  const barPairs=[null,null],barVersion=[0,0];
+  // B01 modular heads replace the legacy 12-LED bars & procedural heatsinks permanently.
+  const b01Mode = true;
+  for(const bar of original) if(bar) bar.visible = false;
+  rig.setGlbHeatsinkHidden(true);
+  const barPairs=[null,null],barVersion=[0,0],barConfigs=[
+    {L:34,nLed:6,sink:'passive',optic:'rod8',led:'nichia'},
+    {L:34,nLed:6,sink:'passive',optic:'rod8',led:'nir'},
+  ];
   async function setBarDesign(d){
     const idx=d.led==='nir'?1:0,token=++barVersion[idx];
+    barConfigs[idx]={...d};
     const assemble=await getBar();
     if(token!==barVersion[idx]||disposed)return;
     const pair=new T.Group();pair.name=idx?'NIR_B01':'UV_B01';
     for(let sign of [-1,1]){
-      const part=assemble(d),a=sign*35*Math.PI/180;
+      const part=assemble(d),a=35*Math.PI/180;
       part.rotation.x=-a;part.scale.set(mm,mm,mm);
       part.position.set(0,d.L*mm*Math.sin(a),d.L*mm*Math.cos(a));
-      pair.add(part);
-      const points=[[-44,d.L*Math.sin(a),d.L*Math.cos(a)],[-49,d.L*Math.sin(a),d.L*Math.cos(a)],[-52,sign*14,18.5],[-45,sign*14,18.5]].map(p=>new T.Vector3(...p).multiplyScalar(mm));
+      // Mirror Bar B (sign = -1) across Y = 0 so both bars are exact reflections even for asymmetric sinks.
+      if(sign<0){
+        const mirror=new T.Group();mirror.scale.set(1,-1,1);mirror.add(part);pair.add(mirror);
+      }else{
+        pair.add(part);
+      }
+      const sa=sign*35*Math.PI/180;
+      const points=[[-44,d.L*Math.sin(sa),d.L*Math.cos(sa)],[-49,d.L*Math.sin(sa),d.L*Math.cos(sa)],[-52,sign*14,18.5],[-45,sign*14,18.5]].map(p=>new T.Vector3(...p).multiplyScalar(mm));
       const cord=new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points),26,.0019,12,false),new T.MeshStandardMaterial({color:0x202830}));
       cord.userData.ownGeometry=true;pair.add(cord);
     }
     if(barPairs[idx])disposeBar(barPairs[idx]);
-    barPairs[idx]=pair;rig.mounts[idx].add(pair);installed[idx].visible=false;
+    barPairs[idx]=pair;rig.mounts[idx].add(pair);
+    if(installed[idx])installed[idx].visible=false;
+    if(ports[idx])ports[idx].visible=false;
     paths[idx].setLedGeometry(d.L*Math.cos(35*Math.PI/180),-d.L*Math.sin(35*Math.PI/180),true);
     renderer.shadowMap.needsUpdate=dirty=true;
   }
-  for(let led of ['nichia','nir'])setBarDesign({L:34,nLed:6,sink:'passive',optic:'rod8',led});
+  await Promise.all(barConfigs.map(cfg => setBarDesign(cfg))).catch(() => {});
   const serial = [0,0];
   let currentLedSource = [null, null], currentLedLift = [0, 0];
   let lastFilterArgs = null;
@@ -1438,6 +1463,7 @@ export async function createScene3D(element,options={}) {
   // liftMm: height of this optic's frame above the mounted default (mm). Heads
   // with refractive optics sit slightly higher to clear the flour peaks.
   async function swapLEDBar(channel,source=null,{liftMm=0}={}) {
+    if (b01Mode && typeof source === 'string' && source.includes('assets/models/led_optics/')) return false;
     const i=LIGHTS.indexOf(channel);
     if(i<0) throw new RangeError('Expected UV or NIR');
     const ticket=++serial[i];
@@ -1498,7 +1524,7 @@ export async function createScene3D(element,options={}) {
     customHS[i]?.dispose();
     customHS[i]=null;
     for(const stray of installed[i].children.filter(c=>c.name==='Custom_Heatsink_Assembly')) stray.removeFromParent();
-    if(!wantsAssembly(hsSpec)) return;
+    if(b01Mode || !wantsAssembly(hsSpec)) return;
     const a=createHeatsinkAssembly({form:hsSpec.form,tm:holderModel(i),cooling:hsSpec.cooling,liftMm:hsSpec.liftMm||0,highRes});
     a.signature=hsSignature(i);
     const envBox=holderEnvelope(hsSpec.form,holderModel(i));
@@ -1528,6 +1554,15 @@ export async function createScene3D(element,options={}) {
    * Pass null to go back to the drawn hardware.
    */
   function setHeatsinkDesign(spec){
+    if(b01Mode){
+      rig.setGlbHeatsinkHidden(true);
+      for(let i=0;i<2;i++){
+        if(installed[i])installed[i].visible=false;
+        if(ports[i])ports[i].visible=false;
+        if(customHS[i]){customHS[i].dispose();customHS[i]=null;}
+      }
+      return;
+    }
     hsSpec=spec?.form?spec:null;
     const mono=hsSpec?.form.kind==='mono';
     rig.setGlbHeatsinkHidden(Boolean(mono));
@@ -1838,7 +1873,8 @@ export async function createScene3D(element,options={}) {
   }
   /** The LED head is on screen at a useful size (centre in view, > 6 % of the frame). */
   function opticsInView(band='uv'){
-    const bar=installed[band==='nir'?1:0];
+    const i=band==='nir'?1:0;
+    const bar=barPairs[i]||installed[i];
     if(!bar) return false;
     const optics=bar.getObjectByName(band==='nir'?'LED_Optics_NIR':'LED_Optics_UV')||bar.getObjectByName('LED_Optics_UV')||bar;
     bar.updateMatrixWorld(true);
@@ -1855,7 +1891,8 @@ export async function createScene3D(element,options={}) {
     return Math.max(x1-x0,y1-y0)>.12;
   }
   function focusOptics(band='uv'){
-    const bar=installed[band==='nir'?1:0];
+    const i=band==='nir'?1:0;
+    const bar=barPairs[i]||installed[i];
     const optics=bar.getObjectByName(band==='nir'?'LED_Optics_NIR':'LED_Optics_UV')||bar.getObjectByName('LED_Optics_UV')||bar;
     bar.updateMatrixWorld(true);
     const b=new T.Box3().setFromObject(optics);
@@ -2052,7 +2089,7 @@ export async function createScene3D(element,options={}) {
     setFlourPV(value){pv=clamp(value,0,5);dirty=true;},
     setFlourSigma(value){pv=clamp(value,0,5);dirty=true;},
     getFlourPV:()=>pv,
-    getLedHardware(channel='UV'){const i=LIGHTS.indexOf(channel);return {mount:rig.mounts[i],bar:installed[i],heatsink:customHS[i]};},
+    getLedHardware(channel='UV'){const i=LIGHTS.indexOf(channel);return {mount:rig.mounts[i],bar:barPairs[i]||installed[i],heatsink:customHS[i]};},
     setHeatsinkDesign,
     invalidate(){dirty=true;},
     stats(){return {...renderer.info.render,sceneFrames,pixelRatio:renderer.getPixelRatio()};},

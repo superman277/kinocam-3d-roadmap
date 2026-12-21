@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="../assets/kinocam_visualizer.ico"><title>KinoCam | Modular UV and NIR heads</title>
-  <link rel="stylesheet" href="../css/style.css">
-  <link rel="stylesheet" href="css/rodlens.css">
+  <link rel="stylesheet" href="../css/style.css?v=20261221b">
+  <link rel="stylesheet" href="css/rodlens.css?v=20261221b">
   <script type="importmap">
 {
   "imports": {
@@ -72,7 +72,7 @@
           <div class="drawer-head"><h2 id="lab-drawer-title">Optics</h2><button class="icon-btn" id="btn-lab-drawer-close" aria-label="Hide panel">✕</button></div>
           <div class="drawer-scroll">
             <div id="lab-drawer-optics" class="drawer-pane is-active">
-              <section class="rl-pad fixed-id"><div class="seg" role="group" aria-label="Head"><button type="button" class="seg__btn is-active" data-head="nichia">UV 365</button><button type="button" class="seg__btn" data-head="nir">NIR 980</button></div><div class="head-info"></div><div class="driver-readout"></div></section>
+              <section class="rl-pad fixed-id"><div class="seg" role="group" aria-label="Head"><button type="button" class="seg__btn is-active" data-head="nichia">UV 365</button><button type="button" class="seg__btn" data-head="nir">NIR 980</button></div><div class="driver-readout"></div></section>
               <div class="ctrl rl-ctrl">
                 <div class="ctrl__row"><span class="ctrl__label">LEDs per bar</span>
                   <div class="seg" role="group" aria-label="LEDs per bar" id="seg-nled">
@@ -83,15 +83,15 @@
                     <button class="seg__btn" type="button" data-nled="8">8</button>
                   </div>
                 </div>
-                <div class="ctrl__row"><span class="ctrl__label" title="One driver per head, two bars. Confirm voltage, drive current and heat limits.">Per bar at 25 °C</span><strong id="drive-w"></strong></div>
+                <div class="ctrl__row"><span class="ctrl__label">Power / bar</span><strong id="drive-w"></strong></div>
 <div class="expert ctrl rl-ctrl">                <div class="ctrl__row"><label class="ctrl__label" for="rng-current">Current per LED</label><strong id="val-current" class="mono-val">1.00 A</strong></div>
                 <input id="rng-current" class="slider" type="range" min="0.2" max="1.0" step="0.05" value="1.0">
-                <div class="scale-row"><span>0.2 A</span><span id="cur-note">per LED</span><span id="cur-cap">1.0 A</span></div></div>
+                <div class="scale-row"><span>0.2 A</span><span id="cur-note"></span><span id="cur-cap">1.0 A</span></div></div>
               </div>
               <section id="lab-kpis" class="lab-kpis"></section>
               <div id="fl-action" class="rl-pad"><button type="button" class="btn-outline btn-block" id="btn-fl" aria-controls="fl-window" aria-expanded="false">Flour fluorescence ↗</button></div>
               <details class="fold" open>
-                <summary class="fold__head"><span>Optical design</span><span class="mono-muted">Line power</span></summary>
+                <summary class="fold__head"><span>Optical design</span></summary>
                 <div class="fold__body"><div id="optic-list" class="bar-list" role="listbox" aria-label="Optic"></div>
                   </div>
               </details>
@@ -105,7 +105,6 @@
               <div class="ctrl rl-ctrl">
 <div class="ctrl__row"><label for="rng-L">LED height above datum</label><strong id="val-L"></strong></div>
 <input class="slider" type="range" min="27.86" max="45.06" step=".1" id="rng-L">
-<p id="along-axis"></p>
                 <div class="ctrl__row"><label class="ctrl__label" for="rng-h">Flour surface height</label><strong id="val-h" class="mono-val">0.0 mm</strong></div>
                 <input id="rng-h" class="slider" type="range" min="-5" max="5" step="0.25" value="0">
               </div>
@@ -115,7 +114,7 @@
 
             <div id="lab-drawer-rays" class="drawer-pane" hidden>
               <details class="fold" open>
-                <summary class="fold__head"><span>Show</span><span id="ray-source" class="mono-muted"></span></summary>
+                <summary class="fold__head"><span>Show</span></summary>
                 <div class="fold__body">
                   <div class="chip-grid">
                     <label class="chip-chk"><input id="chk-rays" type="checkbox" checked><span id="led-draw-label">Light</span></label>
@@ -164,10 +163,36 @@
         <section class="lab-stage-col" aria-label="3D view">
           <div id="lab-viewport-stage" class="lab-viewport-stage">
             <div class="stage-top-right">
-              <button class="float-pill is-active" type="button" data-view="closeup">Section</button>
+              <button class="float-pill is-active" type="button" data-view="closeup">Close-Up</button>
               <button class="float-pill" type="button" data-view="overview">Full Head</button>
-<button type="button" class="float-pill" id="exploded">Explode bar</button>
+              <button class="float-pill" type="button" data-section-btn aria-pressed="false" title="SolidWorks-style surface-pick section view">Section</button>
+              <button type="button" class="float-pill" id="exploded">Explode bar</button>
             </div>
+            <aside id="section-panel" class="section-panel" aria-label="Section View" hidden>
+              <div class="sec-head">
+                <strong>Section View</strong>
+                <button type="button" class="btn-outline btn-xs" id="sec-pick">Pick face</button>
+                <button type="button" class="icon-btn" id="sec-close" aria-label="Exit section view">✕</button>
+              </div>
+              <div id="sec-hint" class="sec-hint">Click any 3D surface to set the cut plane</div>
+              <div id="sec-controls" class="sec-body" hidden>
+                <div class="ctrl__row">
+                  <label for="sec-depth">Depth</label>
+                  <div class="num-wrap">
+                    <input id="sec-depth-num" class="num-input" lang="en" type="number" step="0.5" min="-80" max="100" value="0.0">
+                    <span class="num-unit">mm</span>
+                  </div>
+                </div>
+                <input id="sec-depth" class="slider" type="range" min="-80" max="100" step="0.5" value="0" aria-label="Section cut depth">
+                <div class="sec-actions">
+                  <button type="button" class="btn-outline btn-xs" id="sec-flip" title="Reverse cut direction">Flip ⇄</button>
+                  <button type="button" class="btn-outline btn-xs" data-sec-axis="x" title="Cut normal to X">X</button>
+                  <button type="button" class="btn-outline btn-xs" data-sec-axis="y" title="Cut normal to Z (horizontal)">Z</button>
+                  <button type="button" class="btn-outline btn-xs" data-sec-axis="z" title="Cut normal to Y">Y</button>
+                  <label class="sec-chk" title="Show plane frame & 3D drag arrow"><input type="checkbox" id="sec-gizmo" checked><span>Plane</span></label>
+                </div>
+              </div>
+            </aside>
             <div class="ray-key" id="ray-key">
               <span id="ray-band" style="--ray-color:#9e7aff">UV · on the 4 mm line</span><span style="--ray-color:#5c5490">Spill</span><span style="--ray-color:#737a87">Lost</span>
             </div>
@@ -184,21 +209,19 @@
                   <div class="fl-exposure">
                     <label for="fl-time">Exposure</label>
                     <div class="num-wrap"><input id="fl-time" class="num-input" lang="en" type="number" step="any" min="0.05" max="500" value="25.723" aria-label="Exposure time in milliseconds"><span class="num-unit">ms</span></div>
-                    <button class="btn-outline btn-xs" id="fl-reset" title="Restore the measured exposure">Reset 25.723 ms</button>
+                    <button class="btn-outline btn-xs" id="fl-reset" title="Restore the measured exposure">Reset</button>
                   </div>
                   <div id="fl-track">
                     <input type="range" class="slider" id="fl-exposure" min="0" max="4000" step="1" aria-label="Fluorescence exposure time">
                     <i id="fl-limit"></i>
                   </div>
                   <div id="fl-status"><span>0.05 ms</span><strong id="fl-clip" role="status"></strong><span>500 ms</span></div>
-                  <div id="fl-note"></div>
                   <div class="expert ctrl__row"><label for="fl-distance">Reference distance (mm)</label><input id="fl-distance" type="number" class="num-input" min="5" max="150" value="20"></div>
                 </div>
               </section>
               <section id="lab-map-window" class="lab-map-window" aria-label="2D belt irradiance map">
               <header class="map-win__head">
                 <strong>2D Belt Irradiance Map</strong>
-                <span id="map-win-sub" class="mono-muted"></span>
                 <button id="btn-map-win-min" class="icon-btn" type="button" aria-label="Minimise" title="Minimise">–</button>
               </header>
               <div class="map-win__body">
@@ -208,7 +231,7 @@
                   <span id="map-legend-max" class="mono-val">–</span>
                 </div>
                 <canvas id="emap-canvas" class="emap-canvas"></canvas>
-                <div class="axis-row"><span>−32 mm</span><span>along the line (X) · ±12 mm across</span><span>+32 mm</span></div>
+                <div class="axis-row"><span>−32 mm</span><span>X (along line)</span><span>+32 mm</span></div>
                 <canvas id="prof-canvas" class="rl-prof" aria-label="Irradiance along and across the line"></canvas>
               </div>
             </section>
@@ -244,9 +267,9 @@
         <aside id="thermal-drawer" class="leica-drawer" aria-label="Thermal controls">
           <div class="drawer-head"><h2 id="th-drawer-title">Heat</h2><button class="icon-btn" id="btn-th-drawer-close" aria-label="Hide panel">✕</button></div>
           <div class="drawer-scroll">
-            <div id="th-drawer-run" class="drawer-pane is-active"><section class="rl-pad fixed-id"><div class="seg" role="group" aria-label="Head"><button type="button" class="seg__btn is-active" data-head="nichia">UV 365</button><button type="button" class="seg__btn" data-head="nir">NIR 980</button></div><div class="head-info"></div><div class="driver-readout"></div></section>
-              <div class="lab-band-row">
-                <span id="th-solve-state" class="mono-muted">–</span>
+            <div id="th-drawer-run" class="drawer-pane is-active"><section class="rl-pad fixed-id"><div class="seg" role="group" aria-label="Head"><button type="button" class="seg__btn is-active" data-head="nichia">UV 365</button><button type="button" class="seg__btn" data-head="nir">NIR 980</button></div><div class="driver-readout"></div></section>
+              <div class="lab-band-row" id="th-solve-row" hidden>
+                <span id="th-solve-state" class="mono-muted"></span>
                 <button id="btn-th-solve" class="btn-outline btn-xs expert" type="button">Solve in 3D</button>
               </div>
               <div class="rl-progress expert"><span id="th-progress"></span></div>
@@ -260,7 +283,7 @@
   <input class="slider" type="range" min="0.5" max="3" step="0.25" id="hose-length">
 </div><div id="duct-facts"></div></section>
               <details class="fold" open>
-                <summary class="fold__head"><span>Time since switch-on</span><span id="th-clock" class="mono-val">Steady state</span></summary>
+                <summary class="fold__head"><span>Time since switch-on</span><span id="th-clock" class="mono-val">Steady</span></summary>
                 <div class="fold__body">
                   <input id="th-time" class="slider" type="range" min="0" max="3600" step="1" value="3600">
                   <div class="scale-row"><span>0</span><span>30 min</span><span>60 min</span></div>
@@ -277,14 +300,14 @@
                 </div>
               </details>
               <details class="fold" open>
-                <summary class="fold__head"><span>Section</span></summary>
+                <summary class="fold__head"><span>2D slice</span></summary>
                 <div class="fold__body">
                   <div class="seg seg--wide" role="group" aria-label="Section plane" id="seg-plane">
-                    <button class="seg__btn is-active" type="button" data-plane="uw">Across, at LED</button>
-                    <button class="seg__btn" type="button" data-plane="xw">Along LED row</button>
-                    <button class="seg__btn" type="button" data-plane="xu">Filter plane</button>
+                    <button class="seg__btn is-active" type="button" data-plane="uw">Across</button>
+                    <button class="seg__btn" type="button" data-plane="xw">Along</button>
+                    <button class="seg__btn" type="button" data-plane="xu">Filter</button>
                   </div>
-                  <div class="ctrl__row"><span class="ctrl__label">Cut the 3D view at an LED</span>
+                  <div class="ctrl__row"><span class="ctrl__label">Cut 3D at LED</span>
                     <label class="adv-toggle adv-toggle--compact"><input id="chk-cut" type="checkbox"><span class="adv-toggle__track"></span></label></div>
                   <div class="ctrl__row"><span class="ctrl__label">Colour scale</span>
                     <div class="seg" role="group" aria-label="Colour scale" id="seg-scale">
@@ -309,7 +332,7 @@
             </div>
             <div id="th-drawer-dims" class="drawer-pane" hidden><div class="dims-panel" id="th-dims"></div></div>
             <div id="th-drawer-sink" class="drawer-pane" hidden>
-<div class="rl-ctrl ctrl"><label for="sink-choice">Exchangeable rear module</label><select class="sel" id="sink-choice"></select></div>
+<div class="rl-ctrl ctrl"><label for="sink-choice">Rear module</label><select class="sel" id="sink-choice"></select></div>
               <div id="sink-facts" class="heat-facts rl-pad"></div>
             </div>
           </div>
@@ -319,19 +342,19 @@
             <div class="stage-top-right">
               <button class="float-pill is-active" type="button" data-view="closeup">Close-Up</button>
               <button class="float-pill" type="button" data-view="overview">Full Head</button>
+              <button class="float-pill" type="button" data-section-btn aria-pressed="false" title="SolidWorks-style surface-pick section view">Section</button>
             </div>
             <div id="th-status" class="rl-status mono-muted"></div>
             <section id="th-map-window" class="lab-map-window th-map-window" aria-label="Heat propagation">
               <header class="map-win__head">
                 <strong>Heat Propagation</strong>
-                <span id="th-map-sub" class="mono-muted"></span>
                 <button id="btn-th-map-min" class="icon-btn" type="button" aria-label="Minimise" title="Minimise">–</button>
               </header>
               <div class="map-win__body">
                 <div class="heat-readouts">
                   <div><span>T<sub>j</sub> LED</span><strong id="th-tj">–</strong></div>
-                  <div><span id="th-filter-label">Filter estimate</span><strong id="th-filter">–</strong></div>
-                  <div><span>Steady T<sub>j</sub></span><strong id="th-steady">–</strong></div>
+                  <div><span id="th-filter-label">Filter</span><strong id="th-filter">–</strong></div>
+                  <div><span id="th-third-label">Heatsink</span><strong id="th-steady">–</strong></div>
                 </div>
                 <div class="heat-bar-row">
                   <span id="th-bar-lo" class="mono-muted">25 °C</span>

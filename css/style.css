@@ -4,6 +4,7 @@
    ========================================================================== */
 
 :root {
+  color-scheme: dark;
   --bg-canvas:   #0e0e11;
   --bg-console:  #141418;
   --bg-surface:  #1a1a20;
@@ -640,7 +641,7 @@ button { cursor: pointer; }
   appearance: none;
   width: 100%;
   height: 24px;
-  background: linear-gradient(var(--border-hi),var(--border-hi)) center / 100% 3px no-repeat;
+  background: linear-gradient(90deg, var(--slider-fill, var(--accent)) var(--fill, 0%), #464854 var(--fill, 0%)) center / 100% 3.5px no-repeat;
   border-radius: 4px;
   margin: 0;
   display: block;
@@ -858,9 +859,12 @@ button { cursor: pointer; }
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 10px;
   font-size: 12px;
   color: var(--ink-2);
 }
+.kv-row > span { white-space: nowrap; }
+.kv-row > strong { white-space: nowrap; text-align: right; }
 
 .dot-tag {
   font-family: var(--font-mono);
@@ -1458,7 +1462,6 @@ button { cursor: pointer; }
   width:64px; text-align:center; font:600 13px var(--font-mono);
   border:1px solid var(--border-hi); background:#111216; color:#d5cfff; border-radius:4px;
 }
-#ray-count { background:linear-gradient(90deg,#ae9bfc var(--fill),#444652 var(--fill)) center / 100% 4px no-repeat; }
 .ray-key {
   position:absolute; bottom:14px; left:14px; display:flex; gap:16px;
   padding:7px 12px; color:#e7edf7; pointer-events:none; font-size:11.5px;
@@ -1523,7 +1526,7 @@ button { cursor: pointer; }
 .fold__head > .mono-muted, .fold__head > .mono-val { margin-left: auto; font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chip-grid { display: flex; flex-wrap: wrap; gap: 5px; }
 .ray-num { width: 78px; text-align: right; }
-#ray-count { background: linear-gradient(90deg, #ae9bfc var(--fill), #444652 var(--fill)) center / 100% 4px no-repeat; }
+#ray-count { --slider-fill: #ae9bfc; background: linear-gradient(90deg, #ae9bfc var(--fill, 54%), #464854 var(--fill, 54%)) center / 100% 4px no-repeat; }
 .heat-switch { padding: 12px 14px; border-bottom: 1px solid var(--border); }
 .heat-transport { margin-top: 8px; flex-wrap: wrap; gap: 5px; }
 .heat-transport .btn-xs, .heat-transport .seg__btn { padding-inline: 6px; }
@@ -1699,7 +1702,40 @@ button { cursor: pointer; }
 .dims-group > summary::-webkit-details-marker { display: none; }
 .dims-group > summary::after { content: '▸'; color: var(--ink-3); font-size: 10px; margin-left: 4px; transition: transform .15s ease; }
 .dims-group[open] > summary::after { transform: rotate(90deg); }
-.dims-group > summary input { accent-color: var(--accent); width: 14px; height: 14px; margin: 0; }
+.dims-group > summary input[type="checkbox"],
+.chip-chk input[type="checkbox"],
+.motion-option input[type="checkbox"],
+.sec-chk input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  margin: 0;
+  border-radius: 3px;
+  background: #121318;
+  border: 1px solid #4c4f5e;
+  cursor: pointer;
+  display: inline-grid;
+  place-content: center;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.chip-chk input[type="checkbox"] { width: 12px; height: 12px; }
+.dims-group > summary input[type="checkbox"]:hover,
+.chip-chk input[type="checkbox"]:hover,
+.motion-option input[type="checkbox"]:hover,
+.sec-chk input[type="checkbox"]:hover { border-color: #7c8094; }
+.dims-group > summary input[type="checkbox"]:checked,
+.chip-chk input[type="checkbox"]:checked,
+.motion-option input[type="checkbox"]:checked,
+.sec-chk input[type="checkbox"]:checked {
+  background-color: var(--chk-accent, var(--accent));
+  border-color: var(--chk-accent, var(--accent));
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M2.3 6.2 4.8 8.7 9.7 3.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 10px 10px;
+}
 .dims-group .dims-count { font: 500 10px var(--font-mono); color: var(--ink-3); }
 .dims-group[open] > .dims-rows { padding-top: 2px; }
 .dims-group .dims-swatch { width: 10px; height: 3px; border-radius: 2px; margin-left: auto; }

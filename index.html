@@ -6,7 +6,7 @@
   <link rel="icon" href="assets/kinocam_visualizer.ico">
   <title>KinoCam — Hyperspectral 3D Instrument Console</title>
   <meta name="description" content="KinoCam dual-station VIS + NIR inline inspection 3D studio and optical lighting lab.">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=20261221b">
   <style>
     #head-panel{display:block;width:100%;height:100%;border:0;min-height:0;flex:1;background:#101116}
     #head-panel[hidden],.view-head #panel-optics,.view-head #panel-thermal,.view-head #menu-view,.view-head #btn-pause,.view-head .hires-toggle{display:none!important}
@@ -131,14 +131,13 @@
           <div class="tb-menu__pop tb-menu__pop--report" role="menu">
             <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/B01.pdf">B01 · design and test results</a>
             <a class="tb-menu__item" download href="./docs/B01.step">B01 · assembly STEP</a>
-            <div class="tb-menu__group">Legacy 12-LED reference only</div>
+            <div class="tb-menu__group">Legacy report</div>
             <button id="btn-report-pdf" type="button" class="tb-menu__item adv-only">Full report · PDF (dims, flux, heat, PC)</button>
             <button id="btn-report-xlsx" type="button" class="tb-menu__item adv-only">Full report · Excel</button>
             <div class="tb-menu__divider adv-only"></div>
-            <div class="tb-menu__group">Dimensions · rough envelope</div>
+            <div class="tb-menu__group">Dimensions</div>
             <button id="btn-dims-pdf" type="button" class="tb-menu__item">Dimensions · PDF</button>
             <button id="btn-dims-xlsx" type="button" class="tb-menu__item">Dimensions · Excel</button>
-            <p class="tb-menu__note">The legacy exports exclude the B01 study.</p>
             <p id="report-status" class="tb-menu__note"></p>
           </div>
         </details>
@@ -211,8 +210,8 @@
 
             <button class="rail-btn" type="button" data-drawer="dims" title="Dimensions for the enclosure design" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
-                <path d="M3 6v8M17 6v8M3 10h14"/>
-                <path d="M5.5 8L3 10l2.5 2M14.5 8L17 10l-2.5 2"/>
+                <rect x="3" y="5" width="14" height="10" rx="1"/>
+                <path d="M6 5v3M9 5v2M12 5v3M15 5v2"/>
               </svg>
               <span>Dims</span>
             </button>
@@ -282,9 +281,9 @@
                     </div>
                   </div>
                   <div class="ctrl__row frame-row">
-                    <span class="ctrl__label" title="Optional example mounting frame around cameras and LED heads">Suggested mounting frame</span>
+                    <span class="ctrl__label" title="Optional example mounting frame around cameras and LED heads">Mounting frame</span>
                     <label class="adv-toggle adv-toggle--compact">
-                      <input id="chk-frame" type="checkbox" checked aria-label="Suggested mounting frame">
+                      <input id="chk-frame" type="checkbox" checked aria-label="Mounting frame">
                       <span class="adv-toggle__track"></span>
                     </label>
                   </div>
@@ -299,7 +298,7 @@
                       <strong>Phase 1</strong>
                       <span class="mono-muted">Mid-Feb</span>
                     </span>
-                    <span class="phase-row__meta">VIS 365 nm + NIR 980 nm · 2 drivers</span>
+                    <span class="phase-row__meta">VIS 365 nm + NIR 980 nm</span>
                   </button>
 
                   <button id="roadmap-card-p2" class="phase-row" type="button" data-phase-select="2" aria-pressed="false">
@@ -307,7 +306,7 @@
                       <strong>Phase 2</strong>
                       <span class="mono-muted">TBD</span>
                     </span>
-                    <span class="phase-row__meta">+ T-Link sync · 4 pulsed UV (365–395 nm)</span>
+                    <span class="phase-row__meta">T-Link · 4 pulsed UV (365–395 nm)</span>
                   </button>
                 </div>
               </details>
@@ -316,17 +315,17 @@
                 <summary class="fold__head"><span>Illumination</span></summary>
                 <div class="fold__body">
                   <div class="kv-row">
-                    <span>LED drivers</span>
-                    <strong class="mono-val">1 per head · 2 total</strong>
+                    <span>Drivers</span>
+                    <strong class="mono-val">2 (1 / head)</strong>
                   </div>
                   <div class="kv-row">
                     <span>UV station</span><strong id="head-count" class="mono-val">2 × 6 LEDs</strong>
                   </div>
                   <div class="kv-row">
-                    <span>UV head at 25 °C</span><strong id="head-watts" class="mono-val">36 W · 50 W class</strong>
+                    <span>UV power</span><strong id="head-watts" class="mono-val">36.0 W</strong>
                   </div>
                   <div class="kv-row"><span>NIR station</span><strong id="nir-count" class="mono-val">2 × 6 LEDs</strong></div>
-                  <div class="kv-row"><span>NIR head estimate</span><strong id="nir-watts" class="mono-val">13 W · 50 W class</strong>
+                  <div class="kv-row"><span>NIR power</span><strong id="nir-watts" class="mono-val">13.0 W</strong>
                   </div>
                   <button id="btn-open-study" class="btn-outline btn-block" type="button">
                     Open Lighting Lab →
@@ -746,8 +745,8 @@
             </button>
             <button class="rail-btn adv-only" type="button" data-lab-drawer="dims" title="Illuminator dimensions" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
-                <path d="M3 6v8M17 6v8M3 10h14"/>
-                <path d="M5.5 8L3 10l2.5 2M14.5 8L17 10l-2.5 2"/>
+                <rect x="3" y="5" width="14" height="10" rx="1"/>
+                <path d="M6 5v3M9 5v2M12 5v3M15 5v2"/>
               </svg>
               <span>Dims</span>
             </button>
@@ -971,8 +970,8 @@
             </button>
             <button class="rail-btn adv-only" type="button" data-th-drawer="dims" title="Holder dimensions" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
-                <path d="M3 6v8M17 6v8M3 10h14"/>
-                <path d="M5.5 8L3 10l2.5 2M14.5 8L17 10l-2.5 2"/>
+                <rect x="3" y="5" width="14" height="10" rx="1"/>
+                <path d="M6 5v3M9 5v2M12 5v3M15 5v2"/>
               </svg>
               <span>Dims</span>
             </button>

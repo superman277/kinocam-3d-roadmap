@@ -19,6 +19,12 @@ const $ = id => document.getElementById(id);
 const clone = o => JSON.parse(JSON.stringify(o));
 const fmtClock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+function paintSlider(el) {
+  if (!el) return;
+  const mn = Number(el.min || 0), mx = Number(el.max || 100), v = Number(el.value);
+  const pct = mx > mn ? Math.max(0, Math.min(100, (100 * (v - mn)) / (mx - mn))) : 0;
+  el.style.setProperty('--fill', pct.toFixed(2) + '%');
+}
 // Best distances per optic at 35° with the filter on the LEDs (tools/presets.mjs, 1 M rays).
 const PRESETS=OPTICS;
 const BAND_AREA_CM2 = 5.0 * 0.4, BIN_CM2 = 0.05 * 0.025;
@@ -73,6 +79,7 @@ function fitCanvas(c, Hcss) {
 for (const btn of document.querySelectorAll('.win-tab')) btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 function switchTab(tab){
   if(tab==='thermal'&&exploded)toggleExplode();
+  if(state.tab!==tab && secState.active)scene.setSectionActive(false);
   state.tab=tab;clearTimeout(tThermal);dimensions.onTab(tab);
   for(const el of document.querySelectorAll('[data-view]'))el.classList.toggle('is-active',el.dataset.view==='closeup');
   for (const btn of document.querySelectorAll('.win-tab')) {
@@ -80,11 +87,14 @@ function switchTab(tab){
   }
   $('panel-optics').hidden = tab !== 'optics';
   $('panel-thermal').hidden = tab !== 'thermal';
-  scene.attach($(tab === 'optics' ? 'lab-viewport-stage' : 'thermal-viewport-stage'));
+  const stageEl = $(tab === 'optics' ? 'lab-viewport-stage' : 'thermal-viewport-stage');
+  scene.attach(stageEl);
+  if ($('section-panel') && $('section-panel').parentElement !== stageEl) stageEl.appendChild($('section-panel'));
   scene.preset('closeup');
   scene.setMode(tab === 'thermal' && scene.hasHeat() && !state.th.stale && !!state.th.steady ? 'thermal' : 'optics');
   if (tab === 'thermal') { if (state.th.stale || state.th.key !== designKey(state.d)) runThermal(); else paintThermal(true); }
   else {drawMap();if(state.lm)renderLabKpis()}
+  if ($('th-solve-row')) $('th-solve-row').hidden = !state.advanced && !$('th-solve-state').textContent;
 }
 function wireRail(attr, prefix, titleEl, titles) {
   for (const b of document.querySelectorAll(`[${attr}]`)) b.addEventListener('click', () => {
@@ -105,6 +115,59 @@ for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('cl
   scene.preset(b.dataset.view);
   for (const o of b.parentElement.querySelectorAll('[data-view]')) o.classList.toggle('is-active', o === b);
 });
+/* ---------------- SolidWorks-style Section View UI ---------------- */
+let secState = {active: false, picking: false, placed: false, depth: 0, flipped: false, showGizmo: true};
+function syncSectionUi(s) {
+  secState = s;
+  for (const b of document.querySelectorAll('[data-section-btn]')) {
+    b.classList.toggle('is-active', s.active);
+    b.setAttribute('aria-pressed', String(s.active));
+  }
+  const panel = $('section-panel');
+  if (!panel) return;
+  panel.hidden = !s.active;
+  const pickBtn = $('sec-pick');
+  if (pickBtn) pickBtn.classList.toggle('is-active', s.picking);
+  const hint = $('sec-hint');
+  if (hint) {
+    hint.hidden = s.placed && !s.picking;
+    hint.textContent = s.picking ? 'Click any 3D surface to set the cut plane' : '';
+  }
+  const controlsBox = $('sec-controls');
+  if (controlsBox) controlsBox.hidden = !s.placed;
+  if ($('sec-depth')) {
+    $('sec-depth').value = String(s.depth);
+    paintSlider($('sec-depth'));
+  }
+  if ($('sec-depth-num') && document.activeElement !== $('sec-depth-num')) {
+    $('sec-depth-num').value = s.depth.toFixed(1);
+  }
+  if ($('sec-flip')) $('sec-flip').classList.toggle('is-active', s.flipped);
+  if ($('sec-gizmo')) $('sec-gizmo').checked = s.showGizmo;
+}
+scene.onSectionChange(syncSectionUi);
+for (const b of document.querySelectorAll('[data-section-btn]')) {
+  b.addEventListener('click', () => {
+    if (exploded) toggleExplode();
+    scene.setSectionActive(!secState.active);
+  });
+}
+$('sec-pick')?.addEventListener('click', e => { e.stopPropagation(); scene.startSectionPick(); });
+$('sec-close')?.addEventListener('click', e => { e.stopPropagation(); scene.setSectionActive(false); });
+$('sec-flip')?.addEventListener('click', e => { e.stopPropagation(); scene.flipSection(); });
+$('sec-gizmo')?.addEventListener('change', e => scene.setSectionGizmoVisible(e.target.checked));
+$('sec-depth')?.addEventListener('input', e => scene.setSectionDepth(Number(e.target.value)));
+$('sec-depth-num')?.addEventListener('input', e => {
+  const v = Number(e.target.value);
+  if (Number.isFinite(v)) scene.setSectionDepth(v);
+});
+for (const b of document.querySelectorAll('[data-sec-axis]')) {
+  b.addEventListener('click', e => { e.stopPropagation(); scene.setSectionAxis(b.dataset.secAxis); });
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && secState.active) scene.setSectionActive(false);
+});
+paintSlider($('sec-depth'));
 makeFloatingWindow($('lab-map-window'), {id: 'rl-lab-map', onResize: () => drawMap()});
 makeFloatingWindow($('th-map-window'), {id: 'rl-th-map', onResize: () => paintThermal(true)});
 $('btn-map-win-min').addEventListener('click', () => $('lab-map-window').classList.toggle('is-min'));
@@ -150,9 +213,11 @@ $('ray-uniform').onchange=()=>drawRays();
 function setCount(v){
   state.nShow=Math.max(1,Math.min(8192,Math.round(v||128)));
   $('ray-count').value=Math.log2(state.nShow)*1000/13;
+  paintSlider($('ray-count'));
   $('ray-value').value=state.nShow;
   drawRays();
 }
+paintSlider($('ray-count'));
 $('ray-count').oninput=e=>setCount(2**(13*e.target.value/1000));
 $('ray-value').onchange=e=>setCount(+e.target.value);
 for(const b of document.querySelectorAll('[data-ray-count]'))b.onclick=()=>setCount(+b.dataset.rayCount);
@@ -177,9 +242,8 @@ function syncControls() {
     const active=b.dataset.head===d.led;
     b.classList.toggle('is-active',active);b.setAttribute('aria-pressed',String(active));
   }
-  for(const label of document.querySelectorAll('.driver-readout'))label.textContent='1 driver · '+input.toFixed(1)+' W per head · '+(input>50?'80 W class':'50 W class');
-  document.querySelector('.rl-title').textContent=nir?'B01 · NIR 980 · open seat':'B01 · UV 365 · ZWB2';
-  for(let el of document.querySelectorAll('.head-info'))el.textContent=nir?'Open filter seat · estimated 42% efficiency':'Nichia · ZWB2 50 × 12 × 2 mm';
+  for(const label of document.querySelectorAll('.driver-readout'))label.textContent=input.toFixed(1)+' W / head · 1 driver';
+  document.querySelector('.rl-title').textContent=nir?'B01 · NIR 980':'B01 · UV 365';
   flour.sync(!nir&&!exploded,null,state.advanced);
   $('ray-band').style.setProperty('--ray-color',nir?'#ff7850':'#9e7aff');
   document.querySelector('[data-plane="xu"]').style.display=nir?'none':'';
@@ -189,9 +253,9 @@ function syncControls() {
   $('rng-current').value=d.current;$('val-current').textContent=d.current.toFixed(2)+' A';
   $('th-height').value=$('rng-L').value=d.L*cosine;
   $('th-height-value').textContent=$('val-L').textContent=(d.L*cosine).toFixed(1)+' mm';
-  $('along-axis').textContent=d.L.toFixed(1)+' mm along the 35° axis';
   $('rng-h').value=d.hFlour;$('val-h').textContent=d.hFlour.toFixed(2)+' mm';
   $('cool-choice').value=$('sink-choice').value=d.sink;
+  for (const id of ['rng-current', 'rng-L', 'th-height', 'rng-h', 'blower-speed', 'hose-length', 'ray-count']) paintSlider($(id));
   if(window.parent!==window)parent.postMessage({kind:'barDesign',d:clone(d)},location.origin);
   $('th-ambient').value = d.ambient;
 }
@@ -207,7 +271,7 @@ function changed(kind) {
   for(let id of ['th-section','th-chart'])if($(id))$(id).getContext('2d').clearRect(0,0,$(id).width,$(id).height);
   setState('Waiting for current design',0);scene.setMode(state.tab==='thermal'?'building':'optics');
   if(kind!=='sink'){
-    $('loss-facts').textContent='';$('lab-map-window').style.opacity='.4';$('map-win-sub').textContent='Updating…';
+    $('loss-facts').textContent='';$('lab-map-window').style.opacity='.4';
     state.optId++;state.traceKey='';state.trace=null;state.lm=null;scene.setRays(null,d);opticsWorker?.terminate();
     $('lab-kpis').textContent='Updating beam…';
   }
@@ -270,11 +334,11 @@ function drawRays() {
   $('ray-key').hidden=!showRays;
   $('ray-band').textContent=(isNir()?'NIR':'UV')+(smooth?' · Ray density':' · Target');
   for(const el of $('ray-key').querySelectorAll('span:not(#ray-band)'))el.hidden=smooth||!showSpill;
-  $('ray-source').textContent=fixed(state.d)?'Pre-traced · 1 M rays':'Live trace';
   for(const el of document.querySelectorAll('[data-ray-count],#ray-count,#ray-value,#ray-uniform')){
     el.disabled=smooth||!showRays;
     el.classList.toggle('is-active',!el.disabled&&+el.dataset.rayCount===nShow);
   }
+  paintSlider($('ray-count'));
   if (!state.trace) return;
   scene.setRays(state.trace.paths,state.d,{show:showRays,spill:showSpill,maxRays:nShow,smooth,uniform:$('ray-uniform').checked});
 }
@@ -328,10 +392,11 @@ function renderSinkFacts(){
  $('duct-settings').hidden=!flow;
  $('blower-val').textContent=($('blower-speed').value=Math.round(100*d.fanSpeed))+'%';
  $('hose-val').textContent=($('hose-length').value=d.hoseLength)+' m';
- $('sink-facts').innerHTML='<span>Reference envelope</span><strong>80 × '+(s.uIn+s.uOut)+' × '+(5+s.finH)+' mm</strong><span>Machined body</span><strong>6063 Al</strong><p>'+(flow?'Seven enclosed passages. Two 18 mm ID hoses per bar lead to a remote clean inlet and an extraction blower. Test leaks before using powder.':d.sink==='eff'?'Approximation from a photograph. Interface and heat transfer need measurement.':'Natural convection in still air. Check the filter peak as well as the LED junction.')+'</p>';
+ paintSlider($('blower-speed'));paintSlider($('hose-length'));
+ $('sink-facts').innerHTML='<span>Envelope</span><strong>80 × '+(s.uIn+s.uOut)+' × '+(5+s.finH)+' mm</strong><span>Material</span><strong>6063 Al</strong>';
  const p=$('duct-facts');p.textContent='';
  if(flow){
-  p.innerHTML='<strong>One remote blower per bar</strong><canvas width="380" height="80"></canvas>Channel speed · 0 to '+(Math.max(...flow.mesh.field)*flow.v).toFixed(1)+' m/s<br>'+ (flow.q*60000).toFixed(1)+' L/min · '+flow.pressure.toFixed(0)+' Pa · Re '+flow.Re.toFixed(0)+'<br>Hoses '+flow.hose.toFixed(1)+' Pa · fins '+flow.fins.toFixed(1)+' Pa<br>Fully developed duct model. Estimated fan curve. Leak rate unverified.';
+  p.innerHTML='<strong>Blower per bar</strong><canvas width="380" height="80"></canvas>Channel · 0 to '+(Math.max(...flow.mesh.field)*flow.v).toFixed(1)+' m/s<br>'+ (flow.q*60000).toFixed(1)+' L/min · '+flow.pressure.toFixed(0)+' Pa · Re '+flow.Re.toFixed(0);
   let ctx=p.querySelector('canvas').getContext('2d'),{field,M,N}=flow.mesh,peak=Math.max(...field);
   for(let j=0;j<=M;j++)for(let i=0;i<=N;i++){let f=field[j*(N+1)+i]/peak;ctx.fillStyle='hsl('+(235-62*f)+' 78% '+(12+54*f)+'%)';ctx.fillRect(j*380/(M+1),i*80/(N+1),3,5)}
  }
@@ -386,7 +451,6 @@ function drawMap() {
   let mx = 0; for (let i = 0; i < head.length; i++) mx = Math.max(mx, head[i]);
   const Emax = mx * k;
   $('map-legend-max').textContent = Emax.toFixed(2) + ' W/cm²';
-  $('map-win-sub').textContent = `${state.d.bars === 2 ? '2 bars' : '1 bar'} · ${n.hot ? 'hot' : 'cold'} LEDs`;
   scene.setIrradiance(head, nx, ny, mx);
   const c = $('emap-canvas');
   const W0 = Math.max(160, Math.round(c.getBoundingClientRect().width || 300));
@@ -412,22 +476,72 @@ function drawProfiles(k) {
   const along = lm.prof.map(v => v * k / bandBins);                    // mean over the 4 mm band
   const across = lm.across.map(v => v * k / lenBins);                  // mean over the 50 mm length
   const half = (W - 12) / 2;
-  const plot = (x0, w, xs, ys, xmin, xmax, title, unit, mark) => {
+  const arrowHead = (x, y, dir, col) => {
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - dir * 5, y - 2.6);
+    ctx.lineTo(x - dir * 5, y + 2.6);
+    ctx.closePath();
+    ctx.fillStyle = col;
+    ctx.fill();
+  };
+  const plot = (x0, w, xs, ys, xmin, xmax, title, unit, mark, extentLabel) => {
     const pl = 30, pr = 4, pt = 16, pb = 16, ymax = Math.max(...ys) * 1.1 || 1;
     const sx = x => x0 + pl + (w - pl - pr) * (x - xmin) / (xmax - xmin), sy = y => pt + (H - pt - pb) * (1 - y / ymax);
     ctx.strokeStyle = 'rgba(255,255,255,.08)'; ctx.fillStyle = '#8b8f9c'; ctx.font = '9.5px "JetBrains Mono", monospace';
     for (let f = 0; f <= 1.001; f += 0.5) { const y = f * ymax / 1.1; ctx.beginPath(); ctx.moveTo(sx(xmin), sy(y)); ctx.lineTo(sx(xmax), sy(y)); ctx.stroke(); ctx.textAlign = 'right'; ctx.fillText(y.toFixed(1), x0 + pl - 3, sy(y) + 3); }
     ctx.textAlign = 'center';
     for (const xv of [xmin, 0, xmax]) ctx.fillText(String(xv), sx(xv), H - 4);
-    if (mark) { ctx.setLineDash([3, 3]); ctx.strokeStyle = 'rgba(125,211,252,.6)'; for (const m of mark) { ctx.beginPath(); ctx.moveTo(sx(m), pt); ctx.lineTo(sx(m), H - pb); ctx.stroke(); } ctx.setLineDash([]); }
+    if (mark) {
+      ctx.setLineDash([3, 3]); ctx.strokeStyle = 'rgba(125,211,252,.65)'; ctx.lineWidth = 1;
+      for (const m of mark) { ctx.beginPath(); ctx.moveTo(sx(m), pt); ctx.lineTo(sx(m), H - pb); ctx.stroke(); }
+      ctx.setLineDash([]);
+    }
     ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 1.5; ctx.beginPath();
     xs.forEach((x, i) => { const X = sx(x), Y = sy(ys[i]); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); ctx.stroke();
+    // Double-headed CAD dimension arrow showing exact X / Y target extent
+    if (mark && extentLabel) {
+      const mx0 = sx(mark[0]), mx1 = sx(mark[1]), spanPx = mx1 - mx0;
+      const ay = H - pb - 11;
+      const col = '#7dd3fc';
+      ctx.font = '600 9.5px "JetBrains Mono", monospace';
+      const tw = ctx.measureText(extentLabel).width + 8;
+      ctx.strokeStyle = col; ctx.lineWidth = 1.15;
+      if (spanPx >= tw + 16) {
+        // Inside double-headed arrow: <── 50 mm ──>
+        ctx.beginPath(); ctx.moveTo(mx0 + 2, ay); ctx.lineTo(mx1 - 2, ay); ctx.stroke();
+        arrowHead(mx0 + 1, ay, -1, col);
+        arrowHead(mx1 - 1, ay, 1, col);
+        const cx = (mx0 + mx1) / 2;
+        ctx.fillStyle = 'rgba(12,12,15,.92)';
+        ctx.fillRect(cx - tw / 2, ay - 6.5, tw, 13);
+        ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(extentLabel, cx, ay + 0.5);
+        ctx.textBaseline = 'alphabetic';
+      } else {
+        // Outside inward-pointing CAD arrows: ──>| 4 mm |<──
+        const wing = Math.min(18, Math.max(10, (mx0 - (x0 + pl)) - 3));
+        ctx.beginPath();
+        ctx.moveTo(mx0 - wing, ay); ctx.lineTo(mx0 - 1, ay);
+        ctx.moveTo(mx1 + wing, ay); ctx.lineTo(mx1 + 1, ay);
+        ctx.stroke();
+        arrowHead(mx0 - 1, ay, 1, col);
+        arrowHead(mx1 + 1, ay, -1, col);
+        const cx = (mx0 + mx1) / 2, ly = Math.max(pt + 8, ay - 11);
+        ctx.fillStyle = 'rgba(12,12,15,.92)';
+        ctx.fillRect(cx - tw / 2, ly - 6.5, tw, 13);
+        ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(extentLabel, cx, ly + 0.5);
+        ctx.textBaseline = 'alphabetic';
+      }
+    }
+    ctx.font = '9.5px "JetBrains Mono", monospace';
     ctx.textAlign = 'left'; ctx.fillStyle = '#c9ccd6'; ctx.fillText(title, x0 + pl, 10);
     ctx.textAlign = 'right'; ctx.fillStyle = '#8b8f9c'; ctx.fillText(unit, x0 + w - pr, 10);
   };
   const xs = Array.from({length: nx}, (_, i) => -xHalf + (i + .5) * xBin), ys = Array.from({length: ny}, (_, i) => -yHalf + (i + .5) * yBin);
-  plot(0, half, xs, along, -xHalf, xHalf, 'Along X, mm', 'W/cm²', [-25, 25]);
-  plot(half + 12, half, ys, across, -yHalf, yHalf, 'Across Y, mm', 'W/cm²', [-2, 2]);
+  plot(0, half, xs, along, -xHalf, xHalf, 'Along X, mm', 'W/cm²', [-25, 25], '50 mm');
+  plot(half + 12, half, ys, across, -yHalf, yHalf, 'Across Y, mm', 'W/cm²', [-2, 2], '4 mm');
 }
 
 /* ---------------- thermal ---------------- */
@@ -440,9 +554,9 @@ function runThermal(detailed=false) {
   const id = ++th.id, key = designKey(d), t0 = performance.now();
   const mesh=quick?1:th.mesh;
   $('btn-th-solve').disabled=!quick;
-  $('th-filter-label').textContent=quick?'Filter · section':'Filter max';
+  $('th-filter-label').textContent='Filter';
   scene.setMode('building');th.info=null;
-  $('th-clock').textContent='Steady state';
+  $('th-clock').textContent='Steady';
   $('th-kpis').textContent='Updating model…';
   for(let id of ['th-tj','th-steady','th-note','th-power-facts','th-filter'])$(id).textContent='–';
   for(let id of ['th-section','th-chart'])$(id).getContext('2d').clearRect(0,0,$(id).width,$(id).height);
@@ -492,7 +606,10 @@ function runThermal(detailed=false) {
   th.worker.postMessage({id, quick, design: d, h: mesh, trace: {filtMap: tr.filtMap, nfx: tr.nfx, nfu: tr.nfu, fx: tr.fx, fu: tr.fu, cfg: tr.cfg, loss: tr.loss, absorbed: tr.absorbed}});
 }
 function setState(text, p) {
-  $('th-solve-state').textContent = text; $('th-status').textContent = p < 1 ? text : '';
+  const active = p < 1 && Boolean(text);
+  $('th-solve-state').textContent = active ? text : '';
+  $('th-status').textContent = active ? text : '';
+  if ($('th-solve-row')) $('th-solve-row').hidden = !active && !state.advanced;
   $('th-progress').style.width = (100 * Math.max(0, Math.min(1, p))) + '%';
 }
 function cutX() { const info = state.th.info; return info ? (info.ledX[0] || 0) + info.h / 2 : 0; }
@@ -545,23 +662,24 @@ function paintThermal(force) {
   scene.colorHeat(field, lo, hi);
   timeEl.value = String(Math.round(useSteady ? 3600 : th.t)); timeEl.style.setProperty('--fill', (100 * (useSteady ? 3600 : th.t) / 3600) + '%');
   $('btn-th-steady').setAttribute('aria-pressed', String(useSteady));
-  $('th-clock').textContent = useSteady ? 'Steady state' : 't = ' + fmtClock(th.t) + (th.t > solved + 1 ? ' (solving)' : '');
+  $('th-clock').textContent = useSteady ? 'Steady' : 't = ' + fmtClock(th.t) + (th.t > solved + 1 ? ' (solving)' : '');
   const cls = v => v >= led.tjMax ? 'is-bad' : v >= 85 ? 'is-warn' : '';
   $('th-tj').textContent = tj.toFixed(1) + ' °C'; $('th-tj').className = cls(tj);
   $('th-filter').classList.toggle('is-warn',fmax>=85);
   $('th-filter').textContent = fmax != null ? fmax.toFixed(1) + ' °C' : '–';
-  $('th-steady').textContent = st ? st.tj.toFixed(1) + ' °C' : '…'; $('th-steady').className = st ? cls(st.tj) : '';
+  const sinkVal = useSteady ? st?.stats?.heatsink?.mean : st?.tj;
+  if ($('th-third-label')) $('th-third-label').textContent = useSteady ? 'Heatsink' : 'Steady Tj';
+  $('th-steady').textContent = sinkVal != null ? sinkVal.toFixed(1) + ' °C' : '…';
+  $('th-steady').className = !useSteady && st ? cls(st.tj) : '';
   const dec = th.scale === 'gradient' ? 1 : 0;
   $('th-bar-lo').textContent = lo.toFixed(dec) + ' °C'; $('th-bar-hi').textContent = (th.scale === 'absolute' ? '≥' : '') + hi.toFixed(dec) + ' °C';
-  $('th-map-sub').textContent = useSteady ? 'Steady state' : 't ' + fmtClock(th.t);
   drawSection(field, lo, hi, tj);
   drawChart(useSteady ? null : th.t);
   renderThKpis(useSteady, smp);
   if (st) {
     const bad = st.tj >= led.tjMax, warn = !bad && st.tj >= 85;
     $('th-note').className = 'heat-note' + (bad ? ' is-bad' : '');
-    $('th-note').textContent=bad?'Junction limit exceeded.':warn?'Above the 85 °C junction target.':
-      fmax>=85&&th.quick?'Glass above 85 °C. Check the local peak in Advanced.':'';
+    $('th-note').textContent=bad?'Junction limit exceeded.':warn?'Above 85 °C junction target.':'';
   }
 }
 function renderThKpis(useSteady, smp) {
@@ -579,10 +697,9 @@ function renderThKpis(useSteady, smp) {
     <div class="lab-kpi"><span class="lab-kpi__lbl">Heatsink</span><strong class="lab-kpi__val">${sink.toFixed(1)} °C</strong></div>
     <div class="lab-kpi"><span class="lab-kpi__lbl">Board</span><strong class="lab-kpi__val">${(h ? h.boardMax : st.stats.board.max).toFixed(1)} °C</strong></div>`;
   $('th-power-facts').innerHTML = `
-    <span>Electrical per bar</span><strong>${pEl.toFixed(1)} W</strong>
-    <span>${isNir()?'NIR':'UV'} emitted per bar (hot)</span><strong>${pOpt.toFixed(2)} W</strong>
-    <span>Heat per bar</span><strong>${(pEl - pOpt * (state.lm ? (state.trace.flour+state.trace.loss.escaped) : 0)).toFixed(1)} W</strong>
-    <p>Stray reflections are treated as heat in the enclosure. ${isNir()?'Assumed 1.55 V, 6 K/W and 42% efficiency at 25 °C.':'Filter transmission is estimated.'} Verify temperatures on a prototype.</p>`;
+    <span>Electrical / bar</span><strong>${pEl.toFixed(1)} W</strong>
+    <span>${isNir()?'NIR':'UV'} emitted / bar</span><strong>${pOpt.toFixed(2)} W</strong>
+    <span>Heat / bar</span><strong>${(pEl - pOpt * (state.lm ? (state.trace.flour+state.trace.loss.escaped) : 0)).toFixed(1)} W</strong>`;
 }
 /** Slice of a node field: 'uw' at x index i, 'xw' at u index j, 'xu' at w index k. */
 function slice(field, plane, idx) {
@@ -726,6 +843,7 @@ function show(tab,advanced){
   const leaving=state.advanced&&!advanced;
   state.advanced=!!advanced;
   document.body.classList.toggle('client',!advanced);
+  if ($('th-solve-row')) $('th-solve-row').hidden = !state.advanced && !$('th-solve-state').textContent;
   if(leaving){
     for(const d of Object.values(heads)){
       const {sink,hs,optic,nLed,gap}=d;
@@ -733,7 +851,7 @@ function show(tab,advanced){
       if(d!==state.d&&window!==parent)parent.postMessage({kind:'barDesign',d:clone(d)},location.origin);
     }
     $('sel-rays').value=state.nRays=1000000;
-    state.nShow=128;$('ray-value').value=128;$('ray-count').value=538;$('ray-uniform').checked=true;
+    state.nShow=128;$('ray-value').value=128;$('ray-count').value=538;paintSlider($('ray-count'));$('ray-uniform').checked=true;
     $('chk-spill').checked=state.showSpill=true;
     $('chk-ko').checked=false;scene.setKeepout(false);
     state.tab='sleep';changed();
@@ -744,9 +862,9 @@ function show(tab,advanced){
 }
 if(window!==parent){
  window.addEventListener('message',e=>{
-   if(e.origin!==location.origin||e.source!==parent||e.data?.kind!=='headMode')return;
-
-   show(e.data.tab,e.data.advanced);
+   if(e.origin!==location.origin||e.source!==parent)return;
+   if(e.data?.kind==='headMode')show(e.data.tab,e.data.advanced);
+   if(e.data?.kind==='rigState')scene.setRigState(e.data.rig);
  });
  parent.postMessage({kind:'barReady'},location.origin);
 }else show('optics',false);

@@ -457,11 +457,18 @@ const dom = {
    ========================================================================== */
 let headPanel;
 const headState=new Map();
+function paintRangeFill(el) {
+  if (!el) return;
+  const mn = Number(el.min || 0), mx = Number(el.max || 100), v = Number(el.value);
+  const pct = mx > mn ? Math.max(0, Math.min(100, (100 * (v - mn)) / (mx - mn))) : 0;
+  el.style.setProperty('--fill', pct.toFixed(2) + '%');
+}
+
 function changeHead(d){
  headState.set(d.led,d);appState.sceneView?.setBarDesign(d);
  const nir=d.led==='nir', prefix=nir?'nir':'head', w=2*d.nLed*d.current*(nir?1.55:3.35+.5*d.current);
  $(prefix+'-count').textContent='2 × '+d.nLed+' LEDs';
- $(prefix+'-watts').textContent=w.toFixed(1)+' W · '+(w>50?'80':'50')+' W class';
+ $(prefix+'-watts').textContent=w.toFixed(1)+' W';
 }
 function setAdvancedMode(enabled) {
   if (enabled && !appState.advancedMode && !headPanel?.isUnlocked()) {
@@ -723,6 +730,7 @@ const pcScreen = createPcScreen({
 $('chk-frame')?.addEventListener('change', e => {
   appState.sceneView?.setFrameVisible?.(e.target.checked);
   dimsCtrl?.refresh?.();
+  syncHeadPanelRig();
 });
 
 // Computer menu: required specification and live usage (refreshed while open).
@@ -1018,6 +1026,20 @@ function motionView(preset) {
 }
 
 
+function syncHeadPanelRig() {
+  if (!headPanel?.syncRig) return;
+  const m = sim.metrics;
+  headPanel.syncRig({
+    belt_width_mm: m.belt_width_mm,
+    height_mm: m.height_mm,
+    speed_mm_s: m.speed_mm_s,
+    phase: m.phase,
+    animated: sim.animated,
+    showFrame: Boolean($('chk-frame')?.checked),
+    flour_pv_mm: Number($('flour-sigma')?.value ?? 5),
+  });
+}
+
 function applyParams(patch, { syncControls = false } = {}) {
   const before = sim.metrics;
   const prevPhase = before.phase, oldSpeed = before.speed_mm_s;
@@ -1030,17 +1052,13 @@ function applyParams(patch, { syncControls = false } = {}) {
       metrics.height_mm !== before.height_mm || metrics.belt_width_mm !== before.belt_width_mm ||
       metrics.phase !== prevPhase) pcScreen.reset();
   // Looking at the line (belt or LED view, or zoomed in on it by hand), a speed
-  // change shows the new Δy: line view, ruler fitted to Δy. Looking at the PC
-  // screen or anywhere else, the view stays.
-  if (oldSpeed !== metrics.speed_mm_s && appState.activeTab === 'studio' && !appState.sceneView?.isBeltCutaway?.() && $('motion-auto').checked &&
-      (['belt', 'led'].includes(appState.cameraPreset) || appState.sceneView?.lineInView?.() || appState.sceneView?.opticsInView?.('uv'))) {
+  // change fits the ruler to the new Δy FIRST, then smoothly reframes the line view.
+  if (oldSpeed !== metrics.speed_mm_s && appState.activeTab === 'studio' && $('motion-auto').checked &&
+      (['belt', 'led'].includes(appState.cameraPreset) || appState.sceneView?.isBeltCutaway?.() ||
+       appState.sceneView?.lineInView?.() || appState.sceneView?.opticsInView?.('uv'))) {
+    const fitted = appState.sceneView?.fitRulerToDy?.();
+    if (fitted) ensureRulerOption(fitted);
     motionView('belt');
-    const fitted = appState.sceneView?.fitRulerToDy?.();
-    if (fitted) ensureRulerOption(fitted);
-  } else if (oldSpeed !== metrics.speed_mm_s && appState.activeTab === 'studio' &&
-      appState.cameraPreset === 'belt' && $('motion-auto').checked) {
-    const fitted = appState.sceneView?.fitRulerToDy?.();
-    if (fitted) ensureRulerOption(fitted);
   }
   if (syncControls) {
     syncControlsFromMetrics(metrics);
@@ -1051,6 +1069,7 @@ function applyParams(patch, { syncControls = false } = {}) {
   if (patch.belt_width_mm !== undefined) {
     ledOpticsCtrl?.onBeltWidthChange();
   }
+  syncHeadPanelRig();
   emitStateChange(metrics, prevPhase !== metrics.phase);
   return metrics;
 }
@@ -1060,6 +1079,7 @@ function syncControlsFromMetrics(m) {
   try {
     // Camera Height (200-400 mm <-> 20.0-40.0 cm)
     dom.slHeight.value = String(Math.round(m.height_mm));
+    paintRangeFill(dom.slHeight);
     dom.spHeight.value = (m.height_mm / 10).toFixed(1);
     updateHeightPresetHighlights(m.height_mm);
 
@@ -1076,6 +1096,11 @@ function syncControlsFromMetrics(m) {
     // Exposure log slider + spinbox
     dom.spExp.value = m.exp_ms < 10 ? m.exp_ms.toFixed(3) : m.exp_ms.toFixed(2);
     dom.slExp.value = String(toSlider(m.exp_ms, SLIDERS.exp_ms[0], SLIDERS.exp_ms[1]));
+    paintRangeFill(dom.slExp);
+    paintRangeFill($('flour-sigma'));
+    paintRangeFill(dom.rtSamples);
+    paintRangeFill(dom.rtBounces);
+    paintRangeFill(dom.rtTransBounces);
 
     if (dom.spFps) dom.spFps.value = String(m.requested_fps || 0);
     if ($('spectral-rows')) $('spectral-rows').value = String(m.spectral_rows);
@@ -2248,6 +2273,7 @@ function wireControls() {
 
   // Camera Height (20-40 cm <-> 200-400 mm)
   dom.slHeight.addEventListener('input', () => {
+    paintRangeFill(dom.slHeight);
     if (appState.syncingControls) return;
     const hMm = clamp(Number(dom.slHeight.value), 200, 400);
     appState.syncingControls = true;
@@ -2263,6 +2289,7 @@ function wireControls() {
     const hMm = clamp(rawCm * 10, 200, 400);
     appState.syncingControls = true;
     dom.slHeight.value = String(Math.round(hMm));
+    paintRangeFill(dom.slHeight);
     appState.syncingControls = false;
     applyParams({ height_mm: hMm });
   });
@@ -2327,13 +2354,16 @@ function wireControls() {
   $('motion-focus').addEventListener('click',()=>motionView('belt'));
   $('motion-reset').addEventListener('click',()=>motionView('isometric'));
   $('flour-sigma').addEventListener('input', e=>{
+    paintRangeFill(e.target);
     $('sigma-value').textContent=e.target.valueAsNumber.toFixed(1)+' mm';
     const v=appState.sceneView;
     (v?.setFlourPV || v?.setFlourSigma)?.call(v,e.target.valueAsNumber);
+    syncHeadPanelRig();
   });
 
   // Exposure Time (log slider 0.05-500 ms <-> spinbox)
   dom.slExp.addEventListener('input', () => {
+    paintRangeFill(dom.slExp);
     if (appState.syncingControls) return;
     const exp = Number(fromSlider(Number(dom.slExp.value), SLIDERS.exp_ms[0], SLIDERS.exp_ms[1]).toFixed(3));
     appState.syncingControls = true;
@@ -2349,6 +2379,7 @@ function wireControls() {
     const exp = clamp(raw, ...SLIDERS.exp_ms);
     appState.syncingControls = true;
     dom.slExp.value = String(toSlider(exp, SLIDERS.exp_ms[0], SLIDERS.exp_ms[1]));
+    paintRangeFill(dom.slExp);
     appState.syncingControls = false;
     applyParams({ exp_ms: exp });
   });
@@ -2387,6 +2418,7 @@ function wireControls() {
     }
     dom.btnPause.setAttribute('aria-pressed', String(!nextAnimated));
     if (dom.btnPauseLabel) dom.btnPauseLabel.textContent = nextAnimated ? 'Pause' : 'Play';
+    syncHeadPanelRig();
   });
 
   dom.btnReset3d.addEventListener('click', () => {
@@ -2399,12 +2431,12 @@ function wireControls() {
 
 
   // Cycles Path-Tracer Controls
-  dom.rtSamples.addEventListener('input', () => updateRtSamplesUI(dom.rtSamples.value));
+  dom.rtSamples.addEventListener('input', () => { paintRangeFill(dom.rtSamples); updateRtSamplesUI(dom.rtSamples.value); });
   for (const chip of dom.rtSampleChips) {
-    chip.addEventListener('click', () => updateRtSamplesUI(chip.dataset.rtSamples));
+    chip.addEventListener('click', () => { updateRtSamplesUI(chip.dataset.rtSamples); paintRangeFill(dom.rtSamples); });
   }
-  dom.rtBounces.addEventListener('input', () => { dom.rtBouncesVal.textContent = dom.rtBounces.value; });
-  dom.rtTransBounces.addEventListener('input', () => { dom.rtTransBouncesVal.textContent = dom.rtTransBounces.value; });
+  dom.rtBounces.addEventListener('input', () => { paintRangeFill(dom.rtBounces); dom.rtBouncesVal.textContent = dom.rtBounces.value; });
+  dom.rtTransBounces.addEventListener('input', () => { paintRangeFill(dom.rtTransBounces); dom.rtTransBouncesVal.textContent = dom.rtTransBounces.value; });
   for (const btn of dom.rtResBtns) {
     btn.addEventListener('click', () => setRtResolution(btn.dataset.rtRes));
   }
@@ -2524,6 +2556,7 @@ function init() {
   wireControls();
   wireTargets();
   syncControlsFromMetrics(sim.metrics);
+  syncHeadPanelRig();
   updatePhaseUI(sim.metrics.phase);
   updateReadouts(sim.metrics);
 

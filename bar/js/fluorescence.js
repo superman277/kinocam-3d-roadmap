@@ -107,7 +107,7 @@ export function fluorescence(fitCanvas) {
     $('fl-readout').textContent=E==null?'':nm(current)+' nm · '+(sample.clipped?
       'Zone clipped at 255 counts':sample.mean.toFixed(1)+' mean · '+sample.high.toFixed(1)+' max')+
       ' · '+bands[current][0].toFixed(1)+' ref.';
-    $('fl-note').textContent=E==null?'':E.toFixed(2)+' W/cm² · Ref. 1 Nichia · 1.2 A · 0 dB · '+(d===20?'≈':'')+d+' mm';
+    if($('fl-note'))$('fl-note').textContent='';
     $('fl-base').title='Filtered, 25.723 ms, nine-zone mean at 0 dB';
     $('fl-high').title='Highest of nine zone averages at each wavelength. Individual pixels may saturate earlier.';
     $('fl-mean').title='Predicted mean counts. Omitted where the brightest zone clips.';
