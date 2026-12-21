@@ -255,7 +255,20 @@ $('ray-count').oninput=e=>setCount(2**(13*e.target.value/1000));
 $('ray-value').onchange=e=>setCount(+e.target.value);
 for(const b of document.querySelectorAll('[data-ray-count]'))b.onclick=()=>setCount(+b.dataset.rayCount);
 $('sel-rays').addEventListener('change', e => { state.nRays = +e.target.value; state.traceKey = ''; changed(); });
-$('th-ambient').addEventListener('change', e => { state.d.ambient = Math.max(5, Math.min(50, +e.target.value || 25)); changed('sink'); });
+const updateAmbient = () => {
+  const v = Number($('th-ambient').value);
+  if (!Number.isFinite(v)) return;
+  const clamped = Math.max(5, Math.min(50, v));
+  if (clamped === state.d.ambient) return;
+  state.d.ambient = clamped;
+  changed('sink');
+};
+$('th-ambient').addEventListener('change', () => {
+  const clamped = Math.max(5, Math.min(50, Number($('th-ambient').value) || 25));
+  $('th-ambient').value = String(clamped);
+  if (clamped !== state.d.ambient) { state.d.ambient = clamped; changed('sink'); }
+});
+$('th-ambient').addEventListener('input', updateAmbient);
 $('seg-mesh').addEventListener('click', e => { const b = e.target.closest('[data-mesh]'); if (!b) return; state.th.mesh = +b.dataset.mesh; setSeg($('seg-mesh'), 'data-mesh', state.th.mesh);  });
 $('seg-plane').addEventListener('click', e => { const b = e.target.closest('[data-plane]'); if (!b) return; state.th.plane = b.dataset.plane; setSeg($('seg-plane'), 'data-plane', state.th.plane); paintThermal(true); });
 $('seg-scale').addEventListener('click', e => { const b = e.target.closest('[data-scale]'); if (!b) return; state.th.scale = b.dataset.scale; setSeg($('seg-scale'), 'data-scale', state.th.scale); paintThermal(true); });
@@ -1025,32 +1038,171 @@ function drawSection(field, lo, hi, tj) {
   ctx.strokeStyle = 'rgba(244,244,246,.8)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(W - 6 - sb, by); ctx.lineTo(W - 6, by); ctx.stroke();
   ctx.textAlign = 'right'; ctx.fillText('10 mm', W - 10 - sb, by); ctx.textBaseline = 'alphabetic';
 }
+let chartHoverT = null, chartDrag = false;
+{
+  const c = $('th-chart');
+  const tFromEvent = e => {
+    const r = c.getBoundingClientRect();
+    const padL = 30, padR = 36, span = Math.max(1, r.width - padL - padR);
+    return Math.max(0, Math.min(3600, Math.round(((e.clientX - r.left - padL) / span) * 3600)));
+  };
+  c.style.cursor = 'crosshair';
+  c.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !state.th.snaps.length) return;
+    chartDrag = true;
+    c.setPointerCapture(e.pointerId);
+    state.th.playing = false; $('btn-th-play').textContent = '▶ Play';
+    state.th.steadyView = false;
+    state.th.t = tFromEvent(e);
+    paintThermal(true);
+  });
+  c.addEventListener('pointermove', e => {
+    if (!state.th.snaps.length) return;
+    const t = tFromEvent(e);
+    if (chartDrag) {
+      state.th.steadyView = false;
+      state.th.t = t;
+      paintThermal(true);
+    } else {
+      chartHoverT = t;
+      drawChart(state.th.steadyView ? null : state.th.t);
+    }
+  });
+  c.addEventListener('pointerup', e => {
+    if (!chartDrag) return;
+    chartDrag = false;
+    try { c.releasePointerCapture(e.pointerId); } catch {}
+  });
+  c.addEventListener('pointerleave', () => {
+    if (chartHoverT !== null) {
+      chartHoverT = null;
+      drawChart(state.th.steadyView ? null : state.th.t);
+    }
+  });
+}
+
 function drawChart(t) {
   const th = state.th, s = th.snaps.filter(Boolean), c = $('th-chart');
   const {ctx, W, H} = fitCanvas(c, Math.max(76, c.parentElement.clientHeight || 120));
   const led = LEDS[state.d.led], lo = Math.floor(state.d.ambient / 10) * 10;
   const st = th.steady;
   const peak = Math.max(st ? Math.max(st.tj, st.stats.filter?.max ?? 0) : 60, ...s.map(q => Math.max(q.hist.tj, q.hist.filterMax ?? 0)), 60);
-  const top = Math.max(peak * 1.06, led.tjMax * 1.04);
-  const padL = 30, padR = 8, padT = 20, padB = 16;
-  const sx = x => padL + (W - padL - padR) * x / 3600, sy = y => padT + (H - padT - padB) * (1 - (y - lo) / (top - lo));
+  const top = Math.max(peak * 1.08, led.tjMax * 1.04);
+  const padL = 30, padR = 36, padT = 20, padB = 16;
+  const plotR = W - padR;
+  const sx = x => padL + (plotR - padL) * x / 3600, sy = y => padT + (H - padT - padB) * (1 - (y - lo) / (top - lo));
   ctx.font = '9.5px "JetBrains Mono", monospace'; ctx.fillStyle = '#8b8f9c'; ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = 1;
   const step = top - lo > 120 ? 40 : 20;
-  for (let v = Math.ceil(lo / step) * step; v <= top; v += step) { ctx.beginPath(); ctx.moveTo(padL, sy(v)); ctx.lineTo(W - padR, sy(v)); ctx.stroke(); ctx.textAlign = 'right'; ctx.fillText(v + '°', padL - 4, sy(v) + 3); }
+  for (let v = Math.ceil(lo / step) * step; v <= top; v += step) {
+    ctx.beginPath(); ctx.moveTo(padL, sy(v)); ctx.lineTo(plotR, sy(v)); ctx.stroke();
+    ctx.textAlign = 'right'; ctx.fillText(v + '°', padL - 4, sy(v) + 3);
+  }
   ctx.textAlign = 'center';
-  for (const mnt of [0, 15, 30, 45, 60]) ctx.fillText(mnt + (mnt ? '' : ' min'), Math.min(W - 14, Math.max(padL + 12, sx(mnt * 60))), H - 4);
+  for (const mnt of [0, 15, 30, 45, 60]) ctx.fillText(mnt + (mnt ? '' : ' min'), Math.min(plotR - 6, Math.max(padL + 12, sx(mnt * 60))), H - 4);
   for (const [lim, col] of [[led.tjMax, '#ef4444'], [85, '#f59e0b']]) {
-    ctx.setLineDash([4, 3]); ctx.strokeStyle = col; ctx.globalAlpha = .7; ctx.beginPath(); ctx.moveTo(padL, sy(lim)); ctx.lineTo(W - padR, sy(lim)); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+    ctx.setLineDash([4, 3]); ctx.strokeStyle = col; ctx.globalAlpha = .65;
+    ctx.beginPath(); ctx.moveTo(padL, sy(lim)); ctx.lineTo(plotR, sy(lim)); ctx.stroke();
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
   }
-  const line = (key, col, wdt) => {
-    ctx.strokeStyle = col; ctx.lineWidth = wdt; ctx.beginPath();
-    s.forEach((q, i) => { const v = q.hist[key]; if (v == null) return; const X = sx(q.t), Y = sy(v); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); ctx.stroke();
+
+  const cursorT = chartHoverT !== null ? chartHoverT : t;
+  const smpCursor = cursorT !== null && s.length ? sampleAt(Math.min(cursorT, s[s.length - 1].t)) : null;
+
+  const series = [
+    ['heatsinkMean', 'rgba(160,170,190,.85)', 1.25],
+    ['boardMax', '#f4f4f6', 1.3],
+    ...(isNir() ? [] : [['filterMax', '#b28cff', 1.6]]),
+    ['tj', '#ff7a45', 1.9],
+  ];
+  const drawSeries = (key, col, wdt) => {
+    if (cursorT !== null && s.length) {
+      // Dimmed full future curve (t -> 60 min)
+      ctx.save(); ctx.globalAlpha = 0.26; ctx.strokeStyle = col; ctx.lineWidth = wdt; ctx.beginPath();
+      s.forEach((q, i) => { const v = q.hist[key]; if (v == null) return; const X = sx(q.t), Y = sy(v); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
+      ctx.stroke(); ctx.restore();
+      // Vivid elapsed curve (0 -> cursorT)
+      ctx.strokeStyle = col; ctx.lineWidth = wdt + 0.35; ctx.beginPath();
+      let started = false;
+      for (const q of s) {
+        if (q.t > cursorT) break;
+        const v = q.hist[key]; if (v == null) continue;
+        const X = sx(q.t), Y = sy(v);
+        if (!started) { ctx.moveTo(X, Y); started = true; } else ctx.lineTo(X, Y);
+      }
+      if (smpCursor && smpCursor.hist[key] != null) {
+        const X = sx(smpCursor.t), Y = sy(smpCursor.hist[key]);
+        if (!started) ctx.moveTo(X, Y); else ctx.lineTo(X, Y);
+      }
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = col; ctx.lineWidth = wdt; ctx.beginPath();
+      s.forEach((q, i) => { const v = q.hist[key]; if (v == null) return; const X = sx(q.t), Y = sy(v); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
+      ctx.stroke();
+    }
   };
-  line('heatsinkMean', 'rgba(160,170,190,.8)', 1.2); line('boardMax', '#f4f4f6', 1.2); line('filterMax', '#b28cff', 1.5); line('tj', '#ff7a45', 1.8);
-  if (st) { ctx.setLineDash([2, 3]); ctx.strokeStyle = 'rgba(255,122,69,.55)'; ctx.beginPath(); ctx.moveTo(padL, sy(st.tj)); ctx.lineTo(W - padR, sy(st.tj)); ctx.stroke(); ctx.setLineDash([]); }
-  if (t !== null && s.length) {
-    ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(sx(t), padT); ctx.lineTo(sx(t), H - padB); ctx.stroke();
+  for (const [key, col, wdt] of series) drawSeries(key, col, wdt);
+
+  if (st) {
+    ctx.setLineDash([2, 3]); ctx.strokeStyle = 'rgba(255,122,69,.5)';
+    ctx.beginPath(); ctx.moveTo(padL, sy(st.tj)); ctx.lineTo(plotR, sy(st.tj)); ctx.stroke();
+    ctx.setLineDash([]);
   }
+
+  // Active time cursor line + glowing curve markers
+  if (cursorT !== null && smpCursor) {
+    const cx = sx(smpCursor.t);
+    ctx.strokeStyle = chartHoverT !== null ? 'rgba(125,211,252,.7)' : 'rgba(255,255,255,.68)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(cx, padT); ctx.lineTo(cx, H - padB); ctx.stroke();
+    for (const [key, col] of series) {
+      const v = smpCursor.hist[key]; if (v == null) continue;
+      const cy = sy(v);
+      ctx.fillStyle = '#0c0c0f'; ctx.beginPath(); ctx.arc(cx, cy, 4.1, 0, 2 * Math.PI); ctx.fill();
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(cx, cy, 2.7, 0, 2 * Math.PI); ctx.fill();
+    }
+    // Crisp time badge at cursor top
+    const tag = fmtClock(smpCursor.t);
+    ctx.font = '600 9px "JetBrains Mono", monospace';
+    const tw = ctx.measureText(tag).width + 8;
+    const bx = Math.max(padL, Math.min(plotR - tw, cx - tw / 2));
+    ctx.fillStyle = 'rgba(16,18,24,.92)';
+    ctx.fillRect(bx, padT - 1, tw, 13);
+    ctx.strokeStyle = chartHoverT !== null ? 'rgba(125,211,252,.6)' : 'rgba(255,255,255,.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx + 0.5, padT - 0.5, tw - 1, 12);
+    ctx.fillStyle = '#f4f4f6'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(tag, bx + tw / 2, padT + 5.5);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  // Collision-avoided right-edge live temperature readouts (for cursor time or steady state)
+  const endLabels = [];
+  for (const [key, col] of series) {
+    let val = null;
+    if (smpCursor && smpCursor.hist[key] != null) val = smpCursor.hist[key];
+    else if (st) {
+      val = key === 'tj' ? st.tj : key === 'filterMax' ? st.stats.filter?.max : key === 'boardMax' ? st.stats.board?.max : st.stats.heatsink?.mean;
+    }
+    if (val != null) endLabels.push({y: sy(val), val, col});
+  }
+  endLabels.sort((a, b) => a.y - b.y);
+  const minGap = 10.5;
+  for (let i = 1; i < endLabels.length; i++) {
+    if (endLabels[i].y - endLabels[i - 1].y < minGap) endLabels[i].y = endLabels[i - 1].y + minGap;
+  }
+  for (let i = endLabels.length - 1; i >= 0; i--) {
+    const maxY = H - padB - 2 - (endLabels.length - 1 - i) * minGap;
+    if (endLabels[i].y > maxY) endLabels[i].y = maxY;
+  }
+  ctx.font = '600 9.5px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  for (const lb of endLabels) {
+    ctx.fillStyle = lb.col;
+    ctx.fillText(lb.val.toFixed(0) + '°', plotR + 4, Math.max(padT + 4, lb.y));
+  }
+
+  // Top legend
+  ctx.font = '9.5px "JetBrains Mono", monospace';
   const items = [['Tj', '#ff7a45'], ...(isNir()?[]:[['ZWB2 max', '#b28cff']]), ['board', '#f4f4f6'], ['sink', 'rgba(160,170,190,.9)']];
   let lx = padL; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   for (const [label, col] of items) { ctx.strokeStyle = col; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(lx, 9.5); ctx.lineTo(lx + 9, 9.5); ctx.stroke(); ctx.fillStyle = col; ctx.fillText(label, lx + 12, 10); lx += 24 + ctx.measureText(label).width; }

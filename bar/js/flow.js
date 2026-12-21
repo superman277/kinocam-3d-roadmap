@@ -2,7 +2,9 @@
 // end outside the process. This duct model cannot establish zero dust entrainment.
 // Solve -laplacian(v) = 1 on a rectangular no-slip duct by the sine eigenbasis
 // of the five-point difference operator. Scale to a unit pressure gradient.
+const channelCache = new Map();
 export function channel(N=20){
+ if (channelCache.has(N)) return channelCache.get(N);
  const w=.0025,h=.020,M=8*N,dx=w/N, field=new Float64Array((N+1)*(M+1));
  for(let k=1;k<N;k+=2){
    const b=2/N/Math.tan(Math.PI*k/(2*N)),lambda=4*Math.sin(Math.PI*k/(2*N))**2,
@@ -13,7 +15,9 @@ export function channel(N=20){
    }
  }
  const mean=field.reduce((a,b)=>a+b,0)/(N*M);
- return {w,h,N,M,mean,field:field.map(v=>v/mean)}
+ const res = {w,h,N,M,mean,field:field.map(v=>v/mean)};
+ channelCache.set(N, res);
+ return res;
 }
 export function duct({speed=1,length=1,K=4,channels=7,N=20}={}){
  const mesh=channel(N),{mean,w,h}=mesh, mu=1.85e-5,rho=1.184,cp=1006,dh=2*h*w/(h+w),D=.018,A=Math.PI*D*D/4;
