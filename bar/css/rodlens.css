@@ -1,0 +1,47 @@
+/* Additions for the rod-lens app on top of the KinoCam console stylesheet. */
+.rl-title { font-size: 11px; letter-spacing: .02em; }
+.rl-ctrl { padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid var(--border); }
+.rl-ctrl .ctrl__row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rl-pad { padding: 10px 14px; }
+.rl-status { position: absolute; left: 12px; top: 12px; z-index: 14; font-size: 11px; background: rgba(14,14,17,.7); padding: 3px 7px; border-radius: 4px; pointer-events: none; }
+.rl-status:empty { display: none; }
+.rl-prof { width: 100%; height: 118px; display: block; margin-top: 6px; border: 1px solid var(--border); border-radius: 3px; background: #0c0c0f; }
+.rl-progress { height: 3px; margin: 0 14px 6px; background: var(--border); border-radius: 2px; overflow: hidden; }
+.rl-progress span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.th-section { width: 100%; display: block; border: 1px solid var(--border); border-radius: 3px; background: #0c0c0f; }
+.lab-band-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px 6px; }
+.seg--wide { display: flex; width: 100%; }
+.seg--wide .seg__btn { flex: 1 1 0; }
+#seg-plane .seg__btn { font-size: 10.5px; padding-left: 4px; padding-right: 4px; }
+.heat-facts .rl-h { grid-column: 1 / -1; margin-top: 6px; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); }
+.lab-map-window .map-win__body, .th-map-window .map-win__body { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; overflow: auto; }
+#btn-preset { margin: 10px 14px 0; width: calc(100% - 28px); }
+.study-bar-row .study-bar-sub { font-size: 10px; color: var(--ink-3); font-family: var(--font-mono); }
+
+body.embedded #embedded-top, body.client .expert, body.client [data-lab-drawer="layout"],body.client [data-lab-drawer="rays"] {display:none!important}
+body.embedded .console-shell {grid-template-rows:minmax(0,1fr);height:100dvh;}
+.console-shell .win-panel[hidden]{display:none!important}
+.console-shell .win-panel:not([hidden]){display:flex;flex:1;min-height:0}
+.console-shell .win-panel .studio-layout {flex:1;min-height:0;width:100%}
+.fixed-id {font:11px var(--font-mono);color:var(--ink-2);border-bottom:1px solid var(--border)}
+.fixed-id b{color:#c0abfa}
+#duct-facts,#along-axis,#sink-facts p,#dims-facts p,.heat-facts p{white-space:normal;color:var(--ink-2);font-size:11px;line-height:1.55;grid-column:1/-1}
+#duct-facts canvas{display:block;width:100%;height:64px;margin:6px 0}
+#duct-facts:empty{display:none}
+#drive-w {color:var(--ink)}
+#th-solve-state{font-size:10px;overflow-wrap:anywhere}
+body.embedded .lab-map-window, body.embedded .th-map-window {max-height:calc(100% - 65px)}
+#val-L,#val-h,#th-height-value{font:11px var(--font-mono)}
+#th-height-value {float:right}
+#lab-drawer-layout label, #th-drawer-run label {font-size:11px}
+#lab-drawer-optics .expert.ctrl{border:0;padding:4px 0}
+#th-status:empty{display:none}
+@media(max-width:840px){.float-pill{font-size:10px;padding:4px}.lab-map-window,.th-map-window{max-width:90%}}
+
+#th-kpis,#lab-kpis{font-size:11px;color:var(--ink-2);min-height:26px;padding:8px 14px;gap:6px}
+#th-note{line-height:1.35;white-space:normal}
+#th-kpis strong,#lab-kpis strong{color:var(--ink)}
+
+.fixed-id .seg{width:100%;margin-bottom:6px}.head-info,.driver-readout{font:11px/1.5 "Segoe UI",sans-serif;color:#c5c6cf}.driver-readout{color:#f3f4f8;font-weight:600}.fixed-id .seg__btn{flex:1}
+
+#duct-settings[hidden]{display:none!important}.fixed-id .head-info {font-size:11.5px;line-height:1.35;margin-bottom:3px}

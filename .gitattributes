@@ -1,0 +1,4 @@
+# Preserve PDF byte offsets and exact CAD exports on Windows checkouts.
+*.pdf binary
+*.step binary
+*.glb binary

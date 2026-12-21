@@ -8,7 +8,7 @@
  *  - config/verification_items.json (AI-4 / AI-6): Phase 1 vs. Phase 2 verification matrix
  */
 
-import { createRodLab } from './rod_lab.js';
+import {createHeadPanel} from './head_panel.js';
 import {
   ConveyorSimulation,
   DEFAULTS, LINE_PX, CROP_FPS,
@@ -455,15 +455,23 @@ const dom = {
 /* ==========================================================================
    SIMPLE VS. ADVANCED MODE & LEICA ICON RAIL DRAWER
    ========================================================================== */
-let rodLab;
+let headPanel;
+const headState=new Map();
+function changeHead(d){
+ headState.set(d.led,d);appState.sceneView?.setBarDesign(d);
+ const nir=d.led==='nir', prefix=nir?'nir':'head', w=2*d.nLed*d.current*(nir?1.55:3.35+.5*d.current);
+ $(prefix+'-count').textContent='2 × '+d.nLed+' LEDs';
+ $(prefix+'-watts').textContent=w.toFixed(1)+' W · '+(w>50?'80':'50')+' W class';
+}
 function setAdvancedMode(enabled) {
-  if (enabled && !appState.advancedMode && !rodLab?.isUnlocked()) {
+  if (enabled && !appState.advancedMode && !headPanel?.isUnlocked()) {
     if (dom.chkAdvancedMode) dom.chkAdvancedMode.checked = false;
-    rodLab?.request();
+    headPanel?.request();
     return;
   }
-  if (!enabled) rodLab?.lock();
+  if (!enabled) headPanel?.lock();
   appState.advancedMode = Boolean(enabled);
+  headPanel?.post();
   document.documentElement.dataset.mode = appState.advancedMode ? 'advanced' : 'simple';
   if (dom.chkAdvancedMode) dom.chkAdvancedMode.checked = appState.advancedMode;
   appState.sceneView?.setSimpleHud?.(!appState.advancedMode);
@@ -496,7 +504,7 @@ function setDrawerCollapsed(collapsed) {
 function openDrawer(name) {
   if (!dom.drawerPanes[name]) return;
   if (name === 'render' && !appState.advancedMode) {
-    rodLab?.request(() => openDrawer('render'));
+    headPanel?.request(() => openDrawer('render'));
     return;
   }
   appState.activeDrawer = name;
@@ -557,7 +565,7 @@ function mountViewportInto(targetStage) {
 
 function switchTab(tabName) {
   const prevTab = appState.activeTab;
-  const rodVisible = rodLab?.syncTab(tabName);
+  const useHead=headPanel?.syncTab(tabName);
   appState.activeTab = tabName;
   const isStudio = tabName === 'studio';
   const isMatrix = tabName === 'matrix';
@@ -586,10 +594,8 @@ function switchTab(tabName) {
   if (prevTab === 'optics' && !isOptics) ledOpticsCtrl?.onLeaveLab?.();
   if (prevTab === 'thermal' && !isThermal) thermalCtrl?.onLeave?.();
   dimsCtrl?.onTab?.(tabName);
-  if (rodVisible) {
-    if (prevTab === 'thermal' && isThermal) thermalCtrl?.onLeave?.();
-    return;
-  }
+  if(useHead){appState.sceneView?.stop?.();return}
+  if(isStudio)appState.sceneView?.start?.();
   if (isStudio) {
     mountViewportInto(dom.viewportStage);
     appState.sceneView?.setLightingMode?.('simple');
@@ -943,7 +949,7 @@ async function exportDims(kind) {
     const caption = {both: 'Front view: both stations (cameras, objectives, LED heads, holders).', one: 'VIS station head: camera, objective, LED head and holder.',
       head: 'LED head and holder (current design).'};
     const snapshots = shots.map(s => ({url: s.url, caption: caption[s.name] || '', maxH: 215}));
-    const notes = ['Rough estimates for the enclosure layout, rounded up to 5 mm. The industrial PC and the T-Light drivers are not included.',
+    const notes = ['Rough estimates for the enclosure layout, rounded up to 5 mm. The industrial PC and the LED drivers are not included.',
       'Optics: every camera-safe design of the Lighting Lab. Holders: integrated cross-cut, large, pins, extrusion, skived, water-cooled, and the drawn comb, each with every cooling option.'];
     const {pdf, xlsx} = buildDimsReport({rows, snapshots, notes, heightMm: (view.getState?.() || sim.metrics).height_mm});
     const day = new Date().toISOString().slice(0, 10);
@@ -1287,6 +1293,7 @@ async function mountScene3D() {
 
 function attachSceneView(view) {
   appState.sceneView = view;
+  for(const cfg of headState.values())view.setBarDesign(cfg);
   stopFallbackLoop();
   dom.viewportFallback.hidden = true;
   view.setParams?.(sim.metrics);
@@ -1605,7 +1612,7 @@ async function applyLedPreset(presetId) {
    COLLAPSIBLE RAY TRACING MENU (OFF BY DEFAULT) & BLENDER CYCLES API
    ========================================================================== */
 function setRayTracingDrawerOpen(open) {
-  if (open && !appState.advancedMode) return rodLab?.request(() => setRayTracingDrawerOpen(true));
+  if (open && !appState.advancedMode) return headPanel?.request(() => setRayTracingDrawerOpen(true));
   appState.rtOpen = Boolean(open);
   if (appState.rtOpen) {
     if (appState.activeTab !== 'studio') switchTab('studio');
@@ -2202,7 +2209,6 @@ function wireControls() {
   for (const btn of dom.camPresetMenuBtns) {
     btn.addEventListener('click', () => {
       const p = btn.dataset.camPreset;
-      if (rodLab?.camera(p)) { dom.menuView.open = false; return; }
       if(appState.activeTab==='matrix' || (p==='belt' && appState.activeTab==='optics'))switchTab('studio');
       appState.sceneView?.setPreset?.(p);
       setActiveCamPresetMenu(p);
@@ -2384,7 +2390,7 @@ function wireControls() {
   });
 
   dom.btnReset3d.addEventListener('click', () => {
-    if (rodLab?.camera('isometric')) { dom.menuView.open = false; return; }
+    if(['optics','thermal'].includes(appState.activeTab))switchTab('studio');
     appState.sceneView?.resetView?.();
     setActiveCamPresetMenu('isometric');
     if (dom.menuView) dom.menuView.open = false;
@@ -2514,8 +2520,7 @@ function init() {
     dom.cmbRuler.appendChild(opt);
   }
 
-  rodLab = createRodLab({ switchTab, setAdvancedMode, current: () => appState.activeTab,
-    belt: () => sim.metrics.belt_width_mm ?? 50 });
+  headPanel=createHeadPanel({setAdvancedMode,changed:changeHead});
   wireControls();
   wireTargets();
   syncControlsFromMetrics(sim.metrics);

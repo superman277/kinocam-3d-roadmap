@@ -7,7 +7,14 @@
   <title>KinoCam — Hyperspectral 3D Instrument Console</title>
   <meta name="description" content="KinoCam dual-station VIS + NIR inline inspection 3D studio and optical lighting lab.">
   <link rel="stylesheet" href="css/style.css">
-  <link rel="stylesheet" href="css/rod.css">
+  <style>
+    #head-panel{display:block;width:100%;height:100%;border:0;min-height:0;flex:1;background:#101116}
+    #head-panel[hidden],.view-head #panel-optics,.view-head #panel-thermal,.view-head #menu-view,.view-head #btn-pause,.view-head .hires-toggle{display:none!important}
+    #access-pin {background:#17191f;color:#eee;border:1px solid #444;border-radius:8px;max-width:330px;margin:auto;padding:16px}
+    #access-pin::backdrop{background:#070709b0} #access-pin .fold__body{padding:10px}
+    #access-code{font-size:19px;text-align:center;letter-spacing:.35em}
+    #access-pin-error{color:#ff876c}
+  </style>
   <script type="importmap">
 {
   "imports": {
@@ -89,7 +96,7 @@
             <button type="button" class="tb-menu__item is-active" data-cam-preset="isometric">Isometric Overview</button>
             <button type="button" class="tb-menu__item" data-cam-preset="front">Front Optics</button>
             <button type="button" class="tb-menu__item" data-cam-preset="camera">KinoCam Detail</button>
-            <button type="button" class="tb-menu__item" data-cam-preset="power">T-Light &amp; Sync</button>
+            <button type="button" class="tb-menu__item" data-cam-preset="power">Drivers &amp; Sync</button>
             <button type="button" class="tb-menu__item adv-only" data-cam-preset="belt">Belt Δy Cutaway</button>
             <button type="button" class="tb-menu__item" data-cam-preset="led">Illuminator Close-Up</button>
             <button type="button" class="tb-menu__item" data-cam-preset="top">Top Plan</button>
@@ -103,12 +110,6 @@
           </div>
         </details>
 
-        <button type="button" id="rod-section" class="tb-btn adv-only" aria-pressed="false" title="Move a section plane through the LED assembly" aria-label="Section plane">
-          <svg class="tb-icon" viewBox="0 0 18 18"><path d="M3 3h12v12H3zM1 12l13-6 3 1-13 6z"/></svg><span>Section</span>
-        </button>
-        <button type="button" id="rod-assembly" class="tb-btn adv-only" aria-pressed="false" title="Explode the source and assemble it step by step" aria-label="Exploded assembly">
-          <svg class="tb-icon" viewBox="0 0 18 18"><path d="M1 5l8-4 8 4-8 4zM1 9l8 4 8-4M1 13l8 4 8-4"/></svg><span>Explode</span>
-        </button>
         <details id="menu-pc" class="tb-menu adv-only">
           <summary class="tb-btn" title="Industrial PC specification and live load">
             <span>Computer</span>
@@ -129,14 +130,16 @@
             </svg>
           </summary>
           <div class="tb-menu__pop tb-menu__pop--report" role="menu">
-            <div class="tb-menu__group adv-only">Full engineering export</div>
+            <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/B01.pdf">B01 · design and test results</a>
+            <a class="tb-menu__item" download href="./docs/B01.step">B01 · assembly STEP</a>
+            <div class="tb-menu__group">Legacy 12-LED reference only</div>
             <button id="btn-report-pdf" type="button" class="tb-menu__item adv-only">Full report · PDF (dims, flux, heat, PC)</button>
             <button id="btn-report-xlsx" type="button" class="tb-menu__item adv-only">Full report · Excel</button>
             <div class="tb-menu__divider adv-only"></div>
             <div class="tb-menu__group">Dimensions · rough envelope</div>
             <button id="btn-dims-pdf" type="button" class="tb-menu__item">Dimensions · PDF</button>
             <button id="btn-dims-xlsx" type="button" class="tb-menu__item">Dimensions · Excel</button>
-            <p class="tb-menu__note">Design estimates only.</p>
+            <p class="tb-menu__note">The legacy exports exclude the B01 study.</p>
             <p id="report-status" class="tb-menu__note"></p>
           </div>
         </details>
@@ -150,14 +153,6 @@
           <span class="adv-toggle__label">Advanced</span>
         </label>
 
-        <button type="button" id="rod-rays" class="tb-btn rod-trigger" aria-pressed="false" title="Live ray tracing · Nichia Ø8 mm · Advanced">
-          <svg class="tb-icon" viewBox="0 0 18 18"><path d="M1 3l15 6-15 6M1 9h15M7 2v14"/></svg>
-          <span>Live rays</span>
-        </button>
-        <button type="button" id="rod-heat" class="tb-btn rod-trigger" aria-pressed="false" title="Live thermal propagation · Advanced">
-          <svg class="tb-icon" viewBox="0 0 18 18"><path d="M3 16c5-6-4-7 1-14m5 14c5-6-4-7 1-14m4 14c5-6-4-7 1-14"/></svg>
-          <span>Heat flow</span>
-        </button>
 
         <!-- Minimal status indicator dot (Cycles bridge health in tooltip) -->
         <span id="backend-status-badge" class="status-led" title="Checking local Cycles bridge…">
@@ -305,7 +300,7 @@
                       <strong>Phase 1</strong>
                       <span class="mono-muted">Mid-Feb</span>
                     </span>
-                    <span class="phase-row__meta">VIS 365 nm + NIR 980 nm · 4× T-Light</span>
+                    <span class="phase-row__meta">VIS 365 nm + NIR 980 nm · 2 drivers</span>
                   </button>
 
                   <button id="roadmap-card-p2" class="phase-row" type="button" data-phase-select="2" aria-pressed="false">
@@ -323,13 +318,16 @@
                 <div class="fold__body">
                   <div class="kv-row">
                     <span>LED drivers</span>
-                    <strong class="mono-val">4 T-Lights · 2 × 20 W max each</strong>
+                    <strong class="mono-val">1 per head · 2 total</strong>
                   </div>
                   <div class="kv-row">
-                    <span>LED bars</span><strong class="mono-val">4 × 12 LEDs</strong>
+                    <span>UV station</span><strong id="head-count" class="mono-val">2 × 6 LEDs</strong>
                   </div>
                   <div class="kv-row">
-                    <span>Nominal drive</span><strong class="mono-val">36 W per bar (1 T-Light, 2 × 18 W)</strong>
+                    <span>UV head at 25 °C</span><strong id="head-watts" class="mono-val">36 W · 50 W class</strong>
+                  </div>
+                  <div class="kv-row"><span>NIR station</span><strong id="nir-count" class="mono-val">2 × 6 LEDs</strong></div>
+                  <div class="kv-row"><span>NIR head estimate</span><strong id="nir-watts" class="mono-val">13 W · 50 W class</strong>
                   </div>
                   <button id="btn-open-study" class="btn-outline btn-block" type="button">
                     Open Ray-Traced Lighting Lab →
@@ -797,8 +795,6 @@
               <details class="fold" open>
                 <summary class="fold__head"><span>Optical design</span><span class="mono-muted" id="lab-rank-title">UV output</span></summary>
                 <div class="fold__body">
-                  <button type="button" class="btn-outline rod-link" data-rod="optics" title="New 4–8 LED study with its own power and filter">Ø8 silica rod · Live trace ↗</button>
-                  <small class="rod-reference">Reference optics below use the original head. The Ø8 study traces two adjustable Nichia bars separately.</small>
                   <div id="study-compare-bars" class="bar-list" role="listbox" aria-label="Optical design"></div>
                 </div>
               </details>
@@ -1006,7 +1002,6 @@
                 </div>
                 <span id="th-solve-state" class="mono-muted">–</span>
               </div>
-              <button type="button" class="btn-outline rod-link" data-rod="thermal">Nichia · Passive bar heat flow ↗</button>
                 <section class="uv-source" id="th-source" aria-label="UV emitter">
                 <label for="th-led-choice">UV LED</label>
                 <select class="sel sel--sm" id="th-led-choice" disabled></select>
@@ -1034,8 +1029,8 @@
                 <summary class="fold__head"><span>Power per head</span><span id="th-power-val" class="mono-val">72 W</span></summary>
                 <div class="fold__body">
                   <input id="th-power" class="slider" type="range" min="0" max="80" step="1" value="72" aria-label="Electrical power per LED head">
-                  <div class="scale-row"><span>0 W</span><span>2 T-Lights per head</span><span>80 W</span></div>
-                  <div class="kv-row" title="One T-Light per 12-LED bar; each T-Light has 2 channels of 18 W nominal, 20 W maximum"><span>Per bar (1 T-Light, 2 channels)</span><strong id="th-driver-val" class="mono-val">36 W · 2 × 18 W</strong></div>
+                  <div class="scale-row"><span>0 W</span><span>One driver per head</span><span>80 W</span></div>
+                  <div class="kv-row" title="Two bars per driver"><span>Per bar</span><strong id="th-driver-val" class="mono-val">36 W · 2 × 18 W</strong></div>
                   <div class="kv-row adv-only"><span>Electrical per LED</span><strong id="th-led-w" class="mono-val">3.00 W</strong></div>
                   <div class="kv-row adv-only"><span>Heat into the head</span><strong id="th-heat-val" class="mono-val">–</strong></div>
                   <div class="kv-row adv-only"><span>Emitted light now</span><strong id="th-uv-flux" class="mono-val">–</strong></div>
@@ -1211,13 +1206,13 @@
     </main>
   </div>
 
-  <dialog id="rod-pin" aria-labelledby="rod-pin-heading">
-    <form id="rod-pin-form">
-      <div class="drawer-head"><h2 id="rod-pin-heading">Advanced mode</h2><button type="button" id="rod-close-pin" class="icon-btn" aria-label="Cancel">×</button></div>
+  <dialog id="access-pin" aria-labelledby="access-pin-heading">
+    <form id="access-pin-form">
+      <div class="drawer-head"><h2 id="access-pin-heading">Advanced mode</h2><button type="button" id="access-close-pin" class="icon-btn" aria-label="Cancel">×</button></div>
       <div class="fold__body">
-        <label for="rod-code">Enter the six-digit PIN to unlock engineering controls.</label>
-        <input id="rod-code" class="txt-input" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required autocomplete="off" autofocus>
-        <span id="rod-pin-error" role="alert"></span>
+        <label for="access-code">Enter the six-digit PIN to unlock engineering controls.</label>
+        <input id="access-code" class="txt-input" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required autocomplete="off" autofocus>
+        <span id="access-pin-error" role="alert"></span>
         <button class="btn-primary">Unlock</button>
         <small>Presentation lock only. Switch Advanced off to lock again.</small>
       </div>
