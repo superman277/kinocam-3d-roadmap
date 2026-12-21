@@ -16,6 +16,14 @@ Lighting Lab and Thermal share the same model. Choose UV 365 or NIR 980 to work 
 
 Use Explode bar to inspect the filter keeper and the independent fasteners. The UV station retains its ZWB2 in all four optical options. On NIR the filter and both pads are omitted. Bare means no front optic. The 35° axes converge on the nominal belt line. Raising the paired bars also moves them apart. Changing flour height alone leaves the hardware fixed. These optical adjustments do not change the separate camera height.
 
+## Inspect the assembly
+
+In Thermal, choose Split. Drag Layer spacing from 0 to 18 mm to separate the active bar along the board normal. Hover over a part for its name. Heat on/off switches between the current field and the CAD finishes. The rendered field samples nearby cells of the same material in assembled coordinates. LED packages use the junction estimate. Unsolved hardware retains its finish. The right window always shows the assembled thermal solution. Close-Up, Full Head or Dims return to the normal view.
+
+Rail mount shows the two bars at the nominal 34 mm aim. The adapter clamps to the fixed 18 × 16 mm gantry rail and attaches to the cable ends of the spreaders. Other aim settings require a different yoke. The common rear seal and moulded cable entry complement the UV window pads. The NIR front stays open. Prototype checks for retention, dust ingress and glass containment are outstanding. See the [installation drawing](docs/B01.pdf#page=8).
+
+The [rod drawing](docs/B01.pdf#page=9) calls for a plain Ø8 × 61 mm UV-grade fused silica rod with a polished circumference. [Knight Optical](https://www.knightoptical.com/custom/custom-lenses/rod-and-cone-lenses/) offers custom UV rods. [Optitechno](https://optitechno.com/products/rod-lenses/) lists diameters from 2 to 100 mm and lengths from 3 to 500 mm. Request drawings, tolerances and transmission for this size before ordering.
+
 ## Lighting and heat controls
 
 The standard view loads one of 40 saved ray traces at fixed mounting positions. Each has one million simulated rays, a separate 8,192-ray display sample, and the irradiance and filter absorption maps. The Rays drawer starts with the original track-density display. Smoothing affects the display only. Dims draws measurements on the model and exports the table. These values follow the selected parts.

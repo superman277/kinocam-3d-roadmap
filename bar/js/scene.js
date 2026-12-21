@@ -5,7 +5,8 @@
  * SolidWorks-style surface-pick Section View with interactive 3D depth drag.
  * three.x = X along the line, three.y = Z height above the belt, three.z = Y across the belt (mm).
  */
-import {getBar, disposeBar} from './bar.js';
+import {getBar, disposeBar} from './bar.js?v=mount1';
+import {inspection} from './split.js';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -135,6 +136,29 @@ export function createScene(host) {
   fill.position.set(-80, 70, 160);
   scene.add(fill);
 
+  const inspector=inspection(scene);
+  let splitView='',splitGap=8,heatOn=true;
+  const lut = new Float32Array(256 * 3);
+  for (let i = 0; i < 256; i++) lut.set(turbo(i / 255), i * 3);
+  function inspect(kind,gap,show){
+    const changed=kind!==splitView,refit=changed||gap!==splitGap;
+    dirty=true;
+    splitView=kind;heatOn=show;splitGap=gap;
+    if(changed){
+      inspector.build(assemble,design,kind);
+      setMode(mode);
+      manual=false;
+      if(!kind){resize();preset('closeup');return}
+    }
+    if(!kind)return;
+    inspector.spacing(gap,show);
+    inspector.paint(mode==='thermal'?heatState:null,lut);
+    if(refit){manual=false;fitHead(changed)}
+  }
+
+  const adapter = new THREE.Group();
+  adapter.rotation.x = -Math.PI/2;
+  scene.add(adapter);
   const cad = new THREE.Group();
   const rays = new THREE.Group();
   const heat = new THREE.Group();
@@ -241,6 +265,7 @@ export function createScene(host) {
     for (const o of rigRefs.spans) o.scale.x = w / 40;
     for (const [o, x] of rigRefs.rails) o.position.x = x + o.userData.rail * (w - 40) * 0.001 / 2;
     for (const o of rigRefs.rollers) o.rotation.x = -beltTravelMm / 23;
+    adapter.visible = !splitView && !exploded && Boolean(rigState.showFrame);
     for (const o of rigRefs.frameNodes) o.visible = Boolean(rigState.showFrame);
   }
 
@@ -302,7 +327,7 @@ export function createScene(host) {
     rigGroup.position.set(0, d.hFlour || 0, isNir ? 160 : 0);
     irr.position.set(0, isNir ? 0.160 : 0, 0);
     irrStation.value = isNir ? 160 : 0;
-    rigGroup.visible = !exploded;
+    rigGroup.visible = !exploded && !splitView;
   }
 
   /* ---------------- SolidWorks-Style Surface-Pick Section View ---------------- */
@@ -775,7 +800,7 @@ export function createScene(host) {
     dirty = true;
     showSink = on;
     cad.traverse(o => { if (o.userData.rear) o.visible = on; });
-    ductGhost.visible = mode === 'thermal' && design?.sink === 'duct' && on;
+    ductGhost.visible = !splitView && mode === 'thermal' && design?.sink === 'duct' && on;
     rebuildStencilCaps();
     applySectionClipping();
   }
@@ -857,7 +882,7 @@ export function createScene(host) {
     shroudMat.dispose();
     hoseGhostMat.dispose();
     edgeMat.dispose();
-    ductGhost.visible = mode === 'thermal' && showSink;
+    ductGhost.visible = !splitView && mode === 'thermal' && showSink;
   }
 
   function buildCad(d) {
@@ -867,6 +892,12 @@ export function createScene(host) {
     clear(ko);
     syncRigPosition(d);
     if (!assemble) return;
+    if(splitView){
+      inspector.build(assemble,d,splitView);
+      inspector.spacing(splitGap,heatOn);fitHead();
+    }
+    for (const child of [...adapter.children]) disposeBar(child);
+    if(Math.abs(d.L-34)<.001 && Math.abs(d.hFlour)<.001)adapter.add(assemble(d,0,true));
     for (const k of (exploded ? ['A'] : ['A', 'B'])) {
       const part = assemble(d, exploded ? 1 : 0);
       // Clone materials per cad build so clipping planes never leak across instances
@@ -1001,15 +1032,15 @@ export function createScene(host) {
       mesh.matrix.copy(barMatrix(d, bar, mx));
       heat.add(mesh);
     }
-    if (heatState.T) colorHeat(heatState.T, heatState.lo, heatState.hi);
+    if (heatState.T) colorHeat(heatState.T, heatState.lo, heatState.hi, heatState.tj);
     applySectionClipping();
   }
-  function colorHeat(T, lo, hi) {
+  function colorHeat(T, lo, hi, tj) {
     dirty = true;
     if (!heatState) return;
     heatState.T = T; heatState.lo = lo; heatState.hi = hi;
-    const lut = new Float32Array(256 * 3);
-    for (let i = 0; i < 256; i++) lut.set(turbo(i / 255), i * 3);
+    heatState.tj=tj;
+    if(splitView)inspector.paint(mode==='thermal'?heatState:null,lut);
     for (const geo of new Set(heatState.geos)) {
       const node = geo.userData.node, col = geo.attributes.color.array;
       for (let f = 0; f < node.length; f++) {
@@ -1028,12 +1059,15 @@ export function createScene(host) {
   function setMode(m) {
     dirty = true;
     mode = m;
-    heat.visible = m === 'thermal';
-    ductGhost.visible = m === 'thermal' && design?.sink === 'duct' && showSink;
-    cad.visible = m !== 'thermal';
-    rays.visible = m === 'optics' && !exploded;
+    heat.visible = !splitView && m === 'thermal';
+    rigGroup.visible = !splitView && !exploded;
+    adapter.visible = rigGroup.visible && Boolean(rigState.showFrame);
+    if(splitView)inspector.paint(m==='thermal'?heatState:null,lut);
+    ductGhost.visible = !splitView && m === 'thermal' && design?.sink === 'duct' && showSink;
+    cad.visible = !splitView && m !== 'thermal';
+    rays.visible = !splitView && m === 'optics' && !exploded;
     setMap(showMap);
-    ko.visible = m === 'optics' && koOn;
+    ko.visible = !splitView && m === 'optics' && koOn;
     applySectionClipping();
   }
   let koOn = false;
@@ -1047,10 +1081,11 @@ export function createScene(host) {
     if (renderer.domElement.parentElement !== newHost) newHost.prepend(renderer.domElement);
     resize();
   }
-  function fitHead() {
+  function fitHead(reset=false) {
     const h = renderer.domElement.parentElement;
     if (!h?.clientWidth || !h?.clientHeight) return;
     const w = h.clientWidth, ht = h.clientHeight;
+    if(splitView){inspector.fit(camera,controls,w,ht,reset);return}
     const space = w > 742 ? Math.min(rightDockPx, w * 0.42) : 0;
     const isDuct = design?.sink === 'duct';
     const radius = lastPreset === 'overview'
@@ -1077,6 +1112,7 @@ export function createScene(host) {
       camera.setViewOffset(w, ht, shift, 0, w, ht);
     }
     camera.updateProjectionMatrix();
+    if(splitView&&!manual)fitHead();
     if (h.clientWidth && h.clientHeight && !document.hidden) {
       renderer.render(scene, camera);
       dirty = false;
@@ -1095,13 +1131,15 @@ export function createScene(host) {
   controls.addEventListener('start', () => { manual = true; });
   observer.observe(host);
   observer.observe(document.getElementById('thermal-viewport-stage'));
-  controls.addEventListener('change', () => { dirty = true; });
+  controls.addEventListener('change', () => { dirty = true;inspector.hideTip(); });
+  renderer.domElement.addEventListener('pointermove',e=>{if(splitView)inspector.identify(e,camera)});
+  renderer.domElement.addEventListener('pointerleave',inspector.hideTip);
   renderer.domElement.addEventListener('webglcontextrestored', () => { dirty = true; });
 
   let lastFrameMs = 0;
   function loop(now) {
     if (window.frameElement?.hidden !== true && document.body.clientWidth && !document.hidden) {
-      if (rigState.animated && !exploded && rigState.speed_mm_s > 0 && lastFrameMs) {
+      if (rigState.animated && !splitView && !exploded && rigState.speed_mm_s > 0 && lastFrameMs) {
         const dt = Math.min(0.05, (now - lastFrameMs) / 1000);
         beltTravelMm = (beltTravelMm + rigState.speed_mm_s * dt) % 560;
         belt.update(rigState.belt_width_mm || 40, beltTravelMm, rigState.flour_pv_mm ?? 5);
@@ -1123,6 +1161,7 @@ export function createScene(host) {
   requestAnimationFrame(loop);
 
   return {
+    inspect,inspecting:()=>!!splitView,
     explode(on) {
       exploded = on;
       if (on && sec.active) setSectionActive(false);

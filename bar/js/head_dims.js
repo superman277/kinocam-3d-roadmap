@@ -25,6 +25,7 @@ function groups(d,tab){
       measure('Filter seat length','Seat',point(-25,6,.6),point(25,6,.6),across,5),
       ...(ch==='UV'?[{name:'Filter width',value:d.filterW,noDraw:true},
          measure('Filter thickness','Glass',point(0,6,.6),point(0,6,2.6),across,8)]:[]),
+      ...(d.optic==='rod8'?[{name:'Rod diameter',value:8,noDraw:true},{name:'Rod length',value:61,noDraw:true}]:[]),
       ...(lens.half?[measure('Insert depth','Insert',point(0,0,lens.w0),point(0,0,lens.w1),across,-10)]:[])
     ]},
     {id:'board',name:'LED board & spreader',view:[.6,.7,1],color:'#ffc573',dims:[
@@ -65,7 +66,8 @@ export function headDimensions(scene,design){
   const controller=createDimsController({getSceneView:()=>view,groupsForTab:tab=>groups(design(),tab)});
   function draw(){
     const host=renderer.domElement.parentElement;
-    if(!dims.length||!host.clientWidth)return;
+    canvas.hidden=!dims.length||scene.inspecting();
+    if(canvas.hidden||!host.clientWidth)return;
     if(canvas.parentElement!==host){host.append(canvas);prev=''}
     const width=host.clientWidth,height=host.clientHeight;
     const key=[width,height,...camera.matrixWorld.elements,...camera.projectionMatrix.elements].join(',');

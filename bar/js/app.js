@@ -6,12 +6,12 @@
 import {preset} from './presets.js';
 import {smoothField} from '../../js/shaders.js';
 import {fluorescence} from './fluorescence.js';
-import {headDimensions} from './head_dims.js';
+import {headDimensions} from './head_dims.js?v=mount1';
 import {SINKS} from './lens_config.js';
 import {duct} from './flow.js';
 import {DEFAULT_DESIGN,NIR_DESIGN, LEDS, OPTICS, traceConfig, checkClearances, lensLayout, ledPoint, toWorld,
   SLOT_HALF, WALL_IN, WALL_OUT, BOARD_T} from './lens_config.js';
-import {createScene} from './scene.js';
+import {createScene} from './scene.js?v=mount1';
 import {makeFloatingWindow} from './floating_windows.js';
 import {turbo, turboCss, heatGradient, inferno, infernoGradient} from './colormaps.js';
 
@@ -80,6 +80,7 @@ for (const btn of document.querySelectorAll('.win-tab')) btn.addEventListener('c
 function switchTab(tab){
   if(tab==='thermal'&&exploded)toggleExplode();
   if(state.tab!==tab && secState.active)scene.setSectionActive(false);
+  if(scene.inspecting())showSplit('');
   state.tab=tab;clearTimeout(tThermal);dimensions.onTab(tab);
   for(const el of document.querySelectorAll('[data-view]'))el.classList.toggle('is-active',el.dataset.view==='closeup');
   for (const btn of document.querySelectorAll('.win-tab')) {
@@ -94,6 +95,7 @@ function switchTab(tab){
   scene.setMode(tab === 'thermal' && scene.hasHeat() && !state.th.stale && !!state.th.steady ? 'thermal' : 'optics');
   if (tab === 'thermal') { if (state.th.stale || state.th.key !== designKey(state.d)) runThermal(); else paintThermal(true); }
   else {drawMap();if(state.lm)renderLabKpis()}
+  if(tab==='thermal'&&!$('th-drawer-split').hidden)showSplit(splitChoice);
   syncRightWindows();
 }
 function syncRightWindows() {
@@ -119,16 +121,21 @@ function wireRail(attr, prefix, titleEl, titles) {
     for (const o of document.querySelectorAll(`[${attr}]`)) { const on = o === b; o.classList.toggle('is-active', on); o.setAttribute('aria-pressed', String(on)); }
     for (const p of document.querySelectorAll(`.drawer-pane[id^="${prefix}"]`)) { const on = p.id === prefix + name; p.hidden = !on; p.classList.toggle('is-active', on); }
     $(titleEl).textContent = titles[name] || name;
+    if(attr==='data-th-drawer'){
+      if(name==='split')showSplit(splitChoice);
+      if(name==='dims'&&scene.inspecting())showSplit('');
+    }
     if (prefix === 'th-drawer-' && name === 'sink') requestAnimationFrame(() => renderSinkFacts());
   });
 }
 wireRail('data-lab-drawer', 'lab-drawer-', 'lab-drawer-title', {optics: 'Optics', layout: 'Layout', rays: 'Rays', dims: 'Dimensions'});
-wireRail('data-th-drawer', 'th-drawer-', 'th-drawer-title', {run: 'Heat', sink: 'Heatsink', solver: 'Solver', dims: 'Dimensions'});
+wireRail('data-th-drawer', 'th-drawer-', 'th-drawer-title', {run: 'Heat', sink: 'Heatsink', split:'Split', solver: 'Solver', dims: 'Dimensions'});
 $('btn-lab-rail-collapse').addEventListener('click', () => { $('lab-layout').classList.toggle('is-collapsed'); setTimeout(() => scene.resize(), 50); });
 $('btn-th-rail-collapse').addEventListener('click', () => { $('thermal-layout').classList.toggle('is-collapsed'); setTimeout(() => scene.resize(), 50); });
 for(const key of ['lab','th'])$('btn-'+key+'-drawer-close').onclick=()=>$('btn-'+key+'-rail-collapse').click();
 for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => {
   if(exploded)toggleExplode();
+  if(scene.inspecting())showSplit('');
   scene.preset(b.dataset.view);
   for (const o of b.parentElement.querySelectorAll('[data-view]')) o.classList.toggle('is-active', o === b);
 });
@@ -167,6 +174,7 @@ scene.onSectionChange(syncSectionUi);
 for (const b of document.querySelectorAll('[data-section-btn]')) {
   b.addEventListener('click', () => {
     if (exploded) toggleExplode();
+    if(scene.inspecting())showSplit('');
     scene.toggleSectionButton();
   });
 }
@@ -272,9 +280,35 @@ $('th-ambient').addEventListener('input', updateAmbient);
 $('seg-mesh').addEventListener('click', e => { const b = e.target.closest('[data-mesh]'); if (!b) return; state.th.mesh = +b.dataset.mesh; setSeg($('seg-mesh'), 'data-mesh', state.th.mesh);  });
 $('seg-plane').addEventListener('click', e => { const b = e.target.closest('[data-plane]'); if (!b) return; state.th.plane = b.dataset.plane; setSeg($('seg-plane'), 'data-plane', state.th.plane); paintThermal(true); });
 $('seg-scale').addEventListener('click', e => { const b = e.target.closest('[data-scale]'); if (!b) return; state.th.scale = b.dataset.scale; setSeg($('seg-scale'), 'data-scale', state.th.scale); paintThermal(true); });
-$('chk-cut').addEventListener('change', e => { if (state.th.info) scene.setCut(e.target.checked, cutX()); });
+$('chk-cut').addEventListener('change', e => { if(scene.inspecting())showSplit(''); if (state.th.info) scene.setCut(e.target.checked, cutX()); });
 $('btn-th-solve').onclick=()=>{if(state.advanced&&state.tab==='thermal')runThermal(true)};
 
+let splitChoice='bar';
+function showSplit(kind){
+  const gap=+$('split-gap').value,heat=$('split-heat').getAttribute('aria-pressed')==='true';
+  if(kind&&secState.active)scene.setSectionActive(false);
+  if(kind)splitChoice=kind;
+  scene.inspect(kind,gap,heat);
+  $('split-gap-row').hidden=kind==='mount';
+  $('split-value').textContent=gap+' mm';
+  $('split-gap').style.setProperty('--fill',100*gap/+$('split-gap').max+'%');
+  $('split-heat').textContent=heat?'Heat on':'Heat off';
+  $('split-heat').classList.toggle('is-active',heat);
+  $('split-key').hidden=!heat;
+  $('split-mount').hidden=kind!=='mount';
+  for(const b of document.querySelectorAll('[data-inspect]')){
+    b.classList.toggle('is-active',b.dataset.inspect===kind);
+    b.setAttribute('aria-pressed',String(b.dataset.inspect===kind));
+  }
+  for(const b of $('thermal-viewport-stage').querySelectorAll('[data-view]'))b.classList.toggle('is-active',!kind&&b.dataset.view==='closeup');
+}
+for(const button of document.querySelectorAll('[data-inspect]'))button.onclick=()=>showSplit(button.dataset.inspect);
+$('split-gap').oninput=()=>showSplit('bar');
+$('split-heat').onclick=e=>{
+  const b=e.currentTarget;
+  b.setAttribute('aria-pressed',String(b.getAttribute('aria-pressed')!=='true'));
+  showSplit(splitChoice);
+};
 function applyPreset(k){state.d.gap=OPTICS[k].gap}
 
 function syncControls() {
@@ -290,6 +324,10 @@ function syncControls() {
   }
   for(const label of document.querySelectorAll('.driver-readout'))label.textContent=input.toFixed(1)+' W / head · 1 driver';
   document.querySelector('.rl-title').textContent=nir?'B01 · NIR 980':'B01 · UV 365';
+  $('split-seal').textContent=nir?'Open NIR seat · no dust barrier':'ZWB2 between two pads · seal untested';
+  $('split-components').textContent=(nir?'980 nm':'365 nm')+'  ·  '+d.nLed+' LEDs  ·  '+OPTICS[d.optic].short;
+  $('split-rod').hidden=d.optic!=='rod8';
+  $('mount-note').textContent='Nominal mount · 34 mm aim'+(Math.abs(d.L-34)>.001?' · adjusted aim needs a new yoke':'');
   flour.sync(!nir&&!exploded,null,state.advanced);
   $('ray-band').style.setProperty('--ray-color',nir?'#ff7850':'#9e7aff');
   document.querySelector('[data-plane="xu"]').style.display=nir?'none':'';
@@ -884,7 +922,7 @@ function paintThermal(force) {
     lo = Infinity; hi = -Infinity; for (let n = 0; n < field.length; n++) { lo = Math.min(lo, field[n]); hi = Math.max(hi, field[n]); }
     if (hi - lo < 1) hi = lo + 1;
   }
-  scene.colorHeat(field, lo, hi);
+  scene.colorHeat(field, lo, hi, tj);
   timeEl.value = String(Math.round(useSteady ? 3600 : th.t)); timeEl.style.setProperty('--fill', (100 * (useSteady ? 3600 : th.t) / 3600) + '%');
   $('btn-th-steady').setAttribute('aria-pressed', String(useSteady));
   $('th-clock').textContent = useSteady ? 'Steady' : 't = ' + fmtClock(th.t) + (th.t > solved + 1 ? ' (solving)' : '');

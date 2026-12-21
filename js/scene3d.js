@@ -15,7 +15,7 @@
  * Options: dimensions, dimensionsURL, modelBase, onFallback, onFrame, params,
  * simulation, preset, maxPixelRatio, adaptiveResolution, autoStart.
  */
-import {getBar,disposeBar} from '../bar/js/bar.js';
+import {getBar,disposeBar} from '../bar/js/bar.js?v=mount1';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -157,6 +157,7 @@ function proxy(index,d) {
       box(lift,'Slide',[-B,y,top-130],[g.slide_width_mm,g.slide_width_mm,260],shell);
     }
     box(lift,'Z_Slide',[-B,S/2,top],[g.beam_depth_mm,S+2*out+g.post_width_mm,g.beam_height_mm],shell);
+    box(base,'Rail',[-B,S/2,20],[18,S+2*out,16],metal);
     LIGHTS.forEach((key,i)=>{
       const suffix=i?'NIR':'VIS', accent=accents[i];
       const station=group(lift,'Station'+(i+1)+'_'+suffix,0,S*i);
@@ -182,7 +183,7 @@ function proxy(index,d) {
         for(let j=0;j<15;j++)box(row,'Heatsink',[(j-7)*4,0,18],[1.2,7,30],metal);
       }
       tube(bar,'Cooling_Port_'+key,[-30,14,20],4,9,cyan,'x');
-      box(mount,'Hanger',[-(B+30)/2,0,20],[B-26,12,10],metal);
+      // The station adapter comes from the same STEP export as the bar.
     });
   } else if (index===1) {
     const frame=group(root,'Conveyor_Assembly'), rails=group(frame,'Conveyor_Frame');
@@ -1258,6 +1259,7 @@ export async function createScene3D(element,options={}) {
     barPairs.forEach((pair,i)=>{
       if(!pair)return;
       if(pair.parent!==rig.mounts[i])rig.mounts[i].add(pair);
+      pair.position.z=-rig.mounts[i].position.z; // Remove the original bar's mounting shim.
       installed[i].visible=false;
       if(ports[i])ports[i].visible=false;
       if(!i)pair.traverse(o=>{if(o.material?.name==='die'){o.material.emissive.set(s.active_uv_color);o.material.emissiveIntensity=s.phase===1?1.5:s.exposure_open?2.45:.06}});
@@ -1361,6 +1363,7 @@ export async function createScene3D(element,options={}) {
   const b01Mode = true;
   for(const bar of original) if(bar) bar.visible = false;
   rig.setGlbHeatsinkHidden(true);
+  let frameOn=options.showFrame ?? true;
   const barPairs=[null,null],barVersion=[0,0],barConfigs=[
     {L:34,nLed:6,sink:'passive',optic:'rod8',led:'nichia'},
     {L:34,nLed:6,sink:'passive',optic:'rod8',led:'nir'},
@@ -1382,11 +1385,20 @@ export async function createScene3D(element,options={}) {
         pair.add(part);
       }
       const sa=sign*35*Math.PI/180;
-      const points=[[-44,d.L*Math.sin(sa),d.L*Math.cos(sa)],[-49,d.L*Math.sin(sa),d.L*Math.cos(sa)],[-52,sign*14,18.5],[-45,sign*14,18.5]].map(p=>new T.Vector3(...p).multiplyScalar(mm));
+      const y=(d.L+.58)*Math.sin(sa),z=(d.L+.58)*Math.cos(sa);
+      const points=[[-44,y,z],[-54,y,z],[-71,y,z-4],[-84,sign*30,14],[-100,sign*36,9]].map(p=>new T.Vector3(...p).multiplyScalar(mm));
       const cord=new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points),26,.0019,12,false),new T.MeshStandardMaterial({color:0x202830}));
       cord.userData.ownGeometry=true;pair.add(cord);
     }
+    // The machined yoke locates the nominal pair only. A changed aim needs a new hole pattern.
+    if(Math.abs(d.L-34)<.001){
+      const adapter=assemble(d,0,true);
+      adapter.name='FixedRailMount';adapter.scale.setScalar(mm);adapter.visible=frameOn;
+      pair.add(adapter);
+    }
+    if(hangers[idx])hangers[idx].visible=false;
     if(barPairs[idx])disposeBar(barPairs[idx]);
+    pair.position.z=-rig.mounts[idx].position.z;
     barPairs[idx]=pair;rig.mounts[idx].add(pair);
     if(installed[idx])installed[idx].visible=false;
     if(ports[idx])ports[idx].visible=false;
@@ -1400,7 +1412,6 @@ export async function createScene3D(element,options={}) {
 
   // Suggested mounting frame (posts, rails, Z slide, camera arms and plates,
   // LED hangers). Keep the same user setting across all three views.
-  let frameOn=options.showFrame ?? true;
   let gantryBase=scene.getObjectByName('Gantry_Base'), zSlide=scene.getObjectByName('Z_Slide');
   function syncFloorShadow() {
     floor.userData.updateState?.({
@@ -1414,7 +1425,11 @@ export async function createScene3D(element,options={}) {
     if(gantryBase) for(const c of gantryBase.children) if(c.isMesh) c.visible=frameOn;
     if(zSlide) zSlide.visible=frameOn;
     for(const o of supports) o.visible=frameOn;
-    for(let i=0;i<2;i++) if(hangers[i]) hangers[i].visible=frameOn && !(cutaway && i===0);
+    for(let i=0;i<2;i++) {
+      if(hangers[i])hangers[i].visible=frameOn && !barPairs[i] && !(cutaway && i===0);
+      const mount=barPairs[i]?.getObjectByName('FixedRailMount');
+      if(mount)mount.visible=frameOn;
+    }
     syncFloorShadow();
     renderer.shadowMap.needsUpdate=true;
     dirty=true;
@@ -1438,7 +1453,7 @@ export async function createScene3D(element,options={}) {
     for(let i=0;i<2;i++){
       const hidden=cutaway && i===0;
       rig.mounts[i].visible=!hidden;
-      if(hangers[i])hangers[i].visible=frameOn && !hidden;
+      if(hangers[i])hangers[i].visible=frameOn && !barPairs[i] && !hidden;
       paths[i].root.visible=!lab && !thermal;
       for(const name of ['IlluminationFanA','IlluminationFanB','Aperture_f4','CollectionFan'])
         paths[i].root.getObjectByName(name).visible=!hidden;
@@ -2105,4 +2120,3 @@ export async function createScene3D(element,options={}) {
 
 export {createScene3D as initScene3D};
 export default createScene3D;
-

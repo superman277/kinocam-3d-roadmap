@@ -8,7 +8,7 @@
  *  - config/verification_items.json (AI-4 / AI-6): Phase 1 vs. Phase 2 verification matrix
  */
 
-import {createHeadPanel} from './head_panel.js';
+import {createHeadPanel} from './head_panel.js?v=mount1';
 import {
   ConveyorSimulation,
   DEFAULTS, LINE_PX, CROP_FPS,
@@ -1292,7 +1292,7 @@ function getPublicState() {
    ========================================================================== */
 async function mountScene3D() {
   try {
-    const mod = await import('./scene3d.js');
+    const mod = await import('./scene3d.js?v=mount1');
     const factory = mod.createScene3D || mod.initScene3D || mod.default;
     if (typeof factory !== 'function') {
       throw new Error('scene3d.js does not export createScene3D');

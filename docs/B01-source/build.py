@@ -80,6 +80,8 @@ def bolt(grp,x,y,z,d,l,i):
 # Reference screw holes are nominal thread envelopes, not drill diameters.
 bb=positions(25.5,4.35);cl=positions(18.5,8.35);sk=positions(37,6);op=positions(30,7.5)
 base=drill(drill(box(0,0,2.93,80,24,4,1.5),bb+cl,2.01),sk,3.4)
+# Two blind M2 threads in the cable-end face, clear of the vertical sink screws.
+for u in (-9.5,9.5):base=cut(base,cyl(-41,u,4.93,2.01,6,(1,0,0)))
 add('core','01_spreader',base,'ink',True)
 add('core','02_board_TIM',drill(box(0,0,2.83,56,14,.1,1),bb,2.3),'tim')
 pcb=drill(box(0,0,1.23,56,14,1.6,.6),bb,2.2)
@@ -105,16 +107,23 @@ for n in range(4,9):
 # The cable rebate is in the left end only. Rear connector stays outside the optical volume.
 body=box(0,0,-3.2,68,21,6.13,1.25)
 body=cut(body,box(0,0,.93,56.4,14.3,3,1),box(0,0,-4,48.2,7,8,.6),
-         box(0,0,-4,50.5,12.5,3.6,.65),box(-30,0,-.08,11,4.6,3.3))
+         box(0,0,-4,50.5,12.5,3.6,.65),box(-30.4,0,-.5,9,4.6,3.6))
 body=drill(drill(body,cl,2.2),op,2.01)
 lockholes=[(0,-8.35),(0,8.35)]
 body=drill(body,lockholes,1.61,-3.3,3.8)
+# Shallow face groove outside the fasteners. The seal crosses the flat of the moulded cable insert.
+seal=cut(box(0,0,2.63,66,20.6,.30,1.35),box(0,0,2.5,63,19.3,.6,.8))
+body=cut(body,seal)
+add('core','rear_seal',seal,'seal',True)
 add('core','04_enclosure',body,'graphite',True)
+boot=join(box(-39,0,-1.7,10,6,4.4,.75),box(-31.1,0,-.5,5.8,4.6,3.43))
 for i,yy in enumerate([-1.05,1.05]):
- add('core','tail_'+str(i),cyl(-44,yy,.58,1.18,18,(1,0,0)),'rubber' if i else 'red')
-add('core','05_cable_boot',cut(box(-39,0,-1.7,10,6,4.4,1),box(-39,0,-.08,11,4.65,1.5)),'rubber')
+ wire=cyl(-44,yy,.58,1.18,18,(1,0,0))
+ add('core','tail_'+str(i),wire,'rubber' if i else 'red')
+ boot=cut(boot,wire)
+add('core','05_cable_boot',cut(boot,seal),'rubber',True)
 for j,(z,t,hole) in enumerate([(-.6,.2,7),(-3.2,.6,9.7)]):
- add('core','edge_pad_'+str(j),cut(box(0,0,z,50,12,t,.35),box(0,0,z-.1,48.2,hole,t+.2,.4)),'rubber')
+ add('core','edge_pad_'+str(j),cut(box(0,0,z,50,12,t,.35),box(0,0,z-.1,48.2,hole,t+.2,.4)),'seal',True)
 add('core','06_ZWB2_50x12x2',box(0,0,-2.6,50,12,2,.15),'filter')
 keeper=drill(cut(box(0,0,-3.8,51.9,21,.6,.7),box(0,0,-4,48.2,9.7,1,.6)),cl,2.2)
 keeper=drill(keeper,lockholes,1.8)
@@ -164,6 +173,40 @@ for grp,w,height,n,t in [('passive',32,35,6,1.5),('large',38,48,7,1.5),('duct',2
    cap=join(cap,cyl(j*58,0,21.28,21,14,(j,0,0)))
    cap=cut(cap,cyl(j*54,0,21.28,18,20,(j,0,0)))
    add(grp,'plenum'+str(j),cap,'ink',True)
+# Nominal rail adapter. X is along the emitters. This assembly is already
+# in station coordinates, with the nominal flour line at Y = Z = 0.
+def station(s,side):
+ return angle(shift(s,z=34),-35*side)
+def across(s,x): # turn a Z-axis fastener onto +X
+ t=gp_Trsf();t.SetRotation(gp_Ax1(P(0,0,0),D(0,1,0)),math.pi/2)
+ return shift(Move(s,t,True).Shape(),x=x)
+def xbolt(name,x,y,z,d,l):
+ sh=join(cyl(0,0,0,d-.15,l),cyl(0,0,-d,1.75*d,d))
+ poly=Polygon()
+ for i in range(6):poly.Add(P(.46*d*math.cos(i*math.pi/3),.46*d*math.sin(i*math.pi/3),-d-.1))
+ poly.Close()
+ socket=BRepPrimAPI_MakePrism(Face(poly.Wire()).Face(),gp_Vec(0,0,.6*d)).Shape()
+ return add('mount',name,shift(across(cut(sh,socket),x),y=y,z=z),'steel')
+# Fixed jaw and beam. Two bolts clamp the existing 18 x 16 cross rail from behind.
+fork=join(box(-87,0,1,8,24,38,1),box(-64.5,0,13,37,14,14),box(-43,0,13,6,20,30))
+jaw=box(-112,0,1,6,24,38,1)
+for z in [6.5,33.5]:
+ fork=cut(fork,cyl(-92,0,z,4.01,10,(1,0,0)))
+ jaw=cut(jaw,cyl(-116,0,z,4.5,8,(1,0,0)))
+ xbolt('rail_M4_'+str(int(z)),-115,0,z,4,30)
+add('mount','14_clamp_jaw',jaw,'graphite',True)
+for side in [-1,1]:
+ lug=box(-43,-side*4,2.93,6,31,4)
+ for u in [-9.5,9.5]:
+  lug=cut(lug,cyl(-47,u,4.93,2.25,8,(1,0,0)))
+  p=station(cyl(-46,u,4.93,1,.1,(1,0,0)),side)
+  _,y,z=(bounds(p)[3:]+bounds(p)[:3])/2
+  xbolt('yoke_M2_'+str(side)+'_'+str(int(u*2)),-46,y,z,2,10)
+ fork=join(fork,station(lug,side))
+# Independent lanyard eye in the central web, away from the beam and optical axes.
+fork=cut(fork,cyl(-47,0,36,5,8,(1,0,0)))
+add('mount','13_rail_yoke',fork,'ink',True)
+step('B01_rail_mount',compound(groups['mount'].values()))
 def choose(n=6,opt='rod8',sink='passive'):
  return {k:v for g in ['core',f'row{n}',opt,sink] for k,v in groups.get(g,{}).items()}
 def check(parts):
@@ -185,7 +228,20 @@ for k in ['rod8','pcx','ellipse','bare']:
  step('B01_'+k,compound(choose(6,k).values()))
 step('B01_ducted_rod',compound(choose(6,'rod8','duct').values()))
 def pair(s):
- return compound([angle(shift(s,z=34),i*35) for i in [-1,1]])
+ return compound([station(s,i) for i in [-1,1]]+list(groups['mount'].values()))
+# Check mount against both bars, including the duct ends and cable overmould.
+mount=dict(groups['mount'])
+mount['rail_reference']=box(-100,0,12,18,80,16)
+B['rail_reference']=bounds(mount['rail_reference'])
+for i in [-1,1]:
+ for k,v in {**choose(),**groups['large'],**groups['duct']}.items():
+  name='station_'+str(i)+'_'+k
+  B[name]=bounds(station(v,i))
+  errors.update(check({**mount,name:station(v,i)}))
+for mode in ['passive','large','duct']:
+ unit=compound(choose(sink=mode).values())
+ assert vol(BRepAlgoAPI_Common(station(unit,1),station(unit,-1)).Shape())<1e-5
+assert not errors,errors
 step('B01_twin',pair(compound(choose().values())))
 # NIR has the same keeper and no glass or loose perimeter seals.
 def nir(n=6,opt='rod8',sink='passive'):
@@ -211,7 +267,7 @@ def mesh(k,s):
  m=trimesh.load(path,force='mesh')
  m.visual=trimesh.visual.TextureVisuals(material=trimesh.visual.material.PBRMaterial(name=labels[k],baseColorFactor=list(bytes.fromhex(colors[labels[k]]))+[255],metallicFactor=.64 if labels[k] in ('ink','steel','graphite','alu','gold','mirror') else .04,roughnessFactor=.32))
  return m
-colors=dict(ink='151D26',graphite='344050',alu='35404B',steel='B5C0CB',tim='9EADC1',lens='85CDF3',filter='6B32A7',mirror='D6DEEB',red='DC6237',board='26524E',die='B9A0F0',white='EEE7CF',gold='C99B42',rubber='14181D')
+colors=dict(ink='151D26',graphite='344050',alu='35404B',steel='B5C0CB',tim='9EADC1',lens='85CDF3',filter='6B32A7',mirror='D6DEEB',red='DC6237',board='26524E',die='B9A0F0',white='EEE7CF',gold='C99B42',rubber='14181D',seal='298C85')
 sc=trimesh.Scene();mapgroup={}
 for g,part in groups.items():
  for k,s in part.items():

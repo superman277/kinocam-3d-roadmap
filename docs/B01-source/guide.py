@@ -1,4 +1,4 @@
-"""B01 prototype guide. Run after generating the two studio renders."""
+"""B01 prototype guide. Run after generating the three studio renders."""
 from pathlib import Path
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.lib.colors import HexColor
@@ -36,7 +36,7 @@ def start(n,tag,title):
  txt(34,84,title,25,'b')
  line(34,554,807,554,'#CBD6DE')
  txt(34,573,'DESIGN REVIEW     /     PROTOTYPE ONLY     /     DIMENSIONS IN mm',9,'m',mute)
- txt(806,573,'%02d   /   07'%n,10,'m',teal,'right')
+ txt(806,573,'%02d   /   09'%n,10,'m',teal,'right')
 def photo(name,x,y,w):
  h=w*920/1440;c.drawImage(str(O/(name+'.png')),x,H-y-h,w,h)
 def note(y,ttl,s):
@@ -56,7 +56,7 @@ start(1,'01   /   Architecture','One enclosure, three independent service points
 photo('Assembled',34,107,511)
 block(564,128,'01   /   Front optic','Lift off two end shoes with their optic. Fit the machined reflector, quartz rod or cylindrical lens. Remove the shoes for a bare beam. The UV filter stays in place.',239)
 block(564,245,'02   /   Light engine','Two small keeper screws keep the existing glass in its housing when the front is lifted to exchange the prewired board. No optical adhesive.',239)
-block(564,362,'03   /   Rear cooler','Four accessible flange screws release the heatsink independently. Use a fresh thermal interface on each service.',239)
+block(564,362,'03   /   Rear cooler','Four M3 screws retain the heatsink. A separate yoke supports the spreaders from the fixed rail. See page 8 before assembly.',239)
 for x,v,t in [(34,'4–8','LEDs per bar'),(174,'50 × 12 × 2','UV filter only'),(347,'±35°','paired bars')]:
  txt(x,477,v,19,'b');txt(x,498,t,11,'s',mute)
 txt(34,532,'Review build    /    two heads, four six-LED boards, standard passive sinks',10,'m',teal)
@@ -68,7 +68,7 @@ for j,(ttl,s) in enumerate([
 ('Fix the rear cooler','Seat the 0.10 interface on the rear of the spreader. Install four M3 screws from the front flanges. Keep the centre lands flat and clean.'),
 ('Mount a populated board','Fit the second 0.10 interface and the pigtail at the left. Cross-tighten four flush M2 screws. Confirm polarity and isolation from the body.'),
 ('Load the enclosure','UV uses the 0.20 seat, ZWB2, 0.60 rim and keeper. For NIR omit the glass and both pads. Secure the keeper with two M1.6 screws.'),
-('Join the modules','Lower the enclosure onto the spreader. Route the tails through the rebate. Install four long M2 screws, then fit the external strain relief.'),
+('Join the modules','Seat the moulded cable insert and continuous rear gasket. Join the shell to the spreader with four M2 screws. Fit strain relief.'),
 ('Fit the front optic','Support both ends with compliant liners. Fit the shoes together and install four M2 screws. Test end float, retention and alignment before power-up.')]):
  block(498,122+j*82,str(j+1).zfill(2)+'    '+ttl,s,309)
 txt(34,535,'Service only with power isolated and all surfaces cool. Use a guarded UV bench for powered checks.',10.6,'b',hot)
@@ -120,9 +120,10 @@ links=[
 ('12','UV packages','NVSU233B, 365 nm. Confirm bin, pad and reflow process.','Nichia','https://led-ld.nichia.co.jp/en/product/led_product_data.html?kbn=1&type=NVSU233B+%28365nm%29'),
 ('12','NIR packages','980 nm, 3535 candidate. Verify lens height and absolute flux.','Supplier lead','https://www.queendomlamp.com/product/3535-nir-leds/'),
 ('2','ZWB2 glass','Existing 50 × 12 × 2. UV only. Measure before cutting the pocket.','On hand',None),
-('4','Ø8 × 61 rods','Polished UV fused silica. Specify surface quality and tolerances.','Creator Optics','https://www.made-in-china.com/showroom/creatoroptics/product-detailHBVmunQAFIrP/China-UV-Fused-Silica-Rod-Lenses.html'),
+('4','Ø8 × 61 rods','Custom UV fused silica. Polished barrel. Quote to page 9.','Knight Optical','https://www.knightoptical.com/custom/custom-lenses/rod-and-cone-lenses/'),
 ('4 sets','Body, spreader, shoes','CNC 6061, satin black anodise outside. Mask contact lands.','Protolabs','https://www.protolabs.com/services/cnc-machining/post-processing/coating/'),
-('4 sets','Keeper, interfaces','Deburr keeper. Qualify UV-resistant pads, TIM and end liners.','Local supplier',None),
+('4 sets','Keeper, seals, interfaces','Rear gasket, cable gland, TIM and liners. Two UV pad sets.','Local supplier',None),
+('2 sets','Rail yoke and jaw','Per head, 4 × M2 × 10 and 2 × M4 × 30. See page 8.','Custom RFQ',None),
 ('4','Rear heatsinks','Cut or mill 6063 profile. Match flat base and threaded pattern.','Custom RFQ',None),
 ('4 pairs','Keyed disconnects','Two poles per bar. Confirm wire size and current at temperature.','JST JWPF','https://www.jst-mfg.com/product/pdf/eng/eJWPF.pdf'),
 ('2','Constant-current drivers','One per head. Specify two regulated strings or a series harness.','In house',None),
@@ -133,7 +134,7 @@ for i,r in enumerate(links):
   y=130+24*(i+1)
   c.linkURL(r[4],(676,H-y-24,806,H-y),relative=0,thickness=0)
   line(684,y+18,684+pm.stringWidth(r[3],'s',10.05),y+18,teal,.5)
-para(34,443,'For four rod bars order 16 of each M2 length, 8 × M1.6 and 16 × M3. The supplier list is for quotations. No marketplace listing was confirmed to meet the optical finish. The PCX and mirror are custom alternatives.',770,10.5,14)
+para(34,461,'Four rod bars plus both mounts need 16 × M2 × 4, 24 × M2 × 10, 16 × M2 × 12, 8 × M1.6 × 4, 16 × M3 × 8 and 4 × M4 × 30.',770,10.5,14)
 note(481,'Driver class is a power budget','Six emitters per bar draw an estimated 36 W per UV head and 13 W per NIR head at 25 °C. Above 50 W, the viewer flags an 80 W class. Confirm string voltage, current regulation, derating and thermal shutdown with the chosen driver.')
 end()
 start(5,'05   /   Optical comparison','The rod delivers the most UV power in this comparison')
@@ -156,8 +157,8 @@ table(34,128,[171,90,90,95,93,109,125],['Head and cooler','Mesh','Cells¹','Junc
 ['UV   /   ducted','0.5 mm','203,464','64.0 °C','50.2 °C','46.8 °C','102.9 °C'],
 ['NIR   /   standard','0.5 mm','227,164','47.5 °C','42.9 °C','41.7 °C','—'],
 ['NIR   /   ducted','0.5 mm','197,924','38.3 °C','33.7 °C','32.5 °C','—']],24)
-para(34,266,'¹ Half-bar finite-volume model. Repeating at 1 mm moved the UV filter peak by 3.6–4.2 °C. Contact resistance and absorption need bench measurements. The tall passive and photo-derived Effilux options give about 115 and 114 °C at the filter on the 1 mm mesh.',773,10,13)
-for i,(w,t) in enumerate([(138,'Clean air inlet'),(205,'Sealed rear channels'),(168,'Remote blower'),(165,'Remote exhaust')]):
+para(34,266,'¹ Half-bar finite-volume model. Repeating at 1 mm moved the UV filter peak by 3.6–4.2 °C. The model omits the mount and seal details. Measure contact resistance and absorption. The tall passive and photo-derived Effilux options give about 115 and 114 °C at the filter on the 1 mm mesh.',773,10,13)
+for i,(w,t) in enumerate([(138,'Clean air inlet'),(205,'Enclosed rear channels'),(168,'Remote blower'),(165,'Remote exhaust')]):
  x=[34,202,437,635][i];rect(x,301,w,31,aqua if i in (0,3) else ink,3);txt(x+w/2,321,t,11,'b',teal if i in (0,3) else white,'center')
  if i!=3:txt(x+w+14,322,'→',16,'b',teal,'center')
 block(34,359,'Keep both hose ends off the conveyor','Each bar gets seven 2.5 × 20 × 80 channels and two 18 ID hoses, 1 m total. Put the blower downstream, outside the powder area. Seal the cap and plenums. A leak can draw in dust. Check pressure loss and stop the LEDs on low flow or high temperature.',365)
@@ -187,5 +188,43 @@ for x,w,name,units,key,lo,hi,col in [(34,371,'Peak filter temperature','°C','fi
 block(34,349,'Compare two operating points','Dropping from 0.80 A to 0.50 A lowers the modeled glass peak by 28 °C. It also reduces warm line power from 1.39 to 0.93 W. Check whether the lower light level gives sufficient signal at the required belt speed.',364)
 block(430,349,'Measure before raising current','Instrument the glass centre and edge, the board and the sink. Start below the intended operating point on a guarded bench. Record steady temperatures and irradiance. Stop at the component limits and check the response to a blocked duct.',368)
 note(481,'Keep the mesh consistent','The 0.80 A comparison here gives 107.1 °C on the 1 mm mesh. Page 6 gives 102.9 °C at 0.5 mm. The difference is numerical sensitivity. Neither value establishes a safe temperature limit for the supplied glass or its seals.')
+end()
+start(8,'08   /   Installation','The spreaders carry both bars from the fixed rail')
+photo('Mount',34,104,436)
+txt(34,401,'FIXED RAIL    /    18 × 16                         NOMINAL AIM    /    34',10,'m',teal)
+para(34,425,'At ±35°, the emitters sit 27.85 above the nominal surface. The end shoes leave about 11.1 mm of clearance. Measure the highest flour ridge and belt runout. A different aim requires a re-indexed yoke.',430,10.6,14)
+block(488,119,'01    Clamp the fixed rail','Centre the jaws on the scan lines, 160 mm apart. Fit two M4 × 30 screws from the back, above and below the rail. The arm stays on the fixed gantry when the camera moves. Check the real rail section and fit.',312)
+block(488,223,'02    Fasten each spreader','The fork touches the cable end at X = −40. Two M2 × 10 screws per bar pass through 6 mm of metal into blind threads at U = ±9.50, Z = 4.93. Check the 4 mm nominal thread engagement. Keep the centre eye free for a secondary tether.',312)
+block(488,340,'03    Close the UV cavity','The captive ZWB2 sits between 0.20 and 0.60 mm perimeter pads. A 0.30 mm rear seal crosses the flat of the moulded wire insert. Seal fastener paths and bond the wire entry. NIR keeps the open seat and needs separate protection around flour.',312)
+note(481,'Before use over product','Verify thread depth, preload, anti-loosening, deflection, vibration, tether strength and glass containment. Test gasket compression, cable pull, ingress and hot cycling off the line. The yoke, dust barrier and exposed optics have no production or food-use approval.')
+end()
+start(9,'09   /   Optical request for quotation','Plain cylindrical rod lens    /    Ø8 × 61 mm')
+txt(34,114,'Side illumination at 365 nm and 980 nm. Quote four matching rods for two paired heads. All tolerances below are requests.',11,'s',mute)
+rect(34,135,773,161,'#F1F6FA',4)
+x0=81;x1=x0+61*8
+rect(x0,185,x1-x0,64,blue)
+for y in [185,249]:line(x0,y,x1,y,teal,1.3)
+for x in [x0,x1]:
+ line(x,185,x,249,teal,1.3);line(x,155,x,181,mute)
+ line(x,161,x+(6 if x==x0 else -6),157,mute,1)
+ line(x,161,x+(6 if x==x0 else -6),165,mute,1)
+line(x0,161,x1,161,mute)
+rect(280,147,90,23,'#F1F6FA')
+txt(325,165,'61.00 ±0.10',11,'m',ink,'center')
+txt(325,221,'POLISHED CYLINDRICAL SURFACE',11,'b',teal,'center')
+txt(325,275,'Ground ends     /     keep the central 52 mm clear',10.5,'s',mute,'center')
+c.setFillColor(HexColor(blue));c.setStrokeColor(HexColor(teal));c.setLineWidth(1.3)
+c.circle(670,H-217,32,fill=1)
+line(638,217,702,217,mute);line(670,185,670,249,mute)
+txt(670,165,'Ø8.00 ±0.05',11,'m',ink,'center')
+txt(670,275,'END VIEW',10,'m',teal,'center')
+block(34,328,'01    Material and finish','Quote UV-grade fused silica with a polished circumference, uncoated, 40–20 scratch–dig target. Specify the grade, roundness, edge break and transmission at both wavelengths.',240)
+block(298,328,'02    Retention','Two Ø8.35 blind seats, 61.50 between stops. Nominal radial clearance is 0.175 and total end float is 0.50 before liners. Qualify the compliant supports and thermal expansion on samples.',235)
+block(557,328,'03    Custom suppliers','Knight Optical offers custom UV fused silica. Optitechno lists Ø2–100 and lengths 3–500. Ask each for a drawing and tolerance confirmation. No stock part is assumed.',246)
+for x,label,url in [(34,'Knight Optical    /    Custom rod lenses','https://www.knightoptical.com/custom/custom-lenses/rod-and-cone-lenses/'),(430,'Optitechno    /    Diameter and length ranges','https://optitechno.com/products/rod-lenses/')]:
+ txt(x,456,label,11,'b',teal)
+ w=pm.stringWidth(label,'b',11);line(x,459,x+w,459,teal)
+ c.linkURL(url,(x,H-463,x+w,H-440),relative=0,thickness=0)
+note(481,'Check the drawing before ordering','Light crosses the diameter. Confirm the polished working length and inspect the supplied diameter against the lined seats. Changing diameter, material or profile requires a new optical check and may require different shoes.')
 end()
 c.save()

@@ -12,14 +12,16 @@ def mat(name,rgb,m=0,r=.38):
  x=bpy.data.materials.new(name);x.use_nodes=True;n=x.node_tree.nodes.get('Principled BSDF')
  for k,v in [('Base Color',(*rgb,1)),('Roughness',r),('Metallic',m)]:n.inputs[k].default_value=v
  return x
-pal={'alu':mat('anodized graphite',(.057,.074,.102),.78,.34),'graphite':mat('slate',(.069,.089,.125),.77,.27),'ink':mat('onyx',(.021,.027,.043),.66,.3),'steel':mat('socket',(.35,.38,.43),.86,.24),'filter':mat('ZWB2',(.09,.016,.25),.28,.14),'white':mat('ceramic',(.79,.81,.82)),'lens':mat('silica',(.67,.89,1),.01,.066),'die':mat('nitride',(.65,.39,.98),.16,.19),'board':mat('green',(.017,.136,.11),.26),'red':mat('warm',(.85,.082,.021)),'gold':mat('bezel',(.87,.41,.098),.82,.22)}
+pal={'alu':mat('anodized graphite',(.057,.074,.102),.78,.34),'graphite':mat('slate',(.069,.089,.125),.77,.27),'ink':mat('onyx',(.021,.027,.043),.66,.3),'steel':mat('socket',(.35,.38,.43),.86,.24),'filter':mat('ZWB2',(.09,.016,.25),.28,.14),'white':mat('ceramic',(.79,.81,.82)),'lens':mat('silica',(.67,.89,1),.01,.066),'die':mat('nitride',(.65,.39,.98),.16,.19),'board':mat('green',(.017,.136,.11),.26),'red':mat('warm',(.85,.082,.021)),'seal':mat('elastomer',(.02,.33,.31),.04,.45),'gold':mat('bezel',(.87,.41,.098),.82,.22)}
 n=pal['lens'].node_tree.nodes.get('Principled BSDF')
 n.inputs['Transmission Weight'].default_value=.84;n.inputs['IOR'].default_value=1.475
-objs=[]
+objs=[];mount=[]
 for o in list(sc.objects):
  if o.type!='MESH':continue
  k=o.name; group=parts.get(k)
  if not group:group=parts[o.data.name];k=o.data.name
+ if group=='mount':
+  mount.append(o);o.hide_render=True;continue
  if group not in ('core','rod8','passive','row6'):o.hide_render=True;continue
  pos=o.matrix_world.copy()
  o.parent=None;o.matrix_world=pos
@@ -63,8 +65,34 @@ for name in ['Assembled','Service']:
    elif g=='rod8':a.location.y+=42
    elif k.startswith(('06_','edge_pad')):a.location.y+=21
    elif k.startswith(('07_','core_Hex0','core_Hex1','core_Hex2','core_Hex3','core_Hex8','core_Hex9')):a.location.y+=29
-   elif k.startswith(('04_','05_','tail')):a.location.y+=10
+   elif k.startswith(('04_','05_','tail','rear_seal')):a.location.y+=10
   for a in sc.objects:
    if a.type=='FONT':a.location.y-=19
   o.location=(85,77,215);orient(o,(0,0,0));cam.ortho_scale=217
  sc.render.filepath=str(O/(name+'.png'));bpy.ops.render.render(write_still=True)
+# The bracket and the rail use station coordinates. Use Blender Z up for this view.
+from mathutils import Matrix
+for a in list(sc.objects):
+ if a.type=='FONT' or a.name=='Plane':a.hide_render=True
+rot=lambda deg:Matrix.Rotation(math.radians(deg),4,'X')
+for a,k,g in objs:
+ if k.startswith('tail-'):
+  a.hide_render=True
+  continue
+ a.location.y-=(-19 if k.startswith(('12_','08_')) else 42 if g=='rod8' else 21 if k.startswith(('06_','edge_pad')) else 29 if k.startswith(('07_','core_Hex0','core_Hex1','core_Hex2','core_Hex3','core_Hex8','core_Hex9')) else 10 if k.startswith(('04_','05_','tail','rear_seal')) else 0)
+bpy.context.view_layer.update()
+for a,k,g in objs:
+ if a.hide_render:continue
+ b=a.copy();sc.collection.objects.link(b)
+ m=Matrix.Translation((0,0,34))@rot(-90)@a.matrix_world
+ a.matrix_world=rot(-35)@m;b.matrix_world=rot(35)@m
+for a in mount:
+ a.hide_render=False;a.matrix_world=rot(-90)@a.matrix_world
+ a.data.materials[0]=mat('clamp',(.11,.25,.32),.58,.29) if a.name.startswith(('13_','14_')) else pal['steel']
+bpy.ops.mesh.primitive_cube_add(size=1,location=(-100,0,20))
+rail=bpy.context.object;rail.dimensions=(18,117,16)
+rail.data.materials.append(mat('rail',(.22,.27,.34),.6,.33))
+bpy.ops.mesh.primitive_plane_add(size=2000,location=(0,0,0))
+bpy.context.object.data.materials.append(bpy.data.materials['studio'])
+o.location=(-188,-248,171);orient(o,(-44,0,38));cam.ortho_scale=213
+sc.render.filepath=str(O/'Mount.png');bpy.ops.render.render(write_still=True)

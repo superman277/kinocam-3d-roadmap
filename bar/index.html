@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="../assets/kinocam_visualizer.ico"><title>KinoCam | Modular UV and NIR heads</title>
   <link rel="stylesheet" href="../css/style.css?v=20261221c">
-  <link rel="stylesheet" href="css/rodlens.css?v=20261221c">
+  <link rel="stylesheet" href="css/rodlens.css?v=mount1">
   <script type="importmap">
 {
   "imports": {
@@ -93,6 +93,7 @@
               <details class="fold" open>
                 <summary class="fold__head"><span>Optical design</span></summary>
                 <div class="fold__body"><div id="optic-list" class="bar-list" role="listbox" aria-label="Optic"></div>
+                  <a class="rod-link" href="https://www.knightoptical.com/custom/custom-lenses/rod-and-cone-lenses/" target="_blank" rel="noopener">Ø8 × 61 mm UV fused silica · Custom rod ↗</a>
                   </div>
               </details>
               <details class="fold">
@@ -254,6 +255,10 @@
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 16h14"/><path d="M5 16V6M8 16V4M11 16V4M14 16V6"/></svg>
               <span>Sink</span>
             </button>
+            <button class="rail-btn" type="button" data-th-drawer="split" title="Split the light bar" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 6l8-4 8 4-8 4zM2 10l8 4 8-4M2 14l8 4 8-4"/></svg>
+              <span>Split</span>
+            </button>
             <button class="rail-btn expert" type="button" data-th-drawer="solver" title="3D thermal voxel solver" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="3.5" width="13" height="13" rx="1.5"/><path d="M3.5 8h13M3.5 12h13M8 3.5v13M12 3.5v13"/></svg>
               <span>Solver</span>
@@ -343,6 +348,32 @@
                 </div>
               </details>
             </div>
+            <div id="th-drawer-split" class="drawer-pane" hidden>
+              <section class="rl-ctrl ctrl">
+                <div id="split-components" class="mono-val"></div>
+                <div class="seg seg--wide" role="group" aria-label="Inspect assembly">
+                  <button type="button" class="seg__btn" data-inspect="bar">Split bar</button>
+                  <button type="button" class="seg__btn" data-inspect="mount">Rail mount</button>
+                </div>
+                <div id="split-gap-row">
+                  <div class="ctrl__row"><label for="split-gap" class="ctrl__label">Layer spacing</label><output class="mono-val" id="split-value" for="split-gap"></output></div>
+                  <input id="split-gap" class="slider" type="range" min="0" max="18" step="0.5" value="8">
+                  <div class="scale-row"><span>Assembled</span><span>18 mm</span></div>
+                </div>
+                <div class="ctrl__row"><span class="ctrl__label">3D colours</span><button type="button" id="split-heat" class="btn-outline btn-xs is-active" aria-pressed="true">Heat on</button></div>
+                <div id="split-key">Temperatures use assembled positions. Unmodelled parts keep their finish.</div>
+              </section>
+              <section class="rl-ctrl ctrl" id="split-mount" hidden>
+                <strong id="mount-note"></strong>
+                <div>4 × M2 into the spreaders</div>
+                <div>2 × M4 around the 18 × 16 mm rail</div>
+              </section>
+              <section class="rl-ctrl ctrl">
+                <div id="split-seal"></div>
+                <a id="split-rod" target="_blank" rel="noopener" href="https://www.knightoptical.com/custom/custom-lenses/rod-and-cone-lenses/">Ø8 × 61 mm UV silica rod · Custom quote ↗</a>
+                <a target="_blank" rel="noopener" href="../docs/B01.pdf?v=mount1#page=8">Mount and seals · Drawing ↗</a>
+              </section>
+            </div>
             <div id="th-drawer-dims" class="drawer-pane" hidden><div class="dims-panel" id="th-dims"></div></div>
           </div>
         </aside>
@@ -353,6 +384,7 @@
               <button class="float-pill" type="button" data-view="overview">Full Head</button>
               <button class="float-pill" type="button" data-section-btn aria-pressed="false" title="SolidWorks-style surface-pick section view">Section</button>
             </div>
+            <div id="split-part" hidden></div>
             <div id="th-status" class="rl-status mono-muted"></div>
             <section id="th-map-window" class="lab-map-window th-map-window is-solo" aria-label="Heat propagation">
               <header class="map-win__head">
@@ -380,6 +412,6 @@
       </div>
     </main>
   </div>
-  <script type="module" src="js/app.js"></script>
+  <script type="module" src="js/app.js?v=mount1"></script>
 </body>
 </html>

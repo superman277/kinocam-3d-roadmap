@@ -221,3 +221,15 @@ body.embedded .lab-map-window, body.embedded .th-map-window {max-height:calc(100
 .map-win__head #btn-th-map-min { margin-left: auto; }
 .win-fold-btn svg { display: block; transition: transform 0.16s ease; }
 .is-min .win-fold-btn svg { transform: rotate(180deg); }
+#th-drawer-split .rl-ctrl {gap:12px;padding-block:16px;font-size:12px;line-height:1.55}
+#th-drawer-split [hidden] {display:none!important}
+#split-components {align-self:flex-start}
+#split-gap-row input {width:100%;margin:12px 0 3px}
+#split-heat {min-width:80px}
+#split-heat.is-active {color:#ffd2a6;border-color:#e89959;background:rgba(232,122,52,.12)}
+#split-key {font-size:11.5px;color:var(--ink-2)}
+#th-drawer-split a,.rod-link {color:#aacefa;text-underline-offset:3px}
+.rod-link {font-size:11px;display:inline-block;margin-top:8px}
+#optic-list:not(:has([data-optic=rod8][aria-selected=true])) + .rod-link {display:none}
+
+#split-part {position:absolute;z-index:15;pointer-events:none;background:#101217f5;border:1px solid #576779;padding:5px 9px;border-radius:4px;color:#fff;font-size:12px;white-space:nowrap}
