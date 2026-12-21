@@ -6,13 +6,27 @@ import {DEFAULT_DESIGN,NIR_DESIGN,SINKS,OPTICS,thermalGeometry} from './js/lens_
 import {buildModel} from './js/thermal_core.js';
 import {quickHeat} from './js/quick_heat.js';
 import {makeLoads} from './js/loads.js';
-import {spectrum} from './js/flour_spectrum.js';
-import {referenceE} from './js/fluorescence.js';
+import {bands} from './js/flour_spectrum.js';
+import {referenceE,cameraCounts} from './js/fluorescence.js';
 
 const dir='./bar/assets/presets/',index=JSON.parse(read(dir+'index.json'));
 assert.equal(Object.keys(index).length,40);
-assert.equal(Math.max(...spectrum),1);
-assert.ok(spectrum.every(v=>Number.isFinite(v)&&v>=0));
+assert.ok(bands.every(([v,h])=>v>=0&&v<=h&&h<=255));
+const ref=cameraCounts(referenceE(20),25.723);
+assert.equal(Math.max(...ref.samples.map(s=>s.mean)),13.48951);
+assert.equal(ref.peak,19.96404);
+assert.equal(ref.clipped,false);
+const dim=cameraCounts(referenceE(20)/2,25.723);
+assert.equal(dim.peak,ref.peak/2);
+assert.equal(dim.clipMs,2*ref.clipMs);
+assert.equal(cameraCounts(referenceE(20),25.723/2).peak,dim.peak);
+assert.equal(cameraCounts(0,500).peak,0);
+const justBelow=cameraCounts(referenceE(20),ref.clipMs-.001);
+assert.equal(justBelow.clipped,false);
+const limit=cameraCounts(referenceE(20),ref.clipMs);
+assert.ok(limit.clipped&&limit.peak===255);
+assert.ok(limit.samples.some(s=>s.clipped&&s.mean===null));
+assert.ok(limit.samples.some(s=>!s.clipped&&s.mean!==null));
 assert.equal(referenceE(20)/referenceE(40),4);
 let tested=0;
 for(const head of [DEFAULT_DESIGN,NIR_DESIGN]) for(let nLed=4;nLed<=8;nLed++){

@@ -24,11 +24,15 @@ Thermal starts with a 1 mm cross section. Cells of each material at the same tra
 
 ## Flour fluorescence
 
-Open **Flour fluorescence** under UV 365. The dashed curve is the measured reference. Each of nine filtered spectra was corrected by its median above 700 nm. The mean was resampled at 2 nm from 400 to 680 nm, lightly smoothed and normalized to unit peak. Its maximum is near 450 nm. Only the processed mean is included.
+Open **Flour fluorescence** under UV 365. The graph shows 8-bit camera counts. The exposure slider covers 0.05 to 500 ms on a logarithmic scale. Enter an exact time in the box or reset to the 25.723 ms reference. This control only simulates fluorescence exposure. The Instrument tab keeps its own motion and timing settings.
 
-The solid curve scales that shape by the ratio of mean simulated UV irradiance in the 50 × 4 mm line to estimated irradiance at the centre of the reference sample. For the reference, assume one on-axis Nichia at 1.2 A, a 1 mm ZWB2 and a 50° incidence angle from the flour normal. The ruler photographs suggest a 20 mm slant distance. Advanced can override it. The displayed 15–25 mm range shows distance sensitivity only.
+The filtered reference used a single Nichia at 1.2 A and zero gain. The nine zone averages were corrected by their median above 700 nm, resampled from 400 to 680 nm in 2 nm steps and smoothed with a 1:2:1 kernel. The published spectrum contains only the mean and upper envelope of those averages at each wavelength. The mean peaked at 13.49 counts near 450 nm. The brightest zone reached 19.96 counts near 454 nm.
 
-The reference uses the model's cold optical output times transmission and the incidence cosine, divided by π times distance squared. The B01 ray trace already includes its own 2 mm ZWB2. The comparison assumes linear response and unchanged collection geometry. Residual excitation, detector response, sample variation and saturation can affect the result. It is a relative camera signal. The measurement provides no absolute fluorescence calibration or NIR response.
+The dashed curve shows the measured mean at the original exposure. For each wavelength the prediction is the measured count times the ratio of simulated to reference UV irradiance times the ratio of exposure to 25.723 ms. The model assumes linear response, unchanged gain and collection optics, and the same spatial variation as the reference. The simulation uses mean irradiance in the 50 × 4 mm line with the B01's 2 mm ZWB2 already included.
+
+The reference uses the model's cold optical output times the 1 mm lab filter transmission and the incidence cosine, divided by π times distance squared. The ruler photographs suggest a 20 mm slant distance and roughly 50° from the surface normal with the emitter aimed at the sample. Advanced can override the distance. The indicated exposure at clipping is sensitive to that estimate.
+
+The marker shows when the brightest zone average reaches 255. Shaded bands indicate clipping and the mean is hidden there because the clipped average cannot be recovered from the processed spectrum. Individual pixels may saturate earlier. These are sensor signal estimates that can include scattered excitation. No NIR signal is inferred.
 
 ## Engineering limits
 

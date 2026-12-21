@@ -1,6 +1,6 @@
 import {LEDS} from './lens_config.js';
 import {GLASS} from './optics_core.js';
-import {firstNm,stepNm,spectrum} from './flour_spectrum.js';
+import {firstNm,stepNm,bands} from './flour_spectrum.js';
 import {makeFloatingWindow} from './floating_windows.js';
 
 // Assume the single bare emitter points at the sample centre. The ruler
@@ -13,28 +13,61 @@ export function referenceE(distance) {
     (Math.PI*(distance/10)**2);
 }
 
+const referenceMs=25.723, ceiling=255;
+const peakOf=col=>bands.reduce((best,pair,i)=>pair[col]>bands[best][col]?i:best,0);
+const meanPeak=peakOf(0),upperPeak=peakOf(1);
+const nm=i=>firstNm+stepNm*i;
+
+// Scale the anonymous mean and brightest zone separately. Once a zone clips,
+// the aggregate spectrum cannot reconstruct the true clipped nine-zone mean.
+export function cameraCounts(E,exposureMs,distance=20){
+  const excitation=E/referenceE(distance);
+  const clipMs=excitation>0?referenceMs*ceiling/(excitation*bands[upperPeak][1]):Infinity;
+  const scale=excitation*exposureMs/referenceMs;
+  const samples=bands.map(([mean,high],i)=>{
+    const clipped=exposureMs>=clipMs && (i===upperPeak||high*scale>=ceiling);
+    return {mean:clipped?null:mean*scale, high:clipped?ceiling:high*scale,clipped};
+  });
+  return {samples,clipMs,clipped:exposureMs>=clipMs,peak:samples[upperPeak].high};
+}
+
 export function fluorescence(fitCanvas) {
   const $=id=>document.getElementById(id);
   const win=$('fl-window'), btn=$('btn-fl'), map=$('lab-map-window');
   const chart=$('fl-chart'),distance=$('fl-distance');
-  const peak=spectrum.indexOf(Math.max(...spectrum)),end=spectrum.length-1;
-  let E=null, index=peak, left=0, width=0;
+  const slider=$('fl-exposure'),time=$('fl-time'),marker=$('fl-limit');
+  const end=bands.length-1, min=Number(time.min),max=Number(time.max);
+  const position=ms=>Math.log10(ms/min)*1000;
+  let E=null, index=null, left=0, width=0, exposure=referenceMs;
+  function setExposure(ms,typing=false){
+    exposure=Math.min(max,Math.max(min,ms));
+    if(!typing)time.value=String(exposure);
+    slider.value=String(Math.round(position(exposure)));
+    slider.style.setProperty('--fill',slider.value/40+'%');
+    slider.setAttribute('aria-valuetext',exposure+' milliseconds');
+    draw();
+  }
+  slider.oninput=()=>setExposure(Number((min*10**(Number(slider.value)/1000)).toFixed(3)));
+  time.oninput=()=>{if(time.value && time.validity.valid)setExposure(time.valueAsNumber,true)};
+  time.onchange=()=>setExposure(Number.isFinite(time.valueAsNumber)?time.valueAsNumber:exposure);
+  time.onkeydown=e=>{if(e.key==='Enter')time.blur()};
+  $('fl-reset').onclick=()=>setExposure(referenceMs);
   const floating=makeFloatingWindow(win,{id:'b01-fl',defaultAnchor:'top-right',
-    minWidth:275,minHeight:205,onResize:draw});
+    minWidth:322,minHeight:268,onResize:draw});
   function dock(){
     if(win.hidden||win.classList.contains('is-floated'))return;
     const stage=win.parentElement;
     if(!stage.clientWidth)return;
     const space=map.offsetTop-58;
-    win.style.width=Math.min(stage.clientWidth-16,Math.max(318,map.offsetWidth))+'px';
+    win.style.width=Math.min(stage.clientWidth-16,Math.max(354,map.offsetWidth))+'px';
     win.style.left=Math.max(8,map.offsetLeft+map.offsetWidth-win.offsetWidth)+'px';
     // At short viewport heights the active window overlaps the map.
     win.style.top=Math.max(8,map.offsetTop-win.offsetHeight-8)+'px';
-    win.style.setProperty('--plot-h',Math.max(88,Math.min(155,space-(document.body.classList.contains('client')?125:162)))+'px');
+    win.style.setProperty('--plot-h',Math.max(82,Math.min(185,space-(document.body.classList.contains('client')?177:210)))+'px');
   }
   new ResizeObserver(()=>{dock();draw()}).observe(map);
   new MutationObserver(dock).observe(map,{attributes:true,attributeFilter:['style','class']});
-  new ResizeObserver(dock).observe(win);
+  new ResizeObserver(()=>{dock();draw()}).observe(win);
   function open(on){
     win.hidden=!on;
     btn.setAttribute('aria-expanded',String(on));
@@ -49,51 +82,79 @@ export function fluorescence(fitCanvas) {
     index=Math.round(end*Math.max(0,Math.min(1,(e.offsetX-left)/width)));
     draw();
   };
-  chart.onpointerleave=()=>{index=peak;draw()};
+  chart.onpointerleave=()=>{index=null;draw()};
   chart.onkeydown=e=>{
     if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
-    e.preventDefault();index=Math.max(0,Math.min(end,index+(e.key==='ArrowRight'?1:-1)));draw();
+    e.preventDefault();index=Math.max(0,Math.min(end,(index??meanPeak)+(e.key==='ArrowRight'?1:-1)));draw();
   };
   function draw(){
     if(win.hidden||!chart.clientWidth)return;
+    chart.style.height='';
     const {ctx,W,H}=fitCanvas(chart,chart.clientHeight);
-    const d=distance.valueAsNumber||20;
-    const ratio=E/referenceE(d);
-    const nm=i=>firstNm+stepNm*i;
-    const fmt=v=>v.toFixed(2);
-    $('fl-ratio').textContent=E==null?'…':fmt(ratio)+'×';
-    $('fl-line').textContent=E==null?'Updating…':'Line · '+fmt(E)+' W/cm²';
-    $('fl-readout').textContent=E==null?'':nm(index)+' nm   ·   '+fmt(spectrum[index]*ratio)+' predicted   /   '+fmt(spectrum[index])+' ref.';
-    $('fl-note').textContent='Linear estimate · ZWB2 1 mm · '+(d===20?'≈':'')+d+' mm'+
-      (d===20&&E!=null?' · '+fmt(E/referenceE(15))+'–'+fmt(E/referenceE(25))+'× at 15–25 mm':'');
+    chart.style.height='';
+    const d=distance.value&&distance.validity.valid?distance.valueAsNumber:20;
+    const {samples,clipped,peak,clipMs}=cameraCounts(E??0,exposure,d);
+    win.classList.toggle('is-clipped',clipped);
+    const precision=clipMs<1?3:clipMs<100?2:1;
+    const clipLabel=Number.isFinite(clipMs)?'≈ '+clipMs.toFixed(precision)+' ms':'—';
+    $('fl-peak').title='Estimated peak across all wavelengths and zone averages, 8-bit camera';
+    $('fl-peak').textContent=E==null?'…':clipped?'Clipping · 255 counts':'Peak '+peak.toFixed(1)+' counts';
+    $('fl-clip').textContent=E==null?'Updating…':'First zone clips '+clipLabel;
+    $('fl-clip').title='Estimated exposure at the 8-bit limit. Individual pixels may clip sooner.';
+    marker.hidden=clipMs>max||clipMs<min;
+    if(!marker.hidden)marker.style.left='calc(7px + (100% - 14px) * '+(position(clipMs)/4000)+')';
+    const current=index??(clipped?upperPeak:meanPeak), sample=samples[current];
+    $('fl-readout').textContent=E==null?'':nm(current)+' nm · '+(sample.clipped?
+      'Zone clipped at 255 counts':sample.mean.toFixed(1)+' mean · '+sample.high.toFixed(1)+' max')+
+      ' · '+bands[current][0].toFixed(1)+' ref.';
+    $('fl-note').textContent=E==null?'':E.toFixed(2)+' W/cm² · Ref. 1 Nichia · 1.2 A · 0 dB · '+(d===20?'≈':'')+d+' mm';
+    $('fl-base').title='Filtered, 25.723 ms, nine-zone mean at 0 dB';
+    $('fl-high').title='Highest of nine zone averages at each wavelength. Individual pixels may saturate earlier.';
+    $('fl-mean').title='Predicted mean counts. Omitted where the brightest zone clips.';
     if(E==null)return;
-    const yMax=Math.max(1,ratio)*1.12;
     left=30; width=W-left-14;
-    const x=i=>left+width*i/end, y=v=>H-22-(H-30)*v/yMax;
-    ctx.font='10px "Segoe UI",sans-serif';ctx.fillStyle='#b8bfcc';
+    const x=i=>left+width*i/end, y=v=>H-20-(H-30)*v/ceiling;
+    ctx.font='10px "Segoe UI",sans-serif';
     ctx.textAlign='right';
-    for(let i=0;i<3;i++){
-      const v=i*yMax/2.24;
-      ctx.fillText(v.toFixed(1),left-5,y(v)+3);
-      ctx.strokeStyle='#30323a';ctx.beginPath();ctx.moveTo(left,y(v));ctx.lineTo(W-13,y(v));ctx.stroke();
+    for(const v of (H<110?[0,128,255]:[0,64,128,192,255])){
+      ctx.fillStyle=v===255?'#ffc172':'#b8bfcc';
+      ctx.fillText(v,left-5,y(v)+3);
+      ctx.strokeStyle=v===255?'#815642':'#30323a';
+      ctx.beginPath();ctx.moveTo(left,y(v));ctx.lineTo(W-13,y(v));ctx.stroke();
     }
-    ctx.textAlign='center';
-    for(let n=400;n<680;n+=W>295?40:70)ctx.fillText(String(n),x((n-firstNm)/stepNm),H-6);
+    ctx.fillStyle='#b8bfcc';ctx.textAlign='center';
+    for(let n=400;n<680;n+=W>335?40:70)ctx.fillText(String(n),x((n-firstNm)/stepNm),H-6);
     ctx.textAlign='right';ctx.fillText('680 nm',W-2,H-6);
-    function curve(scale,color,dash=[]){
-      ctx.beginPath();
-      spectrum.forEach((v,i)=>ctx.lineTo(x(i),y(v*scale)));
-      ctx.strokeStyle=color;ctx.lineWidth=dash.length?1.4:2;ctx.setLineDash(dash);ctx.stroke();ctx.setLineDash([]);
+    // Mark every saturated wavelength, including disjoint bands.
+    for(let i=0;i<=end;i++){
+      if(!samples[i].clipped)continue;
+      const start=i;
+      while(i<end&&samples[i+1].clipped)i++;
+      const l=x(Math.max(0,start-.5)),w=x(Math.min(end,i+.5))-l;
+      ctx.fillStyle='#ff805522';ctx.fillRect(l,y(255),w,y(0)-y(255));
+      ctx.fillStyle='#ff9069';ctx.fillRect(l,y(255)-2,w,4);
     }
-    curve(ratio,'#8de6ed');
-    ctx.lineTo(x(end),y(0));ctx.lineTo(left,y(0));ctx.closePath();
-    const g=ctx.createLinearGradient(0,0,0,H);
-    g.addColorStop(0,'#52d3ff50');g.addColorStop(1,'#52d3ff03');
-    ctx.fillStyle=g;ctx.fill();
-    curve(1,'#cea5fd',[4,3]);
-    ctx.fillStyle='#e2ffff';ctx.beginPath();ctx.arc(x(index),y(spectrum[index]*ratio),3,0,2*Math.PI);ctx.fill();
-    chart.setAttribute('aria-label','Relative fluorescence, wavelength in nm. Peak at '+nm(peak)+' nm, '+fmt(ratio)+' times reference.');
+    function curve(value,color,dash=[]){
+      ctx.beginPath();
+      let moving=false;
+      samples.forEach((s,i)=>{
+        const v=value(s,i);
+        if(v===null){moving=false;return}
+        if(moving)ctx.lineTo(x(i),y(v));else ctx.moveTo(x(i),y(v));
+        moving=true;
+      });
+      ctx.strokeStyle=color;ctx.lineWidth=dash.length?1.3:1.75;
+      ctx.setLineDash(dash);ctx.stroke();ctx.setLineDash([]);
+    }
+    curve(s=>s.high,'#ffc172');
+    curve(s=>s.mean,'#8de6ed');
+    curve((_,i)=>bands[i][0],'#cea5fd',[4,3]);
+    ctx.fillStyle='#e2ffff';ctx.beginPath();
+    ctx.arc(x(current),y(sample.mean??sample.high),3,0,2*Math.PI);ctx.fill();
+    chart.setAttribute('aria-label','Predicted camera counts from 400 to 680 nm. '+
+      $('fl-peak').textContent+'. '+$('fl-readout').textContent);
   }
+  setExposure(referenceMs);
   return {
     sync(uv,irradiance,advanced){
       $('fl-action').hidden=!uv;

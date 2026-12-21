@@ -173,12 +173,24 @@
             </div>
             <div id="lab-status" class="rl-status mono-muted"></div>
             <section id="fl-window" class="lab-map-window" aria-label="Flour fluorescence" hidden>
-                <header class="map-win__head"><strong>Flour fluorescence</strong><span id="fl-ratio"></span>
+                <header class="map-win__head"><strong>Flour fluorescence</strong><span id="fl-peak" aria-live="polite"></span>
                   <button type="button" class="icon-btn" id="fl-close" aria-label="Close fluorescence">✕</button></header>
                 <div class="map-win__body">
-                  <div class="fl-key"><span id="fl-line"></span><span id="fl-base">1 Nichia · 1.2 A</span></div>
-                  <canvas id="fl-chart" aria-label="Relative fluorescence versus wavelength" tabindex="0"></canvas>
+                  <div class="fl-key">
+                    <span id="fl-mean">Line mean</span><span id="fl-high">Brightest zone</span><span id="fl-base">Measured mean</span>
+                  </div>
+                  <canvas id="fl-chart" aria-label="Estimated 8-bit camera counts by wavelength" tabindex="0"></canvas>
                   <div id="fl-readout"></div>
+                  <div class="fl-exposure">
+                    <label for="fl-time">Exposure</label>
+                    <div class="num-wrap"><input id="fl-time" class="num-input" lang="en" type="number" step="any" min="0.05" max="500" value="25.723" aria-label="Exposure time in milliseconds"><span class="num-unit">ms</span></div>
+                    <button class="btn-outline btn-xs" id="fl-reset" title="Restore the measured exposure">Reset 25.723 ms</button>
+                  </div>
+                  <div id="fl-track">
+                    <input type="range" class="slider" id="fl-exposure" min="0" max="4000" step="1" aria-label="Fluorescence exposure time">
+                    <i id="fl-limit"></i>
+                  </div>
+                  <div id="fl-status"><span>0.05 ms</span><strong id="fl-clip" role="status"></strong><span>500 ms</span></div>
                   <div id="fl-note"></div>
                   <div class="expert ctrl__row"><label for="fl-distance">Reference distance (mm)</label><input id="fl-distance" type="number" class="num-input" min="5" max="150" value="20"></div>
                 </div>
