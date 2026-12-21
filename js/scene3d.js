@@ -15,6 +15,7 @@
  * Options: dimensions, dimensionsURL, modelBase, onFallback, onFrame, params,
  * simulation, preset, maxPixelRatio, adaptiveResolution, autoStart.
  */
+import {getBar,disposeBar} from '../bar/js/bar.js';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -577,6 +578,52 @@ function batchStatic(root, skip=/^(LED_Mount_|Bar_Hanger_|Cooling_Port_|Z_Slide|
   return removed;
 }
 
+// Preserve the four routed bar leads. Each pair terminates on one supply.
+function fitDrivers(root) {
+ const loom=root.getObjectByName('SPI_Power_Cables');
+ if(!loom)return;
+ const leads=new Set();
+ for(const band of ['UV','NIR']) for(const side of ['A','B']){
+   const lead=root.getObjectByName('LED_Power_'+band+'_'+side);
+   if(lead){loom.attach(lead);leads.add(lead)}
+ }
+ for(const o of loom.children)if(!leads.has(o))o.visible=false;
+ for(let i=0;i<2;i++){
+   const a=root.getObjectByName('TLight_'+(i+1)),b=root.getObjectByName('TLight_'+(i+1)+'_Aux');
+   if(!a||!b)continue;
+   a.visible=false;b.visible=false;
+   const band=i?'NIR':'UV', unit=new T.Group();
+   unit.name='Driver_'+band;unit.position.lerpVectors(a.position,b.position,.5);root.add(unit);
+   const p=(x,y,z)=>new T.Vector3(x*mm,y*mm,z*mm);
+   const shell=new T.MeshStandardMaterial({color:0x282f38,roughness:.48,metalness:.44});
+   const trim=new T.MeshStandardMaterial({color:0x11151c,roughness:.62});
+   function add(geo,mat,x,y,z){
+     let ob=new T.Mesh(geo,mat);ob.position.copy(p(x,y,z));unit.add(ob);ob.castShadow=true;ob.receiveShadow=true;return ob;
+   }
+   function block(w,h,z,m,offset){add(new T.BoxGeometry(w*mm,h*mm,z*mm),m,0,0,offset)}
+   block(146,98,36,shell,0);block(142,94,5,trim,-19.5);block(144,96,2,trim,19);
+   const cv=document.createElement('canvas');cv.width=896;cv.height=600;
+   const ctx=cv.getContext('2d');ctx.fillStyle='#212731';ctx.fillRect(0,0,896,600);
+   ctx.fillStyle=i?'#fc7146':'#b29aff';ctx.fillRect(38,42,820,14);
+   ctx.font='bold 56px Segoe UI';ctx.fillStyle='#eef1fa';ctx.fillText('KinoCam',55,160);
+   ctx.font='bold 112px Segoe UI';ctx.fillText(band,53,315);
+   ctx.font='38px Consolas';ctx.fillText('LED DRIVER   /   HEAD 0'+(i+1),54,391);
+   ctx.fillStyle='#a1afc5';ctx.fillText('BAR A',90,558);ctx.fillText('BAR B',680,558);
+   const tex=new T.CanvasTexture(cv);tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=8;
+   add(new T.PlaneGeometry(.142,.094),new T.MeshStandardMaterial({map:tex,roughness:.6}),0,0,20.05);
+   for(let sign of [-1,1]){
+     let x=sign*47;
+     add(new T.CylinderGeometry(.005,.005,.012,16),trim,x,-54,0).rotation.x=Math.PI/2;
+     add(new T.CylinderGeometry(.004,.004,.003,16),new T.MeshStandardMaterial({color:i?0xf16a3b:0xaf8bff}),x,-60,0).rotation.x=Math.PI/2;
+   }
+   add(new T.CylinderGeometry(.006,.006,.014,16),trim,0,54,0).rotation.x=Math.PI/2;
+   const mains=new T.CatmullRomCurve3([p(0,59,0),p(0,78,-6),p(15,100,-18),p(50,101,-19)]);
+   add(new T.TubeGeometry(mains,24,.0028,10,false),trim,0,0,0);
+   add(new T.BoxGeometry(.021,.013,.011),trim,54,101,-16);
+   for(let v of [97,105])add(new T.CylinderGeometry(.0018,.0018,.014,10),shell,70,v,-16).rotation.z=Math.PI/2;
+ }
+}
+
 function indexRig(scene,d) {
   const get=name=>scene.getObjectByName(name);
   const carriage=get('Gantry_Z_Carriage');
@@ -910,6 +957,7 @@ export async function createScene3D(element,options={}) {
       root.name=file;
       return root;
     }));
+    fitDrivers(loaded[2]);
     let batched=0;
     for(const root of loaded){
       for(const name of ['Gantry_Base','Gantry_Z_Carriage','External_PC_Group','TLight_1','TLight_1_Aux','TLight_2','TLight_2_Aux','Phase2_Group']) {
@@ -1198,6 +1246,13 @@ export async function createScene3D(element,options={}) {
     });
     state=s;
     rig.update(h,w,fade,s,uvScale,nirScale);
+    barPairs.forEach((pair,i)=>{
+      if(!pair)return;
+      if(pair.parent!==rig.mounts[i])rig.mounts[i].add(pair);
+      installed[i].visible=false;
+      if(ports[i])ports[i].visible=false;
+      if(!i)pair.traverse(o=>{if(o.material?.name==='die'){o.material.emissive.set(s.active_uv_color);o.material.emissiveIntensity=s.phase===1?1.5:s.exposure_open?2.45:.06}});
+    });
     if(prevH!==h||prevBlend!==blend||prevW!==w)renderer.shadowMap.needsUpdate=true;
     if((prevBlend>0.01)!==(blend>0.01)) syncFloorShadow();
     belt.update(w,s.belt_mm,pv);
@@ -1293,6 +1348,27 @@ export async function createScene3D(element,options={}) {
     return port;
   });
   let installed = original.slice();
+  const barPairs=[null,null],barVersion=[0,0];
+  async function setBarDesign(d){
+    const idx=d.led==='nir'?1:0,token=++barVersion[idx];
+    const assemble=await getBar();
+    if(token!==barVersion[idx]||disposed)return;
+    const pair=new T.Group();pair.name=idx?'NIR_B01':'UV_B01';
+    for(let sign of [-1,1]){
+      const part=assemble(d),a=sign*35*Math.PI/180;
+      part.rotation.x=-a;part.scale.set(mm,mm,mm);
+      part.position.set(0,d.L*mm*Math.sin(a),d.L*mm*Math.cos(a));
+      pair.add(part);
+      const points=[[-44,d.L*Math.sin(a),d.L*Math.cos(a)],[-49,d.L*Math.sin(a),d.L*Math.cos(a)],[-52,sign*14,18.5],[-45,sign*14,18.5]].map(p=>new T.Vector3(...p).multiplyScalar(mm));
+      const cord=new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points),26,.0019,12,false),new T.MeshStandardMaterial({color:0x202830}));
+      cord.userData.ownGeometry=true;pair.add(cord);
+    }
+    if(barPairs[idx])disposeBar(barPairs[idx]);
+    barPairs[idx]=pair;rig.mounts[idx].add(pair);installed[idx].visible=false;
+    paths[idx].setLedGeometry(d.L*Math.cos(35*Math.PI/180),-d.L*Math.sin(35*Math.PI/180),true);
+    renderer.shadowMap.needsUpdate=dirty=true;
+  }
+  for(let led of ['nichia','nir'])setBarDesign({L:34,nLed:6,sink:'passive',optic:'rod8',led});
   const serial = [0,0];
   let currentLedSource = [null, null], currentLedLift = [0, 0];
   let lastFilterArgs = null;
@@ -1846,7 +1922,7 @@ export async function createScene3D(element,options={}) {
   const api={
     canvas,scene,camera,renderer,controls,simulation:sim,fallbackModules,
     setParams,setState:setParams,setPreset,setCameraPreset:setPreset,fitRulerToDy,
-    resetView,setAnimated,swapLEDBar,setUvPackage,setLedOpticsOverlay,setHeatsinksVisible,setLedOpticalGeometry,
+    setBarDesign,resetView,setAnimated,swapLEDBar,setUvPackage,setLedOpticsOverlay,setHeatsinksVisible,setLedOpticalGeometry,
     setLightingMode,setSimpleHud,setHighRes,isHighRes:()=>highRes,start,stop,resize,dispose,
     setDimensions(list){hud.setDims(list);dirty=true;},
     /** Fly to a box (mm, world), seen from dir (default 3/4 view). */

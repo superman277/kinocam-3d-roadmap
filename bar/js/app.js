@@ -1,0 +1,752 @@
+/**
+ * KinoCam rod-lens UV line: Lighting Lab (Monte Carlo ray trace, both bars) and Thermal (0.5 mm 3D
+ * voxel model, steady state + 60 min warm-up). Same console layout as the KinoCam repo.
+ * All numbers are simulation estimates; see the design document for assumptions.
+ */
+import {preset} from './presets.js';
+import {smoothField} from '../../js/shaders.js';
+import {fluorescence} from './fluorescence.js';
+import {headDimensions} from './head_dims.js';
+import {SINKS} from './lens_config.js';
+import {duct} from './flow.js';
+import {DEFAULT_DESIGN,NIR_DESIGN, LEDS, OPTICS, traceConfig, checkClearances, lensLayout, ledPoint, toWorld,
+  SLOT_HALF, WALL_IN, WALL_OUT, BOARD_T} from './lens_config.js';
+import {createScene} from './scene.js';
+import {makeFloatingWindow} from './floating_windows.js';
+import {turbo, turboCss, heatGradient, inferno, infernoGradient} from './colormaps.js';
+
+const $ = id => document.getElementById(id);
+const clone = o => JSON.parse(JSON.stringify(o));
+const fmtClock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+// Best distances per optic at 35° with the filter on the LEDs (tools/presets.mjs, 1 M rays).
+const PRESETS=OPTICS;
+const BAND_AREA_CM2 = 5.0 * 0.4, BIN_CM2 = 0.05 * 0.025;
+
+const state = {
+  d: clone(DEFAULT_DESIGN), tab: 'optics', nRays: 1000000, showRays: true, advanced:false, smooth:true, showSpill: true, nShow: 128,
+  trace: null, lm: null, traceKey: '', optId: 0, list: {}, listKey: '',
+  th: {id: 0, worker: null, info: null, nodeOf: null, mat: null, steady: null, snaps: [], key: '', stale: true, busy: false,
+    t: 3600, steadyView: true, playing: false, speed: 60, plane: 'uw', scale: 'absolute', mesh: 0.5, last: 0},
+};
+
+/* ---------------- workers ---------------- */
+let opticsWorker,listWorker;
+
+/* ---------------- scene ---------------- */
+const scene = createScene($('lab-viewport-stage'));
+scene.setDesign(state.d);
+scene.setMode('optics');
+const dimensions=headDimensions(scene,()=>state.d);
+const flour=fluorescence(fitCanvas);
+dimensions.onTab('optics');
+/* ---------------- helpers ---------------- */
+const designKey = d => JSON.stringify(d);
+const opticsKey = d => JSON.stringify([d.led, d.nLed, d.optic, d.gap, d.L, d.tilt, d.yAim, d.filter, d.filterT, d.filterW, d.filterZ0, d.xm, d.Rend, d.hFlour]);
+const heads={nichia:state.d,nir:clone(NIR_DESIGN)};
+const isNir=()=>state.d.led==='nir';
+for(const b of document.querySelectorAll('[data-head]'))b.onclick=()=>{
+  if(state.d===heads[b.dataset.head])return;
+  state.d=heads[b.dataset.head];
+  state.th.plane='uw';setSeg($('seg-plane'),'data-plane','uw');
+  state.list={};state.listKey='';
+  changed();
+};
+function ledPower(Tj) { return ledPoint(state.d, Tj); }
+function hotTj() { const s = state.th.steady; return s && state.th.key === designKey(state.d) ? s.tj : null; }
+function setSeg(groupEl, attr, value) {
+  for (const b of groupEl.querySelectorAll(`[${attr}]`)) {
+    const on = String(b.getAttribute(attr)) === String(value);
+    b.classList.toggle('is-active', on); b.setAttribute('aria-pressed', String(on));
+  }
+}
+function fitCanvas(c, Hcss) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.max(160, Math.round(c.getBoundingClientRect().width || 300));
+  const H = Hcss ?? Math.max(60, Math.round(c.getBoundingClientRect().height || 100));
+  c.style.height = H + 'px';
+  if (c.width !== W * dpr || c.height !== H * dpr) { c.width = W * dpr; c.height = H * dpr; }
+  const ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  return {ctx, W, H};
+}
+
+/* ---------------- tabs, rails, drawers ---------------- */
+for (const btn of document.querySelectorAll('.win-tab')) btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+function switchTab(tab){
+  if(tab==='thermal'&&exploded)toggleExplode();
+  state.tab=tab;clearTimeout(tThermal);dimensions.onTab(tab);
+  for(const el of document.querySelectorAll('[data-view]'))el.classList.toggle('is-active',el.dataset.view==='closeup');
+  for (const btn of document.querySelectorAll('.win-tab')) {
+    const on = btn.dataset.tab === tab; btn.classList.toggle('is-active', on); btn.setAttribute('aria-selected', String(on));
+  }
+  $('panel-optics').hidden = tab !== 'optics';
+  $('panel-thermal').hidden = tab !== 'thermal';
+  scene.attach($(tab === 'optics' ? 'lab-viewport-stage' : 'thermal-viewport-stage'));
+  scene.preset('closeup');
+  scene.setMode(tab === 'thermal' && scene.hasHeat() && !state.th.stale && !!state.th.steady ? 'thermal' : 'optics');
+  if (tab === 'thermal') { if (state.th.stale || state.th.key !== designKey(state.d)) runThermal(); else paintThermal(true); }
+  else {drawMap();if(state.lm)renderLabKpis()}
+}
+function wireRail(attr, prefix, titleEl, titles) {
+  for (const b of document.querySelectorAll(`[${attr}]`)) b.addEventListener('click', () => {
+    const name = b.getAttribute(attr);
+    b.closest('.studio-layout').classList.remove('is-collapsed');
+    for (const o of document.querySelectorAll(`[${attr}]`)) { const on = o === b; o.classList.toggle('is-active', on); o.setAttribute('aria-pressed', String(on)); }
+    for (const p of document.querySelectorAll(`.drawer-pane[id^="${prefix}"]`)) { const on = p.id === prefix + name; p.hidden = !on; p.classList.toggle('is-active', on); }
+    $(titleEl).textContent = titles[name] || name;
+  });
+}
+wireRail('data-lab-drawer', 'lab-drawer-', 'lab-drawer-title', {optics: 'Optics', layout: 'Layout', rays: 'Rays', dims: 'Dimensions'});
+wireRail('data-th-drawer', 'th-drawer-', 'th-drawer-title', {run: 'Heat', sink: 'Heatsink',dims:'Dimensions'});
+$('btn-lab-rail-collapse').addEventListener('click', () => { $('lab-layout').classList.toggle('is-collapsed'); setTimeout(() => scene.resize(), 50); });
+$('btn-th-rail-collapse').addEventListener('click', () => { $('thermal-layout').classList.toggle('is-collapsed'); setTimeout(() => scene.resize(), 50); });
+for(const key of ['lab','th'])$('btn-'+key+'-drawer-close').onclick=()=>$('btn-'+key+'-rail-collapse').click();
+for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => {
+  if(exploded)toggleExplode();
+  scene.preset(b.dataset.view);
+  for (const o of b.parentElement.querySelectorAll('[data-view]')) o.classList.toggle('is-active', o === b);
+});
+makeFloatingWindow($('lab-map-window'), {id: 'rl-lab-map', onResize: () => drawMap()});
+makeFloatingWindow($('th-map-window'), {id: 'rl-th-map', onResize: () => paintThermal(true)});
+$('btn-map-win-min').addEventListener('click', () => $('lab-map-window').classList.toggle('is-min'));
+$('btn-th-map-min').addEventListener('click', () => $('th-map-window').classList.toggle('is-min'));
+$('map-legend').style.background = infernoGradient;
+$('th-bar').style.background = heatGradient;
+
+/* ---------------- controls ---------------- */
+let exploded=false;
+function toggleExplode(){
+ exploded=!exploded;scene.explode(exploded);
+  if(exploded)flour.close();
+  $('fl-action').hidden=exploded||isNir();
+ $('lab-map-window').style.visibility=exploded?'hidden':'';
+  if(!exploded&&state.lm)renderLabKpis();
+ $('exploded').classList.toggle('is-active',exploded);$('exploded').textContent=exploded?'Assemble':'Explode bar';
+}
+$('exploded').onclick=toggleExplode;
+for(const el of [$('cool-choice'),$('sink-choice')]){
+ el.innerHTML=Object.entries(SINKS).map(([k,s])=>'<option value="'+k+'">'+s.label+'</option>').join('');
+ el.onchange=()=>{state.d.sink=el.value;state.d.hs=clone(SINKS[el.value]);changed('sink')};
+}
+const cosine=Math.cos(35*Math.PI/180);
+
+$('seg-nled').addEventListener('click', e => { const b = e.target.closest('[data-nled]'); if (!b) return; if(+b.dataset.nled===state.d.nLed)return;
+  state.d.nLed = +b.dataset.nled;
+  changed(); });
+const sliders = [
+ ['blower-speed',v=>state.d.fanSpeed=v/100,'sink'],['hose-length',v=>state.d.hoseLength=v,'sink'],
+ ['rng-current',v=>state.d.current=v,'sink'],
+ ['rng-L',v=>state.d.L=v/cosine],['th-height',v=>state.d.L=v/cosine],
+ ['rng-h',v=>state.d.hFlour=v]
+];
+for (const [id, set, kind] of sliders) $(id).addEventListener('input', e => { if(!state.advanced)return;set(+e.target.value); changed(kind); });
+$('btn-preset').onclick=()=>{state.d.L=34;state.d.hFlour=0;changed()};
+$('chk-rays').addEventListener('change', e => { state.showRays = e.target.checked; drawRays(); });
+$('chk-spill').addEventListener('change', e => { state.showSpill = e.target.checked; drawRays(); });
+$('chk-ko').addEventListener('change', e => scene.setKeepout(e.target.checked));
+$('chk-led-smooth').onchange=e=>{state.smooth=e.target.checked;drawRays();drawMap()};
+$('chk-irr').onchange=e=>scene.setMap(e.target.checked);
+$('chk-hs').onchange=e=>scene.setSink(e.target.checked);
+$('ray-uniform').onchange=()=>drawRays();
+function setCount(v){
+  state.nShow=Math.max(1,Math.min(8192,Math.round(v||128)));
+  $('ray-count').value=Math.log2(state.nShow)*1000/13;
+  $('ray-value').value=state.nShow;
+  drawRays();
+}
+$('ray-count').oninput=e=>setCount(2**(13*e.target.value/1000));
+$('ray-value').onchange=e=>setCount(+e.target.value);
+for(const b of document.querySelectorAll('[data-ray-count]'))b.onclick=()=>setCount(+b.dataset.rayCount);
+$('sel-rays').addEventListener('change', e => { state.nRays = +e.target.value; state.traceKey = ''; changed(); });
+$('th-ambient').addEventListener('change', e => { state.d.ambient = Math.max(5, Math.min(50, +e.target.value || 25)); changed('sink'); });
+$('seg-mesh').addEventListener('click', e => { const b = e.target.closest('[data-mesh]'); if (!b) return; state.th.mesh = +b.dataset.mesh; setSeg($('seg-mesh'), 'data-mesh', state.th.mesh);  });
+$('seg-plane').addEventListener('click', e => { const b = e.target.closest('[data-plane]'); if (!b) return; state.th.plane = b.dataset.plane; setSeg($('seg-plane'), 'data-plane', state.th.plane); paintThermal(true); });
+$('seg-scale').addEventListener('click', e => { const b = e.target.closest('[data-scale]'); if (!b) return; state.th.scale = b.dataset.scale; setSeg($('seg-scale'), 'data-scale', state.th.scale); paintThermal(true); });
+$('chk-cut').addEventListener('change', e => { if (state.th.info) scene.setCut(e.target.checked, cutX()); });
+$('btn-th-solve').onclick=()=>{if(state.advanced&&state.tab==='thermal')runThermal(true)};
+
+function applyPreset(k){state.d.gap=OPTICS[k].gap}
+
+function syncControls() {
+  const d = state.d;
+  setSeg($('seg-nled'),'data-nled',d.nLed);
+  const el=ledPower(25);
+  $('drive-w').textContent=(d.nLed*el.pEl).toFixed(2)+' W';
+  $('cur-note').textContent=el.pEl.toFixed(2)+' W / LED';
+  const nir=isNir(), maxCurrent=nir ? .70 : 1, input=d.nLed*2*el.pEl;
+  for(let b of document.querySelectorAll('[data-head]')){
+    const active=b.dataset.head===d.led;
+    b.classList.toggle('is-active',active);b.setAttribute('aria-pressed',String(active));
+  }
+  for(const label of document.querySelectorAll('.driver-readout'))label.textContent='1 driver · '+input.toFixed(1)+' W per head · '+(input>50?'80 W class':'50 W class');
+  document.querySelector('.rl-title').textContent=nir?'B01 · NIR 980 · open seat':'B01 · UV 365 · ZWB2';
+  for(let el of document.querySelectorAll('.head-info'))el.textContent=nir?'Open filter seat · estimated 42% efficiency':'Nichia · ZWB2 50 × 12 × 2 mm';
+  flour.sync(!nir&&!exploded,null,state.advanced);
+  $('ray-band').style.setProperty('--ray-color',nir?'#ff7850':'#9e7aff');
+  document.querySelector('[data-plane="xu"]').style.display=nir?'none':'';
+  $('th-filter').parentElement.style.display=nir?'none':'';
+  $('rng-current').max=maxCurrent;
+  $('cur-cap').textContent=maxCurrent.toFixed(2)+' A';
+  $('rng-current').value=d.current;$('val-current').textContent=d.current.toFixed(2)+' A';
+  $('th-height').value=$('rng-L').value=d.L*cosine;
+  $('th-height-value').textContent=$('val-L').textContent=(d.L*cosine).toFixed(1)+' mm';
+  $('along-axis').textContent=d.L.toFixed(1)+' mm along the 35° axis';
+  $('rng-h').value=d.hFlour;$('val-h').textContent=d.hFlour.toFixed(2)+' mm';
+  $('cool-choice').value=$('sink-choice').value=d.sink;
+  if(window.parent!==window)parent.postMessage({kind:'barDesign',d:clone(d)},location.origin);
+  $('th-ambient').value = d.ambient;
+}
+
+let tOptics = 0, tThermal = 0;
+function changed(kind) {
+  const d = state.d;
+  state.th.id++;state.th.worker?.terminate();state.th.busy=false;state.th.info=null;$('btn-th-solve').disabled=true;
+  state.th.steady=null;state.th.snaps=[];state.th.playing=false;
+  clearTimeout(tThermal);
+  $('th-kpis').textContent='Updating model…';
+  for(let id of ['th-tj','th-steady','th-note','th-power-facts','th-holder','th-filter'])if($(id))$(id).textContent='–';
+  for(let id of ['th-section','th-chart'])if($(id))$(id).getContext('2d').clearRect(0,0,$(id).width,$(id).height);
+  setState('Waiting for current design',0);scene.setMode(state.tab==='thermal'?'building':'optics');
+  if(kind!=='sink'){
+    $('loss-facts').textContent='';$('lab-map-window').style.opacity='.4';$('map-win-sub').textContent='Updating…';
+    state.optId++;state.traceKey='';state.trace=null;state.lm=null;scene.setRays(null,d);opticsWorker?.terminate();
+    $('lab-kpis').textContent='Updating beam…';
+  }
+  syncControls();renderList();
+  scene.setDesign(d);
+  renderClearance(); renderDims(); renderSinkFacts();
+  state.th.stale = true;
+  if(kind!=='sink'){clearTimeout(tOptics);if(fixed(d))runOptics();else tOptics=setTimeout(runOptics,130)}
+  else if(state.trace&&state.lm){renderLabKpis();renderList();drawMap();$('btn-th-solve').disabled=false;}
+  if(state.tab==='thermal' && kind==='sink')tThermal=setTimeout(runThermal,state.advanced?110:0);
+  else { scene.setMode(state.tab==='thermal'?'building':'optics'); }
+}
+
+/* ---------------- optics ---------------- */
+function fixed(d) {
+  return d.L===DEFAULT_DESIGN.L && d.hFlour===0 && state.nRays===1000000;
+}
+async function runOptics() {
+  const d = state.d, key = opticsKey(d) + state.nRays;
+  if (key === state.traceKey && state.trace) { afterTrace(); return; }
+  const id=++state.optId;
+  opticsWorker?.terminate();
+  if(fixed(d)){
+    listWorker?.terminate();state.listKey='';
+    $('lab-status').textContent='';
+    try{
+      const data=await preset(clone(d));
+      if(id!==state.optId)return;
+      state.trace=data.res;state.lm=data.lm;state.list=data.list;state.traceKey=key;
+      afterTrace();
+    }catch(err){
+      if(id!==state.optId)return;
+      console.error(err);
+      $('lab-status').textContent='Preset unavailable · select the optic to retry';
+      $('th-status').textContent='Preset unavailable';
+    }
+    return;
+  }
+  opticsWorker=new Worker(new URL('./optics_worker.js',import.meta.url),{type:'module'});
+  $('lab-status').textContent = 'Tracing rays…';
+  opticsWorker.onmessage = e => {
+    const m = e.data; if (m.id !== state.optId) return;
+    if (m.error) { $('lab-status').textContent = 'Trace error: ' + m.error; return; }
+    if (m.progress !== undefined) { $('lab-status').textContent = `Tracing ${(state.nRays / 1e6).toFixed(1)} M rays · ${Math.round(100 * m.progress)} %`; return; }
+    state.trace = m.res; state.lm = m.lm; state.traceKey = key;
+    $('lab-status').textContent = '';
+    afterTrace();
+  };
+  opticsWorker.postMessage({id, cfg: traceConfig(d), nRays: state.nRays, seed: 1, keepPaths: 14500, bars: d.bars});
+  runList();
+}
+function afterTrace() {
+  $('btn-th-solve').disabled=false;
+  $('lab-map-window').style.opacity='1';renderLabKpis(); renderLosses(); drawMap(); drawRays(); renderList();
+  if (state.tab === 'thermal' && state.th.stale && !state.th.busy) runThermal();
+}
+function drawRays() {
+  const {smooth,showRays,showSpill,nShow}=state;
+  $('led-draw-label').textContent=smooth?'Light':'Rays';
+  $('ray-key').hidden=!showRays;
+  $('ray-band').textContent=(isNir()?'NIR':'UV')+(smooth?' · Ray density':' · Target');
+  for(const el of $('ray-key').querySelectorAll('span:not(#ray-band)'))el.hidden=smooth||!showSpill;
+  $('ray-source').textContent=fixed(state.d)?'Pre-traced · 1 M rays':'Live trace';
+  for(const el of document.querySelectorAll('[data-ray-count],#ray-count,#ray-value,#ray-uniform')){
+    el.disabled=smooth||!showRays;
+    el.classList.toggle('is-active',!el.disabled&&+el.dataset.rayCount===nShow);
+  }
+  if (!state.trace) return;
+  scene.setRays(state.trace.paths,state.d,{show:showRays,spill:showSpill,maxRays:nShow,smooth,uniform:$('ray-uniform').checked});
+}
+/** W per ray-weight for the head: each bar emits nLed × P_opt. */
+function wattsPerRay(Tj) { return state.d.nLed * ledPower(Tj).pOpt / state.trace.nRays; }
+function lineNumbers() {
+  const hot = hotTj(), Tj = hot ?? 25;
+  const pLine = state.lm.etaBand * state.d.bars * state.d.nLed * ledPower(Tj).pOpt;
+  return {Tj, hot: hot !== null, pLine, E: pLine / BAND_AREA_CM2};
+}
+function renderLabKpis() {
+  if (!state.lm) return;
+  const n = lineNumbers();
+  flour.sync(!isNir()&&!exploded,n.E,state.advanced);
+  $('lab-kpis').innerHTML = `
+    <div class="lab-kpi"><span class="lab-kpi__lbl">Line power</span><strong class="lab-kpi__val">${n.pLine.toFixed(2)} W</strong></div>
+    <div class="lab-kpi"><span class="lab-kpi__lbl">Irradiance</span><strong class="lab-kpi__val">${n.E.toFixed(2)} W/cm²</strong></div>
+`;
+
+}
+function renderLosses() {
+  const t = state.trace, lm = state.lm, L = t.loss, A = t.absorbed;
+  const row = (k, v, cls = '') => `<span>${k}</span><strong class="${cls}">${(100 * v).toFixed(1)} %</strong>`;
+  $('loss-facts').innerHTML = [
+    row('On the 4 mm line', lm.etaBand, 'is-ok'),
+    row('On the belt outside it', Math.max(0, t.flour - lm.etaBand)),
+    isNir()?'':row('Absorbed in the ZWB2', A.filter || 0),
+    row('Blocked by holder, rod mount', L.apertures + L.walls + L.edges),
+    row('Reflected back (Fresnel)', L.fresnel + L.tir),
+    row('Absorbed in front optic',(A.rod||0)+(A.lens||0)),
+    row('Escaped, other', L.escaped + L.board),
+
+  ].join('');
+}
+function renderClearance() {
+  const c = checkClearances(state.d);
+  const r = (k, v, ok, unit = ' mm') => `<span>${k}</span><strong class="${ok ? 'is-ok' : 'is-bad'}">${v.toFixed(1)}${unit}</strong>`;
+  $('clear-facts').innerHTML = [
+    r('Camera keep-out margin', c.keepout, c.keepout >= 0.3),
+    r('Lowest metal above belt', c.metalZ, c.metalZ >= 3.5),
+    c.glassZ>1e6?'':r('Lowest glass above belt', c.glassZ, c.glassZ >= 7.5),
+
+  ].join('');
+}
+function renderDims(){
+  dimensions.refresh();
+
+}
+function renderSinkFacts(){
+ const d=state.d,s=d.hs,flow=d.sink==='duct'?duct({speed:d.fanSpeed,length:d.hoseLength}):null;
+ $('duct-settings').hidden=!flow;
+ $('blower-val').textContent=($('blower-speed').value=Math.round(100*d.fanSpeed))+'%';
+ $('hose-val').textContent=($('hose-length').value=d.hoseLength)+' m';
+ $('sink-facts').innerHTML='<span>Reference envelope</span><strong>80 × '+(s.uIn+s.uOut)+' × '+(5+s.finH)+' mm</strong><span>Machined body</span><strong>6063 Al</strong><p>'+(flow?'Seven enclosed passages. Two 18 mm ID hoses per bar lead to a remote clean inlet and an extraction blower. Test leaks before using powder.':d.sink==='eff'?'Approximation from a photograph. Interface and heat transfer need measurement.':'Natural convection in still air. Check the filter peak as well as the LED junction.')+'</p>';
+ const p=$('duct-facts');p.textContent='';
+ if(flow){
+  p.innerHTML='<strong>One remote blower per bar</strong><canvas width="380" height="80"></canvas>Channel speed · 0 to '+(Math.max(...flow.mesh.field)*flow.v).toFixed(1)+' m/s<br>'+ (flow.q*60000).toFixed(1)+' L/min · '+flow.pressure.toFixed(0)+' Pa · Re '+flow.Re.toFixed(0)+'<br>Hoses '+flow.hose.toFixed(1)+' Pa · fins '+flow.fins.toFixed(1)+' Pa<br>Fully developed duct model. Estimated fan curve. Leak rate unverified.';
+  let ctx=p.querySelector('canvas').getContext('2d'),{field,M,N}=flow.mesh,peak=Math.max(...field);
+  for(let j=0;j<=M;j++)for(let i=0;i<=N;i++){let f=field[j*(N+1)+i]/peak;ctx.fillStyle='hsl('+(235-62*f)+' 78% '+(12+54*f)+'%)';ctx.fillRect(j*380/(M+1),i*80/(N+1),3,5)}
+ }
+}
+let listQueue = [];
+function runList() {
+  const d = state.d;
+  const key = JSON.stringify([d.L,d.led, d.nLed, d.current, d.tilt, d.filter, d.filterZ0, d.hFlour, d.bars]);
+  if (key === state.listKey) return;
+  state.listKey = key; state.list = {};renderList();
+  listWorker?.terminate();listWorker=new Worker(new URL('./optics_worker.js', import.meta.url),{type:'module'});
+  listQueue=Object.keys(PRESETS);
+  renderList();
+  nextList(key);
+}
+function nextList(key) {
+  if (key !== state.listKey || !listQueue.length) return;
+  const optic = listQueue.shift();
+  const d = {...clone(state.d), optic};
+  d.gap=PRESETS[optic].gap;
+  listWorker.onmessage = e => {
+    const m = e.data; if (m.progress !== undefined) return;
+    if (key !== state.listKey) return;
+    if (!m.error) state.list[optic] = {eta: m.lm.etaBand, U: m.lm.U, clear: checkClearances(d), d};
+    renderList(); nextList(key);
+  };
+  listWorker.postMessage({id: 1, cfg: traceConfig(d), nRays: 200000, seed: 2, keepPaths: 0, bars: d.bars});
+}
+function renderList() {
+  const d = state.d, P = ledPower(hotTj()??25).pOpt;
+  if(state.lm&&state.traceKey===opticsKey(d)+state.nRays)state.list[d.optic]={eta:state.lm.etaBand,clear:checkClearances(d),d};
+  const vals = Object.keys(PRESETS).map(k => state.list[k] ? state.list[k].eta * d.bars * d.nLed * P : 0);
+  const mx = Math.max(...vals, 1e-9);
+  $('optic-list').innerHTML = Object.keys(PRESETS).map((k, i) => {
+    const o = OPTICS[k], r = state.list[k], active = k === d.optic, v = vals[i];
+    const blocked = r && !r.clear.ok;
+    return `<button type="button" role="option" aria-selected="${active}" class="study-bar-row ${active ? 'is-active' : ''} ${blocked ? 'is-blocked' : ''}" data-optic="${k}" title="${esc(o.label)}">
+      <span class="study-bar-top"><span class="study-bar-title"><span class="study-bar-name">${esc(o.short)}</span>${k === 'rod8' ? '<span class="study-tag study-tag--win">Default</span>' : ''}</span>
+      <span class="study-bar-val">${r ? `${v.toFixed(2)} W <small>(${(100 * r.eta).toFixed(0)}%)</small>` : '…'}</span></span>
+      <span class="study-bar-track"><span class="study-bar-fill" style="width:${(100 * v / mx).toFixed(1)}%"></span></span></button>`;
+  }).join('');
+  for (const b of $('optic-list').querySelectorAll('[data-optic]')) b.addEventListener('click', () => {
+    state.d.optic = b.dataset.optic; applyPreset(state.d.optic); changed();
+  });
+}
+
+/* irradiance map + profiles */
+function drawMap() {
+  const t = state.trace, lm = state.lm; if (!t || !lm) return;
+  const {nx, ny, xHalf, yHalf} = t, head = state.smooth ? (lm.smooth??=smoothField(lm.head,ny,nx,1.35,false)) : lm.head;
+  const n = lineNumbers(), Tj = n.Tj, k = wattsPerRay(Tj) / BIN_CM2;   // W/cm2 per ray-weight per bin
+  let mx = 0; for (let i = 0; i < head.length; i++) mx = Math.max(mx, head[i]);
+  const Emax = mx * k;
+  $('map-legend-max').textContent = Emax.toFixed(2) + ' W/cm²';
+  $('map-win-sub').textContent = `${state.d.bars === 2 ? '2 bars' : '1 bar'} · ${n.hot ? 'hot' : 'cold'} LEDs`;
+  scene.setIrradiance(head, nx, ny, mx);
+  const c = $('emap-canvas');
+  const W0 = Math.max(160, Math.round(c.getBoundingClientRect().width || 300));
+  const {ctx, W, H} = fitCanvas(c, Math.round(W0 * (2 * yHalf) / (2 * xHalf)));
+  const img = new ImageData(nx, ny);
+  for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) {
+    const v = head[iy * nx + ix] / mx, [r, g, b] = inferno(v), o = ((ny - 1 - iy) * nx + ix) * 4;
+    img.data[o] = r; img.data[o + 1] = g; img.data[o + 2] = b; img.data[o + 3] = 255;
+  }
+  const off = new OffscreenCanvas(nx, ny); off.getContext('2d').putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true; ctx.drawImage(off, 0, 0, W, H);
+  const px = x => (x + xHalf) / (2 * xHalf) * W, py = y => (yHalf - y) / (2 * yHalf) * H;
+  ctx.setLineDash([4, 3]); ctx.strokeStyle = 'rgba(125,211,252,.85)'; ctx.lineWidth = 1;
+  ctx.strokeRect(px(-25), py(2), px(25) - px(-25), py(-2) - py(2)); ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(244,244,246,.85)'; ctx.font = '10px "JetBrains Mono", monospace';
+  ctx.fillText('50 × 4 mm line', px(-25) + 3, py(2) - 4);
+  drawProfiles(k);
+}
+function drawProfiles(k) {
+  const t = state.trace, lm = state.lm, {nx, ny, xBin, yBin, xHalf, yHalf} = t;
+  const {ctx, W, H} = fitCanvas($('prof-canvas'));
+  const bandBins = Math.round(4 / yBin), lenBins = Math.round(50 / xBin);
+  const along = lm.prof.map(v => v * k / bandBins);                    // mean over the 4 mm band
+  const across = lm.across.map(v => v * k / lenBins);                  // mean over the 50 mm length
+  const half = (W - 12) / 2;
+  const plot = (x0, w, xs, ys, xmin, xmax, title, unit, mark) => {
+    const pl = 30, pr = 4, pt = 16, pb = 16, ymax = Math.max(...ys) * 1.1 || 1;
+    const sx = x => x0 + pl + (w - pl - pr) * (x - xmin) / (xmax - xmin), sy = y => pt + (H - pt - pb) * (1 - y / ymax);
+    ctx.strokeStyle = 'rgba(255,255,255,.08)'; ctx.fillStyle = '#8b8f9c'; ctx.font = '9.5px "JetBrains Mono", monospace';
+    for (let f = 0; f <= 1.001; f += 0.5) { const y = f * ymax / 1.1; ctx.beginPath(); ctx.moveTo(sx(xmin), sy(y)); ctx.lineTo(sx(xmax), sy(y)); ctx.stroke(); ctx.textAlign = 'right'; ctx.fillText(y.toFixed(1), x0 + pl - 3, sy(y) + 3); }
+    ctx.textAlign = 'center';
+    for (const xv of [xmin, 0, xmax]) ctx.fillText(String(xv), sx(xv), H - 4);
+    if (mark) { ctx.setLineDash([3, 3]); ctx.strokeStyle = 'rgba(125,211,252,.6)'; for (const m of mark) { ctx.beginPath(); ctx.moveTo(sx(m), pt); ctx.lineTo(sx(m), H - pb); ctx.stroke(); } ctx.setLineDash([]); }
+    ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 1.5; ctx.beginPath();
+    xs.forEach((x, i) => { const X = sx(x), Y = sy(ys[i]); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); ctx.stroke();
+    ctx.textAlign = 'left'; ctx.fillStyle = '#c9ccd6'; ctx.fillText(title, x0 + pl, 10);
+    ctx.textAlign = 'right'; ctx.fillStyle = '#8b8f9c'; ctx.fillText(unit, x0 + w - pr, 10);
+  };
+  const xs = Array.from({length: nx}, (_, i) => -xHalf + (i + .5) * xBin), ys = Array.from({length: ny}, (_, i) => -yHalf + (i + .5) * yBin);
+  plot(0, half, xs, along, -xHalf, xHalf, 'Along X, mm', 'W/cm²', [-25, 25]);
+  plot(half + 12, half, ys, across, -yHalf, yHalf, 'Across Y, mm', 'W/cm²', [-2, 2]);
+}
+
+/* ---------------- thermal ---------------- */
+function runThermal(detailed=false) {
+  const quick=!(detailed===true&&state.advanced);
+  const th = state.th, d = state.d;
+  if (!state.trace || state.traceKey !== opticsKey(d) + state.nRays) { clearTimeout(tOptics);setState('Tracing LED loads…',0);runOptics(); th.stale = true; return; }
+  clearTimeout(tThermal);if(th.worker)th.worker.terminate();
+  th.worker = new Worker(new URL('./thermal_worker.js', import.meta.url), {type: 'module'});
+  const id = ++th.id, key = designKey(d), t0 = performance.now();
+  const mesh=quick?1:th.mesh;
+  $('btn-th-solve').disabled=!quick;
+  $('th-filter-label').textContent=quick?'Filter · section':'Filter max';
+  scene.setMode('building');th.info=null;
+  $('th-clock').textContent='Steady state';
+  $('th-kpis').textContent='Updating model…';
+  for(let id of ['th-tj','th-steady','th-note','th-power-facts','th-filter'])$(id).textContent='–';
+  for(let id of ['th-section','th-chart'])$(id).getContext('2d').clearRect(0,0,$(id).width,$(id).height);
+  th.busy = true; th.stale = false; th.snaps = []; th.steady = null; th.key = key;th.quick=quick; th.playing = false;
+  $('btn-th-play').textContent = '▶ Play';
+  setState(quick?'Solving cross section…':`Building ${mesh} mm model…`, 0);
+  const tr = state.trace;
+  th.worker.onerror=e=>{
+    if(id!==th.id)return;
+    $('btn-th-solve').disabled=false;
+    th.stale=true;th.busy=false;setState('Thermal calculation failed',0);
+  };
+  th.worker.onmessage = e => {
+    const m = e.data; if (m.id !== th.id) return;
+    if (m.stage === 'quick') {
+      th.busy=false; th.steady=m.steady;th.snaps=m.snaps;
+      th.worker.terminate();
+      setState('2D cross section · row average',1);
+      renderLabKpis();renderList();
+      if(state.tab==='thermal')scene.setMode('thermal');else drawMap();
+      paintThermal(true);
+      return;
+    }
+    if(m.stage==='error'){$('btn-th-solve').disabled=false;th.stale=true;setState('Solver error: '+m.error,0);th.busy=false;return}
+    if (m.stage === 'model') {
+      th.info = m.nodeInfo; th.nodeOf = m.nodeOf; th.mat = m.mat; th.nodeU = m.nodeU; th.nodeW = m.nodeW;
+      scene.setHeatModel(m.nodeInfo, m.nodeOf, m.mat, m.nodeU, m.nodeW, m.plateT, d);
+      if ($('chk-cut').checked) scene.setCut(true, cutX());
+      scene.setMode(state.tab==='thermal'?'building':'optics');
+      if(!quick)setState(`${(m.nodeInfo.nNodes / 1000).toFixed(0)} k cells · solving steady state…`, 0.02);
+    } else if (m.stage === 'progress') {
+      const p = m.phase === 'steady' ? 0.02 + 0.18 * m.p : 0.2 + 0.8 * m.p;
+      setState(m.phase === 'steady' ? `Steady state ${Math.round(100 * m.p)} %` : `Warm-up ${fmtClock(3600 * m.p)} of 60:00 solved`, p);
+    } else if (m.stage === 'steady') {
+      th.steady = {T: m.T, tj: m.tj, tSolder: m.tSolder, stats: m.stats, heat: m.heat};
+      renderLabKpis();renderList();if(state.tab==='optics')drawMap();else scene.setMode('thermal');
+      paintThermal(true);
+    } else if (m.stage === 'snap') {
+      th.snaps[m.i] = {t: m.t, T: m.T, hist: m.hist};
+      paintThermal(m.i % 3 === 0);
+    } else if (m.stage === 'done') {
+      th.busy = false;th.worker.terminate();$('btn-th-solve').disabled=false;
+      setState(`${(th.info.nNodes / 1000).toFixed(0)} k cells of ${mesh} mm · solved in ${((performance.now() - t0) / 1000).toFixed(0)} s`, 1);
+      paintThermal(true);
+    }
+  };
+  th.worker.postMessage({id, quick, design: d, h: mesh, trace: {filtMap: tr.filtMap, nfx: tr.nfx, nfu: tr.nfu, fx: tr.fx, fu: tr.fu, cfg: tr.cfg, loss: tr.loss, absorbed: tr.absorbed}});
+}
+function setState(text, p) {
+  $('th-solve-state').textContent = text; $('th-status').textContent = p < 1 ? text : '';
+  $('th-progress').style.width = (100 * Math.max(0, Math.min(1, p))) + '%';
+}
+function cutX() { const info = state.th.info; return info ? (info.ledX[0] || 0) + info.h / 2 : 0; }
+
+// time controls
+const timeEl = $('th-time');
+timeEl.addEventListener('input', () => { state.th.t = +timeEl.value; state.th.steadyView = false; paintThermal(true); });
+$('btn-th-reset').addEventListener('click', () => { state.th.t = 0; state.th.steadyView = false; paintThermal(true); });
+$('btn-th-steady').addEventListener('click', () => { state.th.steadyView = !state.th.steadyView; paintThermal(true); });
+for (const b of document.querySelectorAll('[data-th-speed]')) b.addEventListener('click', () => { state.th.speed = +b.dataset.thSpeed; setSeg(b.parentElement, 'data-th-speed', state.th.speed); });
+$('btn-th-play').addEventListener('click', () => {
+  const th = state.th; th.playing = !th.playing;
+  if (th.playing) { th.steadyView = false; if (th.t >= 3599) th.t = 0; th.last = performance.now(); requestAnimationFrame(play); }
+  $('btn-th-play').textContent = th.playing ? '❚❚ Pause' : '▶ Play';
+});
+function play(now) {
+  const th = state.th; if (!th.playing) return;
+  const dt = (now - th.last) / 1000; th.last = now;
+  const solved = th.snaps.length ? th.snaps[th.snaps.length - 1].t : 0;
+  th.t = Math.min(3600, Math.min(solved, th.t + dt * th.speed));
+  paintThermal(true);
+  if (th.t >= 3600) { th.playing = false; $('btn-th-play').textContent = '▶ Play'; return; }
+  requestAnimationFrame(play);
+}
+function sampleAt(t) {
+  const s = state.th.snaps; if (!s.length) return null;
+  let i = 0; while (i + 1 < s.length && s[i + 1] && s[i + 1].t <= t) i++;
+  const a = s[i], b = s[i + 1];
+  if (!b || b.t <= a.t) return {T: a.T, hist: a.hist, t: a.t};
+  const f = (t - a.t) / (b.t - a.t), T = new Float32Array(a.T.length);
+  for (let n = 0; n < T.length; n++) T[n] = a.T[n] + f * (b.T[n] - a.T[n]);
+  const hist = {}; for (const k in a.hist) hist[k] = a.hist[k] === null ? null : a.hist[k] + f * (b.hist[k] - a.hist[k]);
+  return {T, hist, t};
+}
+function paintThermal(force) {
+  const th = state.th; if (!th.info) return;
+  if (!force && th.steadyView) return;
+  const solved = th.snaps.length ? th.snaps[th.snaps.length - 1].t : -1;
+  const useSteady = th.steadyView || solved < 0;
+  const smp = useSteady ? null : sampleAt(Math.min(th.t, solved));
+  const field = useSteady ? th.steady?.T : smp?.T;
+  if (!field) return;
+  const st = th.steady, Ta = state.d.ambient, led = LEDS[state.d.led];
+  const tj = useSteady ? st.tj : smp.hist.tj, fmax = useSteady ? st.stats.filter?.max : smp.hist.filterMax;
+  let lo = Ta, hi = Math.max(led.tjMax, Ta + 10);
+  if (th.scale === 'gradient') {
+    lo = Infinity; hi = -Infinity; for (let n = 0; n < field.length; n++) { lo = Math.min(lo, field[n]); hi = Math.max(hi, field[n]); }
+    if (hi - lo < 1) hi = lo + 1;
+  }
+  scene.colorHeat(field, lo, hi);
+  timeEl.value = String(Math.round(useSteady ? 3600 : th.t)); timeEl.style.setProperty('--fill', (100 * (useSteady ? 3600 : th.t) / 3600) + '%');
+  $('btn-th-steady').setAttribute('aria-pressed', String(useSteady));
+  $('th-clock').textContent = useSteady ? 'Steady state' : 't = ' + fmtClock(th.t) + (th.t > solved + 1 ? ' (solving)' : '');
+  const cls = v => v >= led.tjMax ? 'is-bad' : v >= 85 ? 'is-warn' : '';
+  $('th-tj').textContent = tj.toFixed(1) + ' °C'; $('th-tj').className = cls(tj);
+  $('th-filter').classList.toggle('is-warn',fmax>=85);
+  $('th-filter').textContent = fmax != null ? fmax.toFixed(1) + ' °C' : '–';
+  $('th-steady').textContent = st ? st.tj.toFixed(1) + ' °C' : '…'; $('th-steady').className = st ? cls(st.tj) : '';
+  const dec = th.scale === 'gradient' ? 1 : 0;
+  $('th-bar-lo').textContent = lo.toFixed(dec) + ' °C'; $('th-bar-hi').textContent = (th.scale === 'absolute' ? '≥' : '') + hi.toFixed(dec) + ' °C';
+  $('th-map-sub').textContent = useSteady ? 'Steady state' : 't ' + fmtClock(th.t);
+  drawSection(field, lo, hi, tj);
+  drawChart(useSteady ? null : th.t);
+  renderThKpis(useSteady, smp);
+  if (st) {
+    const bad = st.tj >= led.tjMax, warn = !bad && st.tj >= 85;
+    $('th-note').className = 'heat-note' + (bad ? ' is-bad' : '');
+    $('th-note').textContent=bad?'Junction limit exceeded.':warn?'Above the 85 °C junction target.':
+      fmax>=85&&th.quick?'Glass above 85 °C. Check the local peak in Advanced.':'';
+  }
+}
+function renderThKpis(useSteady, smp) {
+  const th = state.th, st = th.steady; if (!st) return;
+  const h = useSteady ? null : smp?.hist;
+  const tjNow = h ? h.tj : st.tj, sink = h ? h.heatsinkMean : st.stats.heatsink.mean;
+  // 95 % warm-up time of the junction
+  let t95 = null;
+  const s = th.snaps.filter(Boolean);
+  if (s.length) { const T0 = s[0].hist.tj, target = T0 + 0.95 * (st.tj - T0); for (const q of s) if (q.hist.tj >= target) { t95 = q.t; break; } }
+  const pEl = st.heat.pEl * state.d.nLed, pOpt = st.heat.pOpt * state.d.nLed;
+  $('th-kpis').innerHTML = `
+    <div class="lab-kpi"><span class="lab-kpi__lbl">${useSteady ? 'Steady LED' : 'LED now'}</span><strong class="lab-kpi__val ${tjNow >= LEDS[state.d.led].tjMax ? 'is-bad' : tjNow < 85 ? 'is-ok' : ''}">${tjNow.toFixed(1)} °C</strong></div>
+    <div class="lab-kpi"><span class="lab-kpi__lbl">95 % warm-up</span><strong class="lab-kpi__val">${t95 !== null ? fmtClock(t95) + ' min' : th.busy ? 'solving…' : '> 60 min'}</strong></div>
+    <div class="lab-kpi"><span class="lab-kpi__lbl">Heatsink</span><strong class="lab-kpi__val">${sink.toFixed(1)} °C</strong></div>
+    <div class="lab-kpi"><span class="lab-kpi__lbl">Board</span><strong class="lab-kpi__val">${(h ? h.boardMax : st.stats.board.max).toFixed(1)} °C</strong></div>`;
+  $('th-power-facts').innerHTML = `
+    <span>Electrical per bar</span><strong>${pEl.toFixed(1)} W</strong>
+    <span>${isNir()?'NIR':'UV'} emitted per bar (hot)</span><strong>${pOpt.toFixed(2)} W</strong>
+    <span>Heat per bar</span><strong>${(pEl - pOpt * (state.lm ? (state.trace.flour+state.trace.loss.escaped) : 0)).toFixed(1)} W</strong>
+    <p>Stray reflections are treated as heat in the enclosure. ${isNir()?'Assumed 1.55 V, 6 K/W and 42% efficiency at 25 °C.':'Filter transmission is estimated.'} Verify temperatures on a prototype.</p>`;
+}
+/** Slice of a node field: 'uw' at x index i, 'xw' at u index j, 'xu' at w index k. */
+function slice(field, plane, idx) {
+  const {nx, nu, nw} = state.th.info, nodeOf = state.th.nodeOf, id = (i, j, k) => (k * nu + j) * nx + i;
+  if (plane === 'uw') { const o = new Float32Array(nu * nw).fill(NaN); for (let k = 0; k < nw; k++) for (let j = 0; j < nu; j++) { const n = nodeOf[id(idx, j, k)]; if (n >= 0) o[k * nu + j] = field[n]; } return o; }
+  if (plane === 'xw') { const o = new Float32Array(nx * nw).fill(NaN); for (let k = 0; k < nw; k++) for (let i = 0; i < nx; i++) { const n = nodeOf[id(i, idx, k)]; if (n >= 0) o[k * nx + i] = field[n]; } return o; }
+  const o = new Float32Array(nx * nu).fill(NaN); for (let j = 0; j < nu; j++) for (let i = 0; i < nx; i++) { const n = nodeOf[id(i, j, idx)]; if (n >= 0) o[j * nx + i] = field[n]; } return o;
+}
+function drawSection(field, lo, hi, tj) {
+  const th = state.th, info = th.info, d = state.d, c = $('th-section');
+  const {nx, nu, nw, h, uMin, wMin} = info;
+  const W0 = Math.max(200, Math.round(c.getBoundingClientRect().width || 340));
+  const lut = i => turbo(i);
+  let img, cw, ch, scale, drawExtra;
+  let hot = -Infinity, hotXY = null;
+  if (th.plane === 'uw') {
+    // world view of the cut through the LED nearest the middle: both bars, belt at the bottom
+    const iL = Math.max(0, Math.min(nx - 1, Math.floor(info.ledX[0] / h)));
+    const s = slice(field, 'uw', iL);
+    const t = d.tilt * Math.PI / 180, st = Math.sin(t), ct = Math.cos(t);
+    // frame the solid cells of this cut (both bars), plus the belt and a margin
+    let Ymax = 6, Zmax = 10;
+    for (let k = 0; k < nw; k++) for (let j = 0; j < nu; j++) {
+      if (Number.isNaN(s[k * nu + j])) continue;
+      const [Yc, Zc] = toWorld(d, uMin + (j + .5) * h, wMin + (k + .5) * h);
+      Ymax = Math.max(Ymax, Math.abs(Yc) + 3); Zmax = Math.max(Zmax, Zc + 3);
+    }
+    const res = 0.25; cw = Math.ceil(2 * Ymax / res); ch = Math.ceil((Zmax + 2) / res);
+    img = new ImageData(cw, ch);
+    for (let py = 0; py < ch; py++) for (let px = 0; px < cw; px++) {
+      const Yw = -Ymax + (px + .5) * res, Z = Zmax - (py + .5) * res;
+      if (d.bars === 1 && Yw < 0) continue;
+      const Y = Math.abs(Yw) - d.yAim;
+      const u = Y * ct - Z * st, a = Y * st + Z * ct, w = d.L - a;
+      const j = Math.floor((u - uMin) / h), k = Math.floor((w - wMin) / h);
+      if (j < 0 || j >= nu || k < 0 || k >= nw) continue;
+      const v = s[k * nu + j]; if (Number.isNaN(v)) continue;
+      if (v > hot) { hot = v; hotXY = [px, py]; }
+      const [r, g, b] = lut((v - lo) / (hi - lo)), o = (py * cw + px) * 4;
+      img.data[o] = 255 * r; img.data[o + 1] = 255 * g; img.data[o + 2] = 255 * b; img.data[o + 3] = 255;
+    }
+    drawExtra = (ctx, sc, ox, oy) => {
+      const X = Y => ox + (Y + Ymax) / res * sc, Zp = Z => oy + (Zmax - Z) / res * sc;
+      ctx.strokeStyle = 'rgba(207,198,176,.9)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(-Ymax), Zp(0)); ctx.lineTo(X(Ymax), Zp(0)); ctx.stroke();
+      ctx.setLineDash([3, 3]); ctx.strokeStyle = 'rgba(125,211,252,.7)'; ctx.lineWidth = 1;
+      for (const sg of [1, -1]) { ctx.beginPath(); ctx.moveTo(X(sg * 1.5), Zp(0)); ctx.lineTo(X(sg * (1.5 + 0.06 * Zmax)), Zp(Zmax)); ctx.stroke(); }
+      ctx.setLineDash([]);
+      // UV light path to the line (lens axis)
+      const [Yl, Zl] = toWorld(d, 0, 0);
+      ctx.strokeStyle = 'rgba(158,122,255,.6)'; ctx.beginPath();
+      for (const sg of (d.bars === 2 ? [1, -1] : [1])) { ctx.moveTo(X(sg * Yl), Zp(Zl)); ctx.lineTo(X(sg * d.yAim), Zp(0)); }
+      ctx.stroke();
+      return [X, Zp];
+    };
+  } else if (th.plane === 'xw') {
+    const jL = Math.max(0, Math.min(nu - 1, Math.floor((0 - uMin) / h)));
+    const s = slice(field, 'xw', jL);
+    cw = 2 * nx; ch = nw; img = new ImageData(cw, ch);
+    for (let k = 0; k < nw; k++) for (let i = 0; i < nx; i++) {
+      const v = s[k * nx + i]; if (Number.isNaN(v)) continue;
+      if (v > hot) { hot = v; hotXY = [nx + i, nw - 1 - k]; }
+      const [r, g, b] = lut((v - lo) / (hi - lo));
+      for (const col of [nx + i, nx - 1 - i]) { const o = ((nw - 1 - k) * cw + col) * 4; img.data[o] = 255 * r; img.data[o + 1] = 255 * g; img.data[o + 2] = 255 * b; img.data[o + 3] = 255; }
+    }
+    drawExtra = (ctx, sc, ox, oy) => {
+      ctx.fillStyle = 'rgba(244,244,246,.75)'; ctx.font = '10px "JetBrains Mono", monospace'; ctx.textAlign = 'left';
+      ctx.fillText('↑ toward the belt (lens, filter)', ox + 4, oy + 11);
+    };
+  } else {
+    const fz = d.filter === 'led' ? (d.filterZ0 ?? 0.1) + d.filterT / 2 : lensLayout(d).w1 + 1 + d.filterT / 2;
+    const kL = Math.max(0, Math.min(nw - 1, Math.floor((fz - wMin) / h)));
+    const s = slice(field, 'xu', kL);
+    cw = 2 * nx; ch = nu; img = new ImageData(cw, ch);
+    for (let j = 0; j < nu; j++) for (let i = 0; i < nx; i++) {
+      const v = s[j * nx + i]; if (Number.isNaN(v)) continue;
+      if (v > hot) { hot = v; hotXY = [nx + i, nu - 1 - j]; }
+      const [r, g, b] = lut((v - lo) / (hi - lo));
+      for (const col of [nx + i, nx - 1 - i]) { const o = ((nu - 1 - j) * cw + col) * 4; img.data[o] = 255 * r; img.data[o + 1] = 255 * g; img.data[o + 2] = 255 * b; img.data[o + 3] = 255; }
+    }
+    drawExtra = (ctx, sc, ox, oy) => {
+      ctx.fillStyle = 'rgba(244,244,246,.75)'; ctx.font = '10px "JetBrains Mono", monospace'; ctx.textAlign = 'left';
+      ctx.fillText(`plane through the ZWB2, ${fz.toFixed(1)} mm above the LEDs`, ox + 4, oy + 11);
+    };
+  }
+  const resized = $('th-map-window').classList.contains('is-resized');
+  const maxH = resized ? Math.max(90, Math.round(($('th-map-window').clientHeight - 150) * 0.5)) : 190;
+  const H = Math.max(80, Math.min(maxH, Math.round(W0 * ch / cw) + 18));
+  const {ctx, W} = fitCanvas(c, H);
+  scale = Math.min((W - 8) / cw, (H - 18) / ch);
+  const ox = (W - cw * scale) / 2, oy = 2;
+  const off = new OffscreenCanvas(cw, ch); off.getContext('2d').putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = th.plane === 'uw'; ctx.drawImage(off, ox, oy, cw * scale, ch * scale);
+  drawExtra(ctx, scale, ox, oy);
+  if (hotXY) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(ox + (hotXY[0] + .5) * scale, oy + (hotXY[1] + .5) * scale, 4.5, 0, 2 * Math.PI); ctx.stroke(); }
+  const by = H - 7, mmPx = th.plane === 'uw' ? scale / 0.25 : scale / h;
+  ctx.font = '10px "JetBrains Mono", monospace'; ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(244,244,246,.85)'; ctx.fillText(`hot spot ${hot.toFixed(0)} °C`, 4, by);
+  ctx.textAlign = 'center'; ctx.fillStyle = '#f4f4f6'; ctx.fillText(`Tj ${tj.toFixed(0)} °C`, W / 2, by);
+  const sb = 10 * mmPx;
+  ctx.strokeStyle = 'rgba(244,244,246,.8)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(W - 6 - sb, by); ctx.lineTo(W - 6, by); ctx.stroke();
+  ctx.textAlign = 'right'; ctx.fillText('10 mm', W - 10 - sb, by); ctx.textBaseline = 'alphabetic';
+}
+function drawChart(t) {
+  const th = state.th, s = th.snaps.filter(Boolean), c = $('th-chart');
+  const {ctx, W, H} = fitCanvas(c, Math.max(76, c.parentElement.clientHeight || 120));
+  const led = LEDS[state.d.led], lo = Math.floor(state.d.ambient / 10) * 10;
+  const st = th.steady;
+  const peak = Math.max(st ? Math.max(st.tj, st.stats.filter?.max ?? 0) : 60, ...s.map(q => Math.max(q.hist.tj, q.hist.filterMax ?? 0)), 60);
+  const top = Math.max(peak * 1.06, led.tjMax * 1.04);
+  const padL = 30, padR = 8, padT = 20, padB = 16;
+  const sx = x => padL + (W - padL - padR) * x / 3600, sy = y => padT + (H - padT - padB) * (1 - (y - lo) / (top - lo));
+  ctx.font = '9.5px "JetBrains Mono", monospace'; ctx.fillStyle = '#8b8f9c'; ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = 1;
+  const step = top - lo > 120 ? 40 : 20;
+  for (let v = Math.ceil(lo / step) * step; v <= top; v += step) { ctx.beginPath(); ctx.moveTo(padL, sy(v)); ctx.lineTo(W - padR, sy(v)); ctx.stroke(); ctx.textAlign = 'right'; ctx.fillText(v + '°', padL - 4, sy(v) + 3); }
+  ctx.textAlign = 'center';
+  for (const mnt of [0, 15, 30, 45, 60]) ctx.fillText(mnt + (mnt ? '' : ' min'), Math.min(W - 14, Math.max(padL + 12, sx(mnt * 60))), H - 4);
+  for (const [lim, col] of [[led.tjMax, '#ef4444'], [85, '#f59e0b']]) {
+    ctx.setLineDash([4, 3]); ctx.strokeStyle = col; ctx.globalAlpha = .7; ctx.beginPath(); ctx.moveTo(padL, sy(lim)); ctx.lineTo(W - padR, sy(lim)); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+  }
+  const line = (key, col, wdt) => {
+    ctx.strokeStyle = col; ctx.lineWidth = wdt; ctx.beginPath();
+    s.forEach((q, i) => { const v = q.hist[key]; if (v == null) return; const X = sx(q.t), Y = sy(v); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); ctx.stroke();
+  };
+  line('heatsinkMean', 'rgba(160,170,190,.8)', 1.2); line('boardMax', '#f4f4f6', 1.2); line('filterMax', '#b28cff', 1.5); line('tj', '#ff7a45', 1.8);
+  if (st) { ctx.setLineDash([2, 3]); ctx.strokeStyle = 'rgba(255,122,69,.55)'; ctx.beginPath(); ctx.moveTo(padL, sy(st.tj)); ctx.lineTo(W - padR, sy(st.tj)); ctx.stroke(); ctx.setLineDash([]); }
+  if (t !== null && s.length) {
+    ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(sx(t), padT); ctx.lineTo(sx(t), H - padB); ctx.stroke();
+  }
+  const items = [['Tj', '#ff7a45'], ...(isNir()?[]:[['ZWB2 max', '#b28cff']]), ['board', '#f4f4f6'], ['sink', 'rgba(160,170,190,.9)']];
+  let lx = padL; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  for (const [label, col] of items) { ctx.strokeStyle = col; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(lx, 9.5); ctx.lineTo(lx + 9, 9.5); ctx.stroke(); ctx.fillStyle = col; ctx.fillText(label, lx + 12, 10); lx += 24 + ctx.measureText(label).width; }
+  ctx.textBaseline = 'alphabetic';
+}
+
+window.addEventListener('resize', () => { if (state.tab === 'optics') drawMap(); else paintThermal(true); });
+
+/* ---------------- start ---------------- */
+syncControls(); renderClearance(); renderDims(); renderSinkFacts();
+runOptics();
+function show(tab,advanced){
+  const leaving=state.advanced&&!advanced;
+  state.advanced=!!advanced;
+  document.body.classList.toggle('client',!advanced);
+  if(leaving){
+    for(const d of Object.values(heads)){
+      const {sink,hs,optic,nLed,gap}=d;
+      Object.assign(d,clone(d.led==='nir'?NIR_DESIGN:DEFAULT_DESIGN),{sink,hs,optic,nLed,gap});
+      if(d!==state.d&&window!==parent)parent.postMessage({kind:'barDesign',d:clone(d)},location.origin);
+    }
+    $('sel-rays').value=state.nRays=1000000;
+    state.nShow=128;$('ray-value').value=128;$('ray-count').value=538;$('ray-uniform').checked=true;
+    $('chk-spill').checked=state.showSpill=true;
+    $('chk-ko').checked=false;scene.setKeepout(false);
+    state.tab='sleep';changed();
+  }
+ if(!advanced&&$('lab-drawer-layout').classList.contains('is-active'))document.querySelector('[data-lab-drawer="optics"]').click();
+  if(tab==='sleep'){state.tab=tab;state.th.playing=false;return}
+ switchTab(tab);requestAnimationFrame(()=>scene.resize());
+}
+if(window!==parent){
+ window.addEventListener('message',e=>{
+   if(e.origin!==location.origin||e.source!==parent||e.data?.kind!=='headMode')return;
+
+   show(e.data.tab,e.data.advanced);
+ });
+ parent.postMessage({kind:'barReady'},location.origin);
+}else show('optics',false);

@@ -119,5 +119,32 @@ export function layout(){
  <div class="rod-data"><div id="rod-kpi"></div>
  <div id="rod-time" class="rod-row" hidden>${button('play','Play heat')}<input type="range" class="slider" id="rod-frame" aria-label="Warm-up time" min="0" max="1"><output id="rod-clock">Steady</output>${button('steady','Steady')}</div></div>
  <div class="rod-plot"><div id="rod-plot-label"></div><canvas id="rod-chart" width="640" height="152"></canvas></div>
- </div></section>`;
+ </div></section>
+ <!-- The retired overlay owns its original controls. The modular viewer never mounts this layout. -->
+ <button type="button" id="rod-section" class="tb-btn adv-only" aria-pressed="false" title="Move a section plane through the LED assembly" aria-label="Section plane">
+          <svg class="tb-icon" viewBox="0 0 18 18"><path d="M3 3h12v12H3zM1 12l13-6 3 1-13 6z"/></svg><span>Section</span>
+        </button>
+<button type="button" id="rod-assembly" class="tb-btn adv-only" aria-pressed="false" title="Explode the source and assemble it step by step" aria-label="Exploded assembly">
+          <svg class="tb-icon" viewBox="0 0 18 18"><path d="M1 5l8-4 8 4-8 4zM1 9l8 4 8-4M1 13l8 4 8-4"/></svg><span>Explode</span>
+        </button>
+<button type="button" id="rod-rays" class="tb-btn rod-trigger" aria-pressed="false" title="Live ray tracing · Nichia Ø8 mm · Advanced">
+          <svg class="tb-icon" viewBox="0 0 18 18"><path d="M1 3l15 6-15 6M1 9h15M7 2v14"/></svg>
+          <span>Live rays</span>
+        </button>
+<button type="button" id="rod-heat" class="tb-btn rod-trigger" aria-pressed="false" title="Live thermal propagation · Advanced">
+          <svg class="tb-icon" viewBox="0 0 18 18"><path d="M3 16c5-6-4-7 1-14m5 14c5-6-4-7 1-14m4 14c5-6-4-7 1-14"/></svg>
+          <span>Heat flow</span>
+        </button>
+<dialog id="rod-pin" aria-labelledby="rod-pin-heading">
+    <form id="rod-pin-form">
+      <div class="drawer-head"><h2 id="rod-pin-heading">Advanced mode</h2><button type="button" id="rod-close-pin" class="icon-btn" aria-label="Cancel">×</button></div>
+      <div class="fold__body">
+        <label for="rod-code">Enter the six-digit PIN to unlock engineering controls.</label>
+        <input id="rod-code" class="txt-input" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required autocomplete="off" autofocus>
+        <span id="rod-pin-error" role="alert"></span>
+        <button class="btn-primary">Unlock</button>
+        <small>Presentation lock only. Switch Advanced off to lock again.</small>
+      </div>
+    </form>
+  </dialog>`;
 }

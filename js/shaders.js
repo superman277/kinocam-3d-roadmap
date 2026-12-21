@@ -1394,11 +1394,11 @@ export function studioFloor(dim, stationSpacing) {
     for (const s of [-1, 1]) contact(0, mid + s * (mid + extent - 56), 103, 37, .88);
     // Industrial PC & monitor pole foot
     contact(pc.center_x_mm, pcY, pc.depth_x_mm * .92, pc.width_y_mm * .88, .87);
-    // Each 12-LED bar has its own driver and adapter.
-    for (let i = 0; i < t.units_per_head.reduce((a,b)=>a+b,0); i++) {
+    // Both leads on a head share one B01 driver enclosure.
+    for (const i of [.5, 2.5]) {
       const x = t.center_x_mm + i * xStep;
-      contact(x, driverY, t.depth_x_mm * .94, t.width_y_mm * .86, .90);
-      contact(x, driverY + 106, 45, 24, .85);
+      contact(x, driverY, 139, 91, .90);
+      contact(x + 54, driverY + 101, 19, 10, .80);
     }
     // Suggested mounting frame feet (ONLY drawn when frame is visible!)
     if (curState.frameOn) {
