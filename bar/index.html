@@ -16,6 +16,7 @@
 </script>
 </head>
 <body class="client">
+  <script>if(window!==parent)document.body.classList.add('embedded');</script>
   <div class="console-shell">
     <header class="topbar" id="embedded-top">
       <div class="topbar__left">
@@ -26,10 +27,10 @@
         <span class="topbar__sep" aria-hidden="true"></span>
         <nav class="win-nav" role="tablist" aria-label="Windows">
           <button id="tab-btn-optics" class="win-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="panel-optics" data-tab="optics">
-            Lighting Lab <span class="win-tab__tag">Ray-Traced</span>
+            Lighting Lab
           </button>
           <button id="tab-btn-thermal" class="win-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-thermal" data-tab="thermal">
-            Thermal <span class="win-tab__tag">3D · 0.5 mm</span>
+            Thermal
           </button>
         </nav>
       </div>
@@ -68,7 +69,7 @@
         </aside>
 
         <aside id="lab-drawer" class="leica-drawer" aria-label="Lighting Lab controls">
-          <div class="drawer-head"><h2 id="lab-drawer-title">Optics</h2></div>
+          <div class="drawer-head"><h2 id="lab-drawer-title">Optics</h2><button class="icon-btn" id="btn-lab-drawer-close" aria-label="Hide panel">✕</button></div>
           <div class="drawer-scroll">
             <div id="lab-drawer-optics" class="drawer-pane is-active">
               <section class="rl-pad fixed-id"><div class="seg" role="group" aria-label="Head"><button type="button" class="seg__btn is-active" data-head="nichia">UV 365</button><button type="button" class="seg__btn" data-head="nir">NIR 980</button></div><div class="head-info"></div><div class="driver-readout"></div></section>
@@ -88,13 +89,14 @@
                 <div class="scale-row"><span>0.2 A</span><span id="cur-note">per LED</span><span id="cur-cap">1.0 A</span></div></div>
               </div>
               <section id="lab-kpis" class="lab-kpis"></section>
+              <div id="fl-action" class="rl-pad"><button type="button" class="btn-outline btn-block" id="btn-fl" aria-controls="fl-window" aria-expanded="false">Flour fluorescence ↗</button></div>
               <details class="fold" open>
-                <summary class="fold__head"><span>Front optic</span><span class="mono-muted">line power</span></summary>
+                <summary class="fold__head"><span>Optical design</span><span class="mono-muted">Line power</span></summary>
                 <div class="fold__body"><div id="optic-list" class="bar-list" role="listbox" aria-label="Optic"></div>
-                  <p class="hs-note">Same working distance for every optic. “Bare” removes the front insert.</p>
+                  </div>
               </details>
-              <details class="fold" open>
-                <summary class="fold__head"><span>Where the light goes</span><span class="mono-muted">of LED flux</span></summary>
+              <details class="fold">
+                <summary class="fold__head"><span>Light distribution</span></summary>
                 <div class="fold__body"><div id="loss-facts" class="heat-facts"></div></div>
               </details>
             </div>
@@ -113,23 +115,48 @@
 
             <div id="lab-drawer-rays" class="drawer-pane" hidden>
               <details class="fold" open>
-                <summary class="fold__head"><span>Show</span></summary>
+                <summary class="fold__head"><span>Show</span><span id="ray-source" class="mono-muted"></span></summary>
                 <div class="fold__body">
                   <div class="chip-grid">
-                    <label class="chip-chk"><input id="chk-rays" type="checkbox" checked><span>Rays</span></label>
-                    <label class="chip-chk"><input id="chk-spill" type="checkbox" checked><span>Spill</span></label>
-                    <label class="chip-chk"><input id="chk-ko" type="checkbox" checked><span>Keep-Out</span></label>
+                    <label class="chip-chk"><input id="chk-rays" type="checkbox" checked><span id="led-draw-label">Light</span></label>
+                    <label class="chip-chk expert" title="Include rays landing outside the 4 mm line and rays lost in the housing"><input id="chk-spill" type="checkbox" checked><span>Spill</span></label>
+                    <label class="chip-chk"><input id="chk-irr" type="checkbox" checked><span>Heatmap</span></label>
+                    <label class="chip-chk expert"><input id="chk-ko" type="checkbox"><span>Keep-Out</span></label>
+                    <label class="chip-chk"><input id="chk-hs" type="checkbox" checked><span>Heatsinks</span></label>
                   </div>
-                  <div class="ctrl__row"><label class="ctrl__label" for="rng-nrays">Max. rays</label><strong id="val-nrays" class="mono-val">300</strong></div>
-                  <input id="rng-nrays" class="slider" type="range" min="50" max="1500" step="50" value="300">
-                  <div class="ctrl__row"><label class="ctrl__label" for="sel-rays">Rays traced</label>
-                    <select id="sel-rays" class="sel sel--sm"><option value="300000">300 k</option><option value="1000000" selected>1 M</option><option value="3000000">3 M</option></select></div>
+                  <div class="ctrl__row">
+                    <span class="ctrl__label" title="Smooth light-density display; turn off to inspect individual rays">Ray density</span>
+                    <label class="adv-toggle adv-toggle--compact">
+                      <input id="chk-led-smooth" type="checkbox" checked aria-label="Ray density">
+                      <span class="adv-toggle__track"></span>
+                    </label>
+                  </div>
                 </div>
               </details>
-            </div>
-
+              <details class="fold expert" open>
+                <summary class="fold__head"><span>Ray sample</span></summary>
+                <div class="fold__body">
+                  <div class="ctrl">
+                    <div class="ctrl__row">
+                      <label class="ctrl__label" for="ray-value">Displayed rays</label>
+                      <input id="ray-value" type="number" step="1" min="1" max="8192" class="num-input ray-num" value="128" aria-label="Exact displayed ray count">
+                    </div>
+                    <input id="ray-count" class="slider" type="range" min="0" max="1000" value="535" step="1" aria-label="Displayed rays (logarithmic)">
+                    <div class="chip-row" role="group" aria-label="Ray count presets">
+                      <button type="button" class="chip" data-ray-count="64">64</button>
+                      <button type="button" class="chip" data-ray-count="512">512</button>
+                      <button type="button" class="chip" data-ray-count="2048">2048</button>
+                      <button type="button" class="chip" data-ray-count="8192">8192</button>
+                    </div>
+                  </div>
+                  <label class="motion-option" title="Distribute recorded paths across the LED rows"><input type="checkbox" id="ray-uniform" checked> Balance samples across LEDs</label>
+                </div>
+              </details>
+                <div class="ctrl__row expert rl-pad"><label for="sel-rays">Rays traced</label>
+                <select id="sel-rays" class="sel sel--sm"><option value="300000">300 k</option><option value="1000000" selected>1 M</option><option value="3000000">3 M</option></select></div>
+              </div>
             <div id="lab-drawer-dims" class="drawer-pane" hidden>
-              <div id="dims-facts" class="heat-facts rl-pad"></div>
+              <div class="dims-panel" id="lab-dims"></div>
             </div>
           </div>
         </aside>
@@ -145,7 +172,18 @@
               <span id="ray-band" style="--ray-color:#9e7aff">UV · on the 4 mm line</span><span style="--ray-color:#5c5490">Spill</span><span style="--ray-color:#737a87">Lost</span>
             </div>
             <div id="lab-status" class="rl-status mono-muted"></div>
-            <section id="lab-map-window" class="lab-map-window" aria-label="2D belt irradiance map">
+            <section id="fl-window" class="lab-map-window" aria-label="Flour fluorescence" hidden>
+                <header class="map-win__head"><strong>Flour fluorescence</strong><span id="fl-ratio"></span>
+                  <button type="button" class="icon-btn" id="fl-close" aria-label="Close fluorescence">✕</button></header>
+                <div class="map-win__body">
+                  <div class="fl-key"><span id="fl-line"></span><span id="fl-base">1 Nichia · 1.2 A</span></div>
+                  <canvas id="fl-chart" aria-label="Relative fluorescence versus wavelength" tabindex="0"></canvas>
+                  <div id="fl-readout"></div>
+                  <div id="fl-note"></div>
+                  <div class="expert ctrl__row"><label for="fl-distance">Reference distance (mm)</label><input id="fl-distance" type="number" class="num-input" min="5" max="150" value="20"></div>
+                </div>
+              </section>
+              <section id="lab-map-window" class="lab-map-window" aria-label="2D belt irradiance map">
               <header class="map-win__head">
                 <strong>2D Belt Irradiance Map</strong>
                 <span id="map-win-sub" class="mono-muted"></span>
@@ -180,6 +218,10 @@
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 16h14"/><path d="M5 16V6M8 16V4M11 16V4M14 16V6"/></svg>
               <span>Sink</span>
             </button>
+            <button class="rail-btn" type="button" data-th-drawer="dims" title="All dimensions of this set-up" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="5" width="14" height="10" rx="1"/><path d="M6 5v3M9 5v2M12 5v3M15 5v2"/></svg>
+              <span>Dims</span>
+            </button>
           </div>
           <div class="leica-rail__bottom">
             <button id="btn-th-rail-collapse" class="rail-btn" type="button" title="Toggle control drawer">
@@ -188,14 +230,14 @@
           </div>
         </aside>
         <aside id="thermal-drawer" class="leica-drawer" aria-label="Thermal controls">
-          <div class="drawer-head"><h2 id="th-drawer-title">Heat</h2></div>
+          <div class="drawer-head"><h2 id="th-drawer-title">Heat</h2><button class="icon-btn" id="btn-th-drawer-close" aria-label="Hide panel">✕</button></div>
           <div class="drawer-scroll">
             <div id="th-drawer-run" class="drawer-pane is-active"><section class="rl-pad fixed-id"><div class="seg" role="group" aria-label="Head"><button type="button" class="seg__btn is-active" data-head="nichia">UV 365</button><button type="button" class="seg__btn" data-head="nir">NIR 980</button></div><div class="head-info"></div><div class="driver-readout"></div></section>
               <div class="lab-band-row">
                 <span id="th-solve-state" class="mono-muted">–</span>
-                <button id="btn-th-solve" class="btn-outline btn-xs" type="button">Solve again</button>
+                <button id="btn-th-solve" class="btn-outline btn-xs expert" type="button">Solve in 3D</button>
               </div>
-              <div class="rl-progress"><span id="th-progress"></span></div>
+              <div class="rl-progress expert"><span id="th-progress"></span></div>
               <section id="th-kpis" class="lab-kpis"></section>
 <section class="rl-ctrl ctrl"><label for="cool-choice">Rear heatsink</label><select class="sel" id="cool-choice"></select>
 <div class="expert"><label for="th-height">LED height</label> <strong id="th-height-value"></strong><input id="th-height" class="slider" type="range" min="27.86" max="45.06" step=".1"></div>
@@ -253,6 +295,7 @@
                 </div>
               </details>
             </div>
+            <div id="th-drawer-dims" class="drawer-pane" hidden><div class="dims-panel" id="th-dims"></div></div>
             <div id="th-drawer-sink" class="drawer-pane" hidden>
 <div class="rl-ctrl ctrl"><label for="sink-choice">Exchangeable rear module</label><select class="sel" id="sink-choice"></select></div>
               <div id="sink-facts" class="heat-facts rl-pad"></div>
@@ -275,7 +318,7 @@
               <div class="map-win__body">
                 <div class="heat-readouts">
                   <div><span>T<sub>j</sub> LED</span><strong id="th-tj">–</strong></div>
-                  <div><span>Filter max</span><strong id="th-filter">–</strong></div>
+                  <div><span id="th-filter-label">Filter estimate</span><strong id="th-filter">–</strong></div>
                   <div><span>Steady T<sub>j</sub></span><strong id="th-steady">–</strong></div>
                 </div>
                 <div class="heat-bar-row">

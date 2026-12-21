@@ -42,7 +42,7 @@ function boxDims(name, tag, b, color) {
   ];
 }
 
-export function createDimsController({getSceneView, getMetrics, getDesign, getOpticsPreset}) {
+export function createDimsController({getSceneView, getMetrics, getDesign, getOpticsPreset, groupsForTab}) {
   const panels = {studio: document.getElementById('studio-dims'), optics: document.getElementById('lab-dims'), thermal: document.getElementById('th-dims')};
   // Nothing is drawn until a group is ticked: the views stay clean by default.
   const enabled = {studio: new Set(), optics: new Set(), thermal: new Set()};
@@ -195,6 +195,7 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
   }
 
   function buildFor(t, view) {
+    if(groupsForTab) return groupsForTab(t);
     try {
       return t === 'optics' ? labGroups(view) : t === 'thermal' ? thermalGroups(view) : t === 'studio' ? studioGroups(view) : [];
     } catch (err) { console.warn('KinoCam: dimensions', err); return []; }
@@ -224,7 +225,7 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
         <button class="btn-outline btn-xs" type="button" data-dims-copy>Copy table</button>
         <button class="btn-outline btn-xs" type="button" data-dims-csv>CSV</button>
       </div>
-      <p class="dims-note">mm · origin on flour under VIS</p>`;
+      ${groupsForTab?'':'<p class="dims-note">mm · origin on flour under VIS</p>'}`;
   }
 
   function push() {

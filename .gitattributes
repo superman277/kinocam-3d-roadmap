@@ -2,3 +2,4 @@
 *.pdf binary
 *.step binary
 *.glb binary
+*.bin binary

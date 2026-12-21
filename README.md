@@ -16,6 +16,20 @@ Lighting Lab and Thermal share the same model. Choose UV 365 or NIR 980 to work 
 
 Use Explode bar to inspect the filter keeper and the independent fasteners. The UV station retains its ZWB2 in all four optical options. On NIR the filter and both pads are omitted. Bare means no front optic. The 35° axes converge on the nominal belt line. Raising the paired bars also moves them apart. Changing flour height alone leaves the hardware fixed. These optical adjustments do not change the separate camera height.
 
+## Lighting and heat controls
+
+The standard view loads one of 40 saved ray traces at fixed mounting positions. Each has one million simulated rays, a separate 8,192-ray display sample, and the irradiance and filter absorption maps. The Rays drawer starts with the original track-density display. Smoothing affects the display only. Dims draws measurements on the model and exports the table. These values follow the selected parts.
+
+Thermal starts with a 1 mm cross section. Cells of each material at the same transverse position and depth share a row-average temperature. The solver sums the conductances, thermal masses and optical loads along the row. It iterates the steady temperature and uses the resulting cooling coefficients and heat input during warm-up. This approximation smooths out individual LED and filter hot spots. For local temperatures, enter Advanced, choose a mesh and click **Solve in 3D**. Changing a dimension or cooler resets the view to the quick section. Leaving Advanced restores fixed geometry, drive and cooling settings. Selected inserts, boards and heatsinks persist.
+
+## Flour fluorescence
+
+Open **Flour fluorescence** under UV 365. The dashed curve is the measured reference. Each of nine filtered spectra was corrected by its median above 700 nm. The mean was resampled at 2 nm from 400 to 680 nm, lightly smoothed and normalized to unit peak. Its maximum is near 450 nm. Only the processed mean is included.
+
+The solid curve scales that shape by the ratio of mean simulated UV irradiance in the 50 × 4 mm line to estimated irradiance at the centre of the reference sample. For the reference, assume one on-axis Nichia at 1.2 A, a 1 mm ZWB2 and a 50° incidence angle from the flour normal. The ruler photographs suggest a 20 mm slant distance. Advanced can override it. The displayed 15–25 mm range shows distance sensitivity only.
+
+The reference uses the model's cold optical output times transmission and the incidence cosine, divided by π times distance squared. The B01 ray trace already includes its own 2 mm ZWB2. The comparison assumes linear response and unchanged collection geometry. Residual excitation, detector response, sample variation and saturation can affect the result. It is a relative camera signal. The measurement provides no absolute fluorescence calibration or NIR response.
+
 ## Engineering limits
 
 - A 50 W driver budget applies to the pair. For a nominal cold demand over 50 W the UI suggests the 80 W class. Use separate regulated channels or engineer a suitable series connection. Check compliance voltage, current, fault protection and headroom. The wattage rating alone does not establish compatibility.
@@ -30,6 +44,8 @@ Use Explode bar to inspect the filter keeper and the independent fasteners. The 
 Use Node 24 or another current Node version with ES module support. The test checks the two stacks, all counts and inserts, energy closure and 12 airflow cases. The full sweeps and mesh runs take longer.
 
     node bar/test.mjs
+    node bar/precompute.mjs
+    node bar/check_presets.mjs
     node bar/optimize.mjs
     node bar/validate.mjs opt
     node bar/validate.mjs 1 passive large duct eff

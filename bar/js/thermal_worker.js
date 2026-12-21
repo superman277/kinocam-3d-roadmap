@@ -3,6 +3,8 @@ import {buildModel, steady, transient} from './thermal_core.js';
 import {thermalGeometry} from './lens_config.js';
 import {makeLoads} from './loads.js';
 
+import {quickHeat} from './quick_heat.js';
+
 self.onmessage = (e) => {
   const {id, design, trace, h, tEnd = 3600} = e.data;
   try {
@@ -15,6 +17,12 @@ self.onmessage = (e) => {
     const nodeU = Float32Array.from(model.nodeU), nodeW = Float32Array.from(model.nodeW);
     self.postMessage({id, stage: 'model', nodeInfo, nodeOf, mat: matArr, nodeU, nodeW, plateT: model.g.plate.t, buildMs: performance.now() - t0},
       [nodeOf.buffer, matArr.buffer, nodeU.buffer, nodeW.buffer]);
+    if (e.data.quick) {
+      const {steady:computed,snaps}=quickHeat(model,loads,design.ambient);
+      self.postMessage({id, stage:'quick', steady:computed, snaps},
+        [computed.T.buffer,...snaps.map(s=>s.T.buffer)]);
+      return;
+    }
     const s = steady(model, loads, {Ta: design.ambient, onProgress: (p) => self.postMessage({id, stage: 'progress', phase: 'steady', p})});
     const Ts = Float32Array.from(s.T);
     self.postMessage({id, stage: 'steady', T: Ts, tj: s.tj, tSolder: s.tSolder, stats: s.stats,

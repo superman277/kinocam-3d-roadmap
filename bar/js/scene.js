@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {LEDS, OPTICS, SLOT_HALF, WALL_IN, WALL_OUT, BOARD_T, lensLayout} from './lens_config.js';
 import {turbo, inferno} from './colormaps.js';
+import {densityMesh} from './density.js';
 import {voxelSurface} from './voxel_surface.js';
 
 /** Bar frame (x, u, w) to three for bar A; mirror z for bar B; mirror x for the other half of a half model. */
@@ -44,6 +45,7 @@ export function createScene(host) {
   renderer.domElement.className = 'three-host';
   host.prepend(renderer.domElement);
   const scene = new THREE.Scene();
+  let dirty=true;
   const camera = new THREE.PerspectiveCamera(32, 1, 1, 4000);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true; controls.dampingFactor = 0.12;
@@ -66,14 +68,26 @@ export function createScene(host) {
 
   let design = null, mode = 'optics', heatState = null, clip = {on: false, i: Infinity};
   const view = {closeup: {pos:[213,51,13],tgt:[0,36,0]},overview:{pos:[185,126,150],tgt:[0,33,0]},service:{pos:[184,-156,212],tgt:[0,29,25]}};
+  let lastPreset='closeup',manual=false;
   function preset(name) {
-    section(name==='closeup'); const p = view[name]||view.closeup; camera.position.set(...p.pos); controls.target.set(...p.tgt); controls.update();
+    dirty=true;
+    lastPreset=name;manual=false;
+    section(name==='closeup'); const p = view[name]||view.closeup; camera.position.set(...p.pos); controls.target.set(...p.tgt); fitHead(); controls.update();
   }
-  let slicing=true;
+  let slicing=true,showSink=true,showMap=true,overlay=null;
+  function setSink(on){
+    dirty=true;
+    showSink=on;
+    cad.traverse(o=>{if(o.userData.rear)o.visible=on&&(!o.userData.cap||slicing)});
+  }
+  function setMap(on){
+    dirty=true;
+    showMap=on;irr.visible=mode==='optics'&&!exploded&&on;
+  }
   function section(flag){
     slicing=flag;
     cad.traverse(o=>{if(o.isMesh){if(o.userData.cap){o.visible=flag;return}o.visible=!(flag&&o.name.startsWith('shoe')&&!o.name.includes('-'));
-      o.material.clippingPlanes=flag?[new THREE.Plane(new THREE.Vector3(-1,0,0),design.nLed%2?0:25/design.nLed)]:[];o.material.needsUpdate=true}});
+      o.material.clippingPlanes=flag?[new THREE.Plane(new THREE.Vector3(-1,0,0),design.nLed%2?0:25/design.nLed)]:[];o.material.needsUpdate=true}});setSink(showSink);
   }
   preset('closeup');
 
@@ -83,6 +97,7 @@ export function createScene(host) {
   let assemble, exploded=false;
   getBar().then(fn=>{assemble=fn;if(design)buildCad(design)}).catch(e=>{host.insertAdjacentText('beforeend',e.message);console.error(e)});
   function buildCad(d) {
+    dirty=true;
     irr.visible=false;for(let child of [...cad.children])disposeBar(child);
     clear(ko);
     beltBg.position.y=d.hFlour-.06;grid.position.y=d.hFlour-.01;irr.position.y=d.hFlour+.03;
@@ -96,7 +111,7 @@ export function createScene(host) {
         const geo=new THREE.ShapeGeometry(sh);
         geo.applyMatrix4(new THREE.Matrix4().set(0,0,1,cut+.003,1,0,0,0,0,1,0,0,0,0,0,1));
         const ob=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:col,side:THREE.DoubleSide}));
-        ob.userData.ownGeometry=true;ob.userData.cap=true;part.add(ob);
+        ob.userData.ownGeometry=true;ob.userData.cap=true;ob.userData.rear=pts.every(([,z])=>z>7);part.add(ob);
       };
       const box=(u0,u1,z0,z1,col)=>cap([[u0,z0],[u1,z0],[u1,z1],[u0,z1]],col);
       const s=d.hs;
@@ -129,10 +144,27 @@ export function createScene(host) {
   }
 
   /** Rays from the trace (bar frame, x unfolded at the end mirrors). */
-  function setRays(paths, d, {show = true, spill = true, maxRays = 400} = {}) {
+  function setRays(paths, d, {show = true, spill = true, maxRays = 400,smooth=false,uniform=false} = {}) {
+    dirty=true;
+    for(const m of new Set(rays.children.map(c=>c.material)))m.dispose();
     clear(rays);
     if (!show || !paths) return;
-    const xm = d.xm, pos = [], col = [];
+    if(smooth){
+      const mesh=densityMesh(paths,d,spill);
+      if(mesh)rays.add(mesh);
+      return;
+    }
+    if(uniform){
+      const buckets=Array.from({length:d.nLed},()=>[]);
+      for(const path of paths){
+        const bin=Math.max(0,Math.min(d.nLed-1,Math.floor((path.pts[0][0]/(2*d.xm)+.5)*d.nLed)));
+        buckets[bin].push(path);
+      }
+      paths=[];
+      for(let i=0;i<Math.max(...buckets.map(b=>b.length));i++)
+        for(const b of buckets)if(b[i])paths.push(b[i]);
+    }
+    const pos = [], col = [];
     const fold=x=>x;
     const t = d.tilt * Math.PI / 180;
     const cTarget = d.led==='nir'?[1,.19,.065]:[0.62, 0.48, 1.0], cSpill = [0.36, 0.33, 0.55], cLost = [0.45, 0.48, 0.53];
@@ -160,6 +192,7 @@ export function createScene(host) {
   }
 
   function setIrradiance(head, nx, ny, maxV) {
+    dirty=true;
     irrCanvas.width = nx; irrCanvas.height = ny;
     const ctx = irrCanvas.getContext('2d'), img = ctx.createImageData(nx, ny);
     for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) {
@@ -169,7 +202,7 @@ export function createScene(host) {
       img.data[o] = r; img.data[o + 1] = g; img.data[o + 2] = b; img.data[o + 3] = v > 0.004 ? 255 : 60;
     }
     ctx.putImageData(img, 0, 0);
-    irrTex.needsUpdate = true;irr.visible=mode==='optics'&&!exploded;
+    irrTex.needsUpdate = true;setMap(showMap);
     irr.rotation.x = -Math.PI / 2;   // plane +y (image top) -> three -z; flip so image top is +z (Y)
     irr.scale.set(1, -1, 1);
   }
@@ -191,7 +224,18 @@ export function createScene(host) {
     return geo;
   }
   const heatMat = new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide});
+  // Retain the temperature hue but separate fin faces in a nearly isothermal sink.
+  heatMat.onBeforeCompile=shader=>{
+    shader.vertexShader='varying float faceLight;\n'+shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\n faceLight = 0.48 + 0.52 * abs(dot(normalize(normalMatrix*normal), normalize(vec3(0.13,0.38,1.))));'
+    );
+    shader.fragmentShader='varying float faceLight;\n'+shader.fragmentShader.replace(
+      '#include <color_fragment>','#include <color_fragment>\n diffuseColor.rgb *= faceLight;'
+    );
+  };
   function rebuildHeat() {
+    dirty=true;
     clear(heat);
     if (!heatState) return;
     const {info, nodeOf, mat, nodeU, nodeW, plateT, d} = heatState;
@@ -206,6 +250,7 @@ export function createScene(host) {
     if (heatState.T) colorHeat(heatState.T, heatState.lo, heatState.hi);
   }
   function colorHeat(T, lo, hi) {
+    dirty=true;
     if (!heatState) return;
     heatState.T = T; heatState.lo = lo; heatState.hi = hi;
     const lut = new Float32Array(256 * 3);
@@ -226,31 +271,56 @@ export function createScene(host) {
   }
 
   function setMode(m) {
+    dirty=true;
     mode = m;
     heat.visible = m === 'thermal';
     cad.visible = m !== 'thermal';
-    rays.visible = irr.visible = m==='optics'&&!exploded;
+    rays.visible = m==='optics'&&!exploded;setMap(showMap);
     ko.visible = m === 'optics' && koOn;
   }
   let koOn = false;
-  function setKeepout(v) { koOn = v; ko.visible = v && mode === 'optics'; }
+  function setKeepout(v) {
+    dirty=true; koOn = v; ko.visible = v && mode === 'optics'; }
 
   function attach(newHost) {
     if (renderer.domElement.parentElement !== newHost) newHost.prepend(renderer.domElement);
     resize();
   }
+  function fitHead(){
+    const host=renderer.domElement.parentElement;
+    if(!host.clientWidth||!host.clientHeight)return;
+    const w=host.clientWidth,h=host.clientHeight,space=w>742?Math.min(410,w*.42):0;
+    const radius=lastPreset==='overview'?175:lastPreset==='service'?185: (design?.hs.finH>40?155:137);
+    const dist=Math.max(new THREE.Vector3(...view[lastPreset].pos).distanceTo(controls.target),
+      radius/(2*Math.tan(camera.fov*Math.PI/360)*Math.max(.4,(w-space)/h)));
+    camera.position.sub(controls.target).setLength(dist).add(controls.target);
+  }
   function resize() {
+    dirty=true;
     const host = renderer.domElement.parentElement; if (!host) return;
     const w = host.clientWidth || 800, h = host.clientHeight || 600;
     renderer.setSize(w, h, false); camera.aspect=w/h;camera.clearViewOffset();if(w>742)camera.setViewOffset(w,h,Math.min(w*.15,161),0,w,h);camera.updateProjectionMatrix();
   }
-  new ResizeObserver(resize).observe(host);
-  function loop() {if(window.frameElement?.hidden!==true && document.body.clientWidth && !document.hidden){controls.update();renderer.render(scene,camera)}requestAnimationFrame(loop)}
+  const observer=new ResizeObserver(()=>{resize();if(!manual)fitHead()});
+  controls.addEventListener('start',()=>{manual=true});
+  observer.observe(host);
+  observer.observe(document.getElementById('thermal-viewport-stage'));
+  controls.addEventListener('change',()=>{dirty=true});
+  renderer.domElement.addEventListener('webglcontextrestored',()=>{dirty=true});
+  function loop(){
+    if(window.frameElement?.hidden!==true && document.body.clientWidth && !document.hidden){
+      controls.update();
+      if(dirty){renderer.render(scene,camera);dirty=false}
+      overlay?.();
+    }
+    requestAnimationFrame(loop);
+  }
   requestAnimationFrame(loop);
 
   return {
     explode(on){exploded=on;buildCad(design);beltBg.visible=grid.visible=!on;setMode(mode);preset(on?'service':'closeup')},
-    setDesign(d) { design = d; buildCad(d); },
+    setDesign(d) { design = d; buildCad(d); if(!manual)fitHead(); },
+    setOverlay(fn){overlay=fn},setMap,setSink,
     setRays, setIrradiance, setHeatModel, colorHeat, setCut, setMode, setKeepout, preset, attach, resize,
     hasHeat: () => !!heatState, renderer, camera, controls,
   };

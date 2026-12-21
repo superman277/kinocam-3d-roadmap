@@ -22,6 +22,7 @@ export function getBar(){
   const root=new T.Group();
   for(let [src,k] of assets)if(['core','row'+d.nLed,d.optic,d.sink].includes(k)){
     let part=src.clone(),name=part.name;
+    part.userData.rear=k===d.sink;
     if(d.led==='nir'){
       if(/^(06_ZWB2|edge_pad)/.test(name))continue;
       if(name.startsWith('die')){
@@ -39,7 +40,7 @@ export function getBar(){
    geo.applyMatrix4(new T.Matrix4().set(0,0,1,-40,1,0,0,0,0,1,0,0,0,0,0,1));
    const mat=new T.MeshStandardMaterial({color:0x485261,roughness:.42,metalness:.5}),part=new T.Mesh(geo,mat);
    const base=new T.Mesh(new T.BoxGeometry(80,51,5),mat);base.position.set(0,11.5,9.53+15*explode);part.position.z=15*explode;
-   for(let p of [base,part]){p.userData.ownGeometry=true;root.add(p)}
+   for(let p of [base,part]){p.userData.rear=true;p.userData.ownGeometry=true;root.add(p)}
   }
   return root;
  };

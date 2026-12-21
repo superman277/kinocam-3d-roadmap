@@ -235,7 +235,7 @@ export function buildModel(g) {
 }
 
 /** Ambient conductance (W/K) of every node from the current temperatures (°C). */
-function ambientConductance(model, T, Ta) {
+export function ambientConductance(model, T, Ta) {
   const {faces, nNodes, finGap} = model;
   const gA = new Float64Array(nNodes);
   const TaK = Ta + 273.15;

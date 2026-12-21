@@ -3,6 +3,10 @@
  * voxel model, steady state + 60 min warm-up). Same console layout as the KinoCam repo.
  * All numbers are simulation estimates; see the design document for assumptions.
  */
+import {preset} from './presets.js';
+import {smoothField} from '../../js/shaders.js';
+import {fluorescence} from './fluorescence.js';
+import {headDimensions} from './head_dims.js';
 import {SINKS} from './lens_config.js';
 import {duct} from './flow.js';
 import {DEFAULT_DESIGN,NIR_DESIGN, LEDS, OPTICS, traceConfig, checkClearances, lensLayout, ledPoint, toWorld,
@@ -20,21 +24,22 @@ const PRESETS=OPTICS;
 const BAND_AREA_CM2 = 5.0 * 0.4, BIN_CM2 = 0.05 * 0.025;
 
 const state = {
-  d: clone(DEFAULT_DESIGN), tab: 'optics', nRays: 1000000, showRays: true, showSpill: false, nShow: 300,
+  d: clone(DEFAULT_DESIGN), tab: 'optics', nRays: 1000000, showRays: true, advanced:false, smooth:true, showSpill: true, nShow: 128,
   trace: null, lm: null, traceKey: '', optId: 0, list: {}, listKey: '',
   th: {id: 0, worker: null, info: null, nodeOf: null, mat: null, steady: null, snaps: [], key: '', stale: true, busy: false,
     t: 3600, steadyView: true, playing: false, speed: 60, plane: 'uw', scale: 'absolute', mesh: 0.5, last: 0},
 };
 
 /* ---------------- workers ---------------- */
-let opticsWorker = new Worker(new URL('./optics_worker.js', import.meta.url), {type: 'module'});
-let listWorker = new Worker(new URL('./optics_worker.js', import.meta.url), {type: 'module'});
+let opticsWorker,listWorker;
 
 /* ---------------- scene ---------------- */
 const scene = createScene($('lab-viewport-stage'));
 scene.setDesign(state.d);
 scene.setMode('optics');
-
+const dimensions=headDimensions(scene,()=>state.d);
+const flour=fluorescence(fitCanvas);
+dimensions.onTab('optics');
 /* ---------------- helpers ---------------- */
 const designKey = d => JSON.stringify(d);
 const opticsKey = d => JSON.stringify([d.led, d.nLed, d.optic, d.gap, d.L, d.tilt, d.yAim, d.filter, d.filterT, d.filterW, d.filterZ0, d.xm, d.Rend, d.hFlour]);
@@ -68,7 +73,8 @@ function fitCanvas(c, Hcss) {
 for (const btn of document.querySelectorAll('.win-tab')) btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 function switchTab(tab){
   if(tab==='thermal'&&exploded)toggleExplode();
-  state.tab=tab;clearTimeout(tThermal);
+  state.tab=tab;clearTimeout(tThermal);dimensions.onTab(tab);
+  for(const el of document.querySelectorAll('[data-view]'))el.classList.toggle('is-active',el.dataset.view==='closeup');
   for (const btn of document.querySelectorAll('.win-tab')) {
     const on = btn.dataset.tab === tab; btn.classList.toggle('is-active', on); btn.setAttribute('aria-selected', String(on));
   }
@@ -78,20 +84,22 @@ function switchTab(tab){
   scene.preset('closeup');
   scene.setMode(tab === 'thermal' && scene.hasHeat() && !state.th.stale && !!state.th.steady ? 'thermal' : 'optics');
   if (tab === 'thermal') { if (state.th.stale || state.th.key !== designKey(state.d)) runThermal(); else paintThermal(true); }
-  else drawMap();
+  else {drawMap();if(state.lm)renderLabKpis()}
 }
 function wireRail(attr, prefix, titleEl, titles) {
   for (const b of document.querySelectorAll(`[${attr}]`)) b.addEventListener('click', () => {
     const name = b.getAttribute(attr);
+    b.closest('.studio-layout').classList.remove('is-collapsed');
     for (const o of document.querySelectorAll(`[${attr}]`)) { const on = o === b; o.classList.toggle('is-active', on); o.setAttribute('aria-pressed', String(on)); }
-    for (const p of document.querySelectorAll(`[id^="${prefix}"]`)) { const on = p.id === prefix + name; p.hidden = !on; p.classList.toggle('is-active', on); }
+    for (const p of document.querySelectorAll(`.drawer-pane[id^="${prefix}"]`)) { const on = p.id === prefix + name; p.hidden = !on; p.classList.toggle('is-active', on); }
     $(titleEl).textContent = titles[name] || name;
   });
 }
 wireRail('data-lab-drawer', 'lab-drawer-', 'lab-drawer-title', {optics: 'Optics', layout: 'Layout', rays: 'Rays', dims: 'Dimensions'});
-wireRail('data-th-drawer', 'th-drawer-', 'th-drawer-title', {run: 'Heat', sink: 'Heatsink'});
+wireRail('data-th-drawer', 'th-drawer-', 'th-drawer-title', {run: 'Heat', sink: 'Heatsink',dims:'Dimensions'});
 $('btn-lab-rail-collapse').addEventListener('click', () => { $('lab-layout').classList.toggle('is-collapsed'); setTimeout(() => scene.resize(), 50); });
 $('btn-th-rail-collapse').addEventListener('click', () => { $('thermal-layout').classList.toggle('is-collapsed'); setTimeout(() => scene.resize(), 50); });
+for(const key of ['lab','th'])$('btn-'+key+'-drawer-close').onclick=()=>$('btn-'+key+'-rail-collapse').click();
 for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => {
   if(exploded)toggleExplode();
   scene.preset(b.dataset.view);
@@ -108,7 +116,10 @@ $('th-bar').style.background = heatGradient;
 let exploded=false;
 function toggleExplode(){
  exploded=!exploded;scene.explode(exploded);
+  if(exploded)flour.close();
+  $('fl-action').hidden=exploded||isNir();
  $('lab-map-window').style.visibility=exploded?'hidden':'';
+  if(!exploded&&state.lm)renderLabKpis();
  $('exploded').classList.toggle('is-active',exploded);$('exploded').textContent=exploded?'Assemble':'Explode bar';
 }
 $('exploded').onclick=toggleExplode;
@@ -123,23 +134,35 @@ $('seg-nled').addEventListener('click', e => { const b = e.target.closest('[data
   changed(); });
 const sliders = [
  ['blower-speed',v=>state.d.fanSpeed=v/100,'sink'],['hose-length',v=>state.d.hoseLength=v,'sink'],
- ['rng-current',v=>state.d.current=v],
+ ['rng-current',v=>state.d.current=v,'sink'],
  ['rng-L',v=>state.d.L=v/cosine],['th-height',v=>state.d.L=v/cosine],
  ['rng-h',v=>state.d.hFlour=v]
 ];
-for (const [id, set, kind] of sliders) $(id).addEventListener('input', e => { set(+e.target.value); changed(kind); });
+for (const [id, set, kind] of sliders) $(id).addEventListener('input', e => { if(!state.advanced)return;set(+e.target.value); changed(kind); });
 $('btn-preset').onclick=()=>{state.d.L=34;state.d.hFlour=0;changed()};
 $('chk-rays').addEventListener('change', e => { state.showRays = e.target.checked; drawRays(); });
 $('chk-spill').addEventListener('change', e => { state.showSpill = e.target.checked; drawRays(); });
 $('chk-ko').addEventListener('change', e => scene.setKeepout(e.target.checked));
-$('rng-nrays').addEventListener('input', e => { state.nShow = +e.target.value; $('val-nrays').textContent = state.nShow; drawRays(); });
+$('chk-led-smooth').onchange=e=>{state.smooth=e.target.checked;drawRays();drawMap()};
+$('chk-irr').onchange=e=>scene.setMap(e.target.checked);
+$('chk-hs').onchange=e=>scene.setSink(e.target.checked);
+$('ray-uniform').onchange=()=>drawRays();
+function setCount(v){
+  state.nShow=Math.max(1,Math.min(8192,Math.round(v||128)));
+  $('ray-count').value=Math.log2(state.nShow)*1000/13;
+  $('ray-value').value=state.nShow;
+  drawRays();
+}
+$('ray-count').oninput=e=>setCount(2**(13*e.target.value/1000));
+$('ray-value').onchange=e=>setCount(+e.target.value);
+for(const b of document.querySelectorAll('[data-ray-count]'))b.onclick=()=>setCount(+b.dataset.rayCount);
 $('sel-rays').addEventListener('change', e => { state.nRays = +e.target.value; state.traceKey = ''; changed(); });
 $('th-ambient').addEventListener('change', e => { state.d.ambient = Math.max(5, Math.min(50, +e.target.value || 25)); changed('sink'); });
-$('seg-mesh').addEventListener('click', e => { const b = e.target.closest('[data-mesh]'); if (!b) return; state.th.mesh = +b.dataset.mesh; setSeg($('seg-mesh'), 'data-mesh', state.th.mesh); runThermal(); });
+$('seg-mesh').addEventListener('click', e => { const b = e.target.closest('[data-mesh]'); if (!b) return; state.th.mesh = +b.dataset.mesh; setSeg($('seg-mesh'), 'data-mesh', state.th.mesh);  });
 $('seg-plane').addEventListener('click', e => { const b = e.target.closest('[data-plane]'); if (!b) return; state.th.plane = b.dataset.plane; setSeg($('seg-plane'), 'data-plane', state.th.plane); paintThermal(true); });
 $('seg-scale').addEventListener('click', e => { const b = e.target.closest('[data-scale]'); if (!b) return; state.th.scale = b.dataset.scale; setSeg($('seg-scale'), 'data-scale', state.th.scale); paintThermal(true); });
 $('chk-cut').addEventListener('change', e => { if (state.th.info) scene.setCut(e.target.checked, cutX()); });
-$('btn-th-solve').addEventListener('click', () => runThermal());
+$('btn-th-solve').onclick=()=>{if(state.advanced&&state.tab==='thermal')runThermal(true)};
 
 function applyPreset(k){state.d.gap=OPTICS[k].gap}
 
@@ -156,8 +179,8 @@ function syncControls() {
   }
   for(const label of document.querySelectorAll('.driver-readout'))label.textContent='1 driver · '+input.toFixed(1)+' W per head · '+(input>50?'80 W class':'50 W class');
   document.querySelector('.rl-title').textContent=nir?'B01 · NIR 980 · open seat':'B01 · UV 365 · ZWB2';
-  for(let el of document.querySelectorAll('.head-info'))el.textContent=nir?'Empty filter seat · estimated emitter, 42% efficiency at 25 °C':'Fixed ZWB2  ·  50 × 12 × 2 mm';
-  $('ray-band').textContent=(nir?'NIR':'UV')+' · on the 4 mm line';
+  for(let el of document.querySelectorAll('.head-info'))el.textContent=nir?'Open filter seat · estimated 42% efficiency':'Nichia · ZWB2 50 × 12 × 2 mm';
+  flour.sync(!nir&&!exploded,null,state.advanced);
   $('ray-band').style.setProperty('--ray-color',nir?'#ff7850':'#9e7aff');
   document.querySelector('[data-plane="xu"]').style.display=nir?'none':'';
   $('th-filter').parentElement.style.display=nir?'none':'';
@@ -166,7 +189,7 @@ function syncControls() {
   $('rng-current').value=d.current;$('val-current').textContent=d.current.toFixed(2)+' A';
   $('th-height').value=$('rng-L').value=d.L*cosine;
   $('th-height-value').textContent=$('val-L').textContent=(d.L*cosine).toFixed(1)+' mm';
-  $('along-axis').textContent=d.L.toFixed(1)+' mm along each 35° axis. The bars move together to keep the beam on the scan line.';
+  $('along-axis').textContent=d.L.toFixed(1)+' mm along the 35° axis';
   $('rng-h').value=d.hFlour;$('val-h').textContent=d.hFlour.toFixed(2)+' mm';
   $('cool-choice').value=$('sink-choice').value=d.sink;
   if(window.parent!==window)parent.postMessage({kind:'barDesign',d:clone(d)},location.origin);
@@ -176,7 +199,7 @@ function syncControls() {
 let tOptics = 0, tThermal = 0;
 function changed(kind) {
   const d = state.d;
-  state.th.id++;state.th.worker?.terminate();state.th.busy=false;state.th.info=null;
+  state.th.id++;state.th.worker?.terminate();state.th.busy=false;state.th.info=null;$('btn-th-solve').disabled=true;
   state.th.steady=null;state.th.snaps=[];state.th.playing=false;
   clearTimeout(tThermal);
   $('th-kpis').textContent='Updating model…';
@@ -185,25 +208,45 @@ function changed(kind) {
   setState('Waiting for current design',0);scene.setMode(state.tab==='thermal'?'building':'optics');
   if(kind!=='sink'){
     $('loss-facts').textContent='';$('lab-map-window').style.opacity='.4';$('map-win-sub').textContent='Updating…';
-    state.optId++;state.traceKey='';state.trace=null;state.lm=null;scene.setRays(null,d);
+    state.optId++;state.traceKey='';state.trace=null;state.lm=null;scene.setRays(null,d);opticsWorker?.terminate();
     $('lab-kpis').textContent='Updating beam…';
   }
   syncControls();renderList();
   scene.setDesign(d);
   renderClearance(); renderDims(); renderSinkFacts();
   state.th.stale = true;
-  if (kind !== 'sink') { clearTimeout(tOptics); tOptics = setTimeout(runOptics, 140); }
-  else if(state.trace&&state.lm){renderLabKpis();renderList();drawMap();drawRays();}
-  if(state.tab==='thermal' && kind==='sink')tThermal=setTimeout(runThermal,280);
+  if(kind!=='sink'){clearTimeout(tOptics);if(fixed(d))runOptics();else tOptics=setTimeout(runOptics,130)}
+  else if(state.trace&&state.lm){renderLabKpis();renderList();drawMap();$('btn-th-solve').disabled=false;}
+  if(state.tab==='thermal' && kind==='sink')tThermal=setTimeout(runThermal,state.advanced?110:0);
   else { scene.setMode(state.tab==='thermal'?'building':'optics'); }
 }
 
 /* ---------------- optics ---------------- */
-function runOptics() {
+function fixed(d) {
+  return d.L===DEFAULT_DESIGN.L && d.hFlour===0 && state.nRays===1000000;
+}
+async function runOptics() {
   const d = state.d, key = opticsKey(d) + state.nRays;
   if (key === state.traceKey && state.trace) { afterTrace(); return; }
   const id=++state.optId;
-  opticsWorker.terminate();opticsWorker=new Worker(new URL('./optics_worker.js',import.meta.url),{type:'module'});
+  opticsWorker?.terminate();
+  if(fixed(d)){
+    listWorker?.terminate();state.listKey='';
+    $('lab-status').textContent='';
+    try{
+      const data=await preset(clone(d));
+      if(id!==state.optId)return;
+      state.trace=data.res;state.lm=data.lm;state.list=data.list;state.traceKey=key;
+      afterTrace();
+    }catch(err){
+      if(id!==state.optId)return;
+      console.error(err);
+      $('lab-status').textContent='Preset unavailable · select the optic to retry';
+      $('th-status').textContent='Preset unavailable';
+    }
+    return;
+  }
+  opticsWorker=new Worker(new URL('./optics_worker.js',import.meta.url),{type:'module'});
   $('lab-status').textContent = 'Tracing rays…';
   opticsWorker.onmessage = e => {
     const m = e.data; if (m.id !== state.optId) return;
@@ -217,12 +260,23 @@ function runOptics() {
   runList();
 }
 function afterTrace() {
+  $('btn-th-solve').disabled=false;
   $('lab-map-window').style.opacity='1';renderLabKpis(); renderLosses(); drawMap(); drawRays(); renderList();
   if (state.tab === 'thermal' && state.th.stale && !state.th.busy) runThermal();
 }
 function drawRays() {
+  const {smooth,showRays,showSpill,nShow}=state;
+  $('led-draw-label').textContent=smooth?'Light':'Rays';
+  $('ray-key').hidden=!showRays;
+  $('ray-band').textContent=(isNir()?'NIR':'UV')+(smooth?' · Ray density':' · Target');
+  for(const el of $('ray-key').querySelectorAll('span:not(#ray-band)'))el.hidden=smooth||!showSpill;
+  $('ray-source').textContent=fixed(state.d)?'Pre-traced · 1 M rays':'Live trace';
+  for(const el of document.querySelectorAll('[data-ray-count],#ray-count,#ray-value,#ray-uniform')){
+    el.disabled=smooth||!showRays;
+    el.classList.toggle('is-active',!el.disabled&&+el.dataset.rayCount===nShow);
+  }
   if (!state.trace) return;
-  scene.setRays(state.trace.paths, state.d, {show: state.showRays, spill: state.showSpill, maxRays: state.nShow});
+  scene.setRays(state.trace.paths,state.d,{show:showRays,spill:showSpill,maxRays:nShow,smooth,uniform:$('ray-uniform').checked});
 }
 /** W per ray-weight for the head: each bar emits nLed × P_opt. */
 function wattsPerRay(Tj) { return state.d.nLed * ledPower(Tj).pOpt / state.trace.nRays; }
@@ -233,16 +287,13 @@ function lineNumbers() {
 }
 function renderLabKpis() {
   if (!state.lm) return;
-  const n = lineNumbers(), c = checkClearances(state.d);
-  const basis = n.hot ? `at steady T<sub>j</sub> ${n.Tj.toFixed(0)} °C` : 'cold LEDs (25 °C)';
+  const n = lineNumbers();
+  flour.sync(!isNir()&&!exploded,n.E,state.advanced);
   $('lab-kpis').innerHTML = `
     <div class="lab-kpi"><span class="lab-kpi__lbl">Line power</span><strong class="lab-kpi__val">${n.pLine.toFixed(2)} W</strong></div>
     <div class="lab-kpi"><span class="lab-kpi__lbl">Irradiance</span><strong class="lab-kpi__val">${n.E.toFixed(2)} W/cm²</strong></div>
-    <div class="lab-kpi"><span class="lab-kpi__lbl">Uniformity</span><strong class="lab-kpi__val">${(100 * state.lm.U).toFixed(0)} %</strong></div>
-    <div class="lab-kpi"><span class="lab-kpi__lbl">Line width</span><strong class="lab-kpi__val">${state.lm.fwhm>=23.75?"≥24":state.lm.fwhm.toFixed(1)} mm</strong></div>
-    <div class="lab-kpi"><span class="lab-kpi__lbl">Camera view</span><strong class="lab-kpi__val ${c.keepout >= 0.3 ? 'is-ok' : 'is-bad'}">${c.keepout >= 0.3 ? 'Clear' : 'Blocked'}</strong></div>
-    <div class="lab-kpi"><span class="lab-kpi__lbl">Flour clearance</span><strong class="lab-kpi__val ${c.metalZ >= 3.5 && c.glassZ >= 7.5 ? 'is-ok' : 'is-bad'}">${Math.min(c.metalZ, c.glassZ).toFixed(1)} mm</strong></div>
-    <div class="lab-kpi" style="grid-column:1/-1"><span class="lab-kpi__lbl">In the 50 × 4 mm line, ${state.d.bars === 2 ? 'both bars' : 'one bar'}, ${basis}</span></div>`;
+`;
+
 }
 function renderLosses() {
   const t = state.trace, lm = state.lm, L = t.loss, A = t.absorbed;
@@ -255,7 +306,7 @@ function renderLosses() {
     row('Reflected back (Fresnel)', L.fresnel + L.tir),
     row('Absorbed in front optic',(A.rod||0)+(A.lens||0)),
     row('Escaped, other', L.escaped + L.board),
-    `<p>Per bar, of the LED flux. Traced: ${(t.nRays / 1e6).toFixed(1)} M rays. ${isNir()?'Open filter pocket. Fused silica n = 1.451. Assumed Lambertian emitter at 980 nm.':'ZWB2 τ = 0.83 per mm at 365 nm, fused-quartz rod n = 1.475.'}</p>`,
+
   ].join('');
 }
 function renderClearance() {
@@ -265,12 +316,12 @@ function renderClearance() {
     r('Camera keep-out margin', c.keepout, c.keepout >= 0.3),
     r('Lowest metal above belt', c.metalZ, c.metalZ >= 3.5),
     c.glassZ>1e6?'':r('Lowest glass above belt', c.glassZ, c.glassZ >= 7.5),
-    '<p>Minimum margins above local flour are 3.5 mm for metal and 7.5 mm for glass. Check tolerance and rail clearance before assembly.</p>',
+
   ].join('');
 }
 function renderDims(){
- const d=state.d;
- $('dims-facts').innerHTML='<span>Spreader</span><strong>80 × 24 × 4 mm</strong><span>LED board</span><strong>56 × 14 × 1.6 mm</strong><span>Pitch</span><strong>'+(50/d.nLed).toFixed(2)+' mm</strong><span>Filter</span><strong>'+(isNir()?'Empty seat':'50 × 12 × 2 mm')+'</strong><span>Lens insert</span><strong>'+OPTICS[d.optic].short+'</strong><p>The keeper stays in place on both heads. Only the UV head carries glass in the filter seat.</p>';
+  dimensions.refresh();
+
 }
 function renderSinkFacts(){
  const d=state.d,s=d.hs,flow=d.sink==='duct'?duct({speed:d.fanSpeed,length:d.hoseLength}):null;
@@ -291,7 +342,7 @@ function runList() {
   const key = JSON.stringify([d.L,d.led, d.nLed, d.current, d.tilt, d.filter, d.filterZ0, d.hFlour, d.bars]);
   if (key === state.listKey) return;
   state.listKey = key; state.list = {};renderList();
-  listWorker.terminate();listWorker=new Worker(new URL('./optics_worker.js', import.meta.url),{type:'module'});
+  listWorker?.terminate();listWorker=new Worker(new URL('./optics_worker.js', import.meta.url),{type:'module'});
   listQueue=Object.keys(PRESETS);
   renderList();
   nextList(key);
@@ -318,7 +369,7 @@ function renderList() {
     const o = OPTICS[k], r = state.list[k], active = k === d.optic, v = vals[i];
     const blocked = r && !r.clear.ok;
     return `<button type="button" role="option" aria-selected="${active}" class="study-bar-row ${active ? 'is-active' : ''} ${blocked ? 'is-blocked' : ''}" data-optic="${k}" title="${esc(o.label)}">
-      <span class="study-bar-top"><span class="study-bar-title"><span class="study-bar-name">${esc(o.short)}</span>${k === 'rod8' ? '<span class="study-tag study-tag--win">Pick</span>' : ''}</span>
+      <span class="study-bar-top"><span class="study-bar-title"><span class="study-bar-name">${esc(o.short)}</span>${k === 'rod8' ? '<span class="study-tag study-tag--win">Default</span>' : ''}</span>
       <span class="study-bar-val">${r ? `${v.toFixed(2)} W <small>(${(100 * r.eta).toFixed(0)}%)</small>` : '…'}</span></span>
       <span class="study-bar-track"><span class="study-bar-fill" style="width:${(100 * v / mx).toFixed(1)}%"></span></span></button>`;
   }).join('');
@@ -330,7 +381,7 @@ function renderList() {
 /* irradiance map + profiles */
 function drawMap() {
   const t = state.trace, lm = state.lm; if (!t || !lm) return;
-  const {nx, ny, xHalf, yHalf} = t, head = lm.head;
+  const {nx, ny, xHalf, yHalf} = t, head = state.smooth ? (lm.smooth??=smoothField(lm.head,ny,nx,1.35,false)) : lm.head;
   const n = lineNumbers(), Tj = n.Tj, k = wattsPerRay(Tj) / BIN_CM2;   // W/cm2 per ray-weight per bin
   let mx = 0; for (let i = 0; i < head.length; i++) mx = Math.max(mx, head[i]);
   const Emax = mx * k;
@@ -380,30 +431,48 @@ function drawProfiles(k) {
 }
 
 /* ---------------- thermal ---------------- */
-function runThermal() {
+function runThermal(detailed=false) {
+  const quick=!(detailed===true&&state.advanced);
   const th = state.th, d = state.d;
   if (!state.trace || state.traceKey !== opticsKey(d) + state.nRays) { clearTimeout(tOptics);setState('Tracing LED loads…',0);runOptics(); th.stale = true; return; }
   clearTimeout(tThermal);if(th.worker)th.worker.terminate();
   th.worker = new Worker(new URL('./thermal_worker.js', import.meta.url), {type: 'module'});
   const id = ++th.id, key = designKey(d), t0 = performance.now();
+  const mesh=quick?1:th.mesh;
+  $('btn-th-solve').disabled=!quick;
+  $('th-filter-label').textContent=quick?'Filter · section':'Filter max';
   scene.setMode('building');th.info=null;
   $('th-clock').textContent='Steady state';
   $('th-kpis').textContent='Updating model…';
   for(let id of ['th-tj','th-steady','th-note','th-power-facts','th-filter'])$(id).textContent='–';
   for(let id of ['th-section','th-chart'])$(id).getContext('2d').clearRect(0,0,$(id).width,$(id).height);
-  th.busy = true; th.stale = false; th.snaps = []; th.steady = null; th.key = key; th.playing = false;
+  th.busy = true; th.stale = false; th.snaps = []; th.steady = null; th.key = key;th.quick=quick; th.playing = false;
   $('btn-th-play').textContent = '▶ Play';
-  setState(`Building ${th.mesh} mm model…`, 0);
+  setState(quick?'Solving cross section…':`Building ${mesh} mm model…`, 0);
   const tr = state.trace;
+  th.worker.onerror=e=>{
+    if(id!==th.id)return;
+    $('btn-th-solve').disabled=false;
+    th.stale=true;th.busy=false;setState('Thermal calculation failed',0);
+  };
   th.worker.onmessage = e => {
     const m = e.data; if (m.id !== th.id) return;
-    if (m.stage === 'error') { setState('Solver error: ' + m.error, 0); th.busy = false; return; }
+    if (m.stage === 'quick') {
+      th.busy=false; th.steady=m.steady;th.snaps=m.snaps;
+      th.worker.terminate();
+      setState('2D cross section · row average',1);
+      renderLabKpis();renderList();
+      if(state.tab==='thermal')scene.setMode('thermal');else drawMap();
+      paintThermal(true);
+      return;
+    }
+    if(m.stage==='error'){$('btn-th-solve').disabled=false;th.stale=true;setState('Solver error: '+m.error,0);th.busy=false;return}
     if (m.stage === 'model') {
       th.info = m.nodeInfo; th.nodeOf = m.nodeOf; th.mat = m.mat; th.nodeU = m.nodeU; th.nodeW = m.nodeW;
       scene.setHeatModel(m.nodeInfo, m.nodeOf, m.mat, m.nodeU, m.nodeW, m.plateT, d);
       if ($('chk-cut').checked) scene.setCut(true, cutX());
       scene.setMode(state.tab==='thermal'?'building':'optics');
-      setState(`${(m.nodeInfo.nNodes / 1000).toFixed(0)} k cells · solving steady state…`, 0.02);
+      if(!quick)setState(`${(m.nodeInfo.nNodes / 1000).toFixed(0)} k cells · solving steady state…`, 0.02);
     } else if (m.stage === 'progress') {
       const p = m.phase === 'steady' ? 0.02 + 0.18 * m.p : 0.2 + 0.8 * m.p;
       setState(m.phase === 'steady' ? `Steady state ${Math.round(100 * m.p)} %` : `Warm-up ${fmtClock(3600 * m.p)} of 60:00 solved`, p);
@@ -415,12 +484,12 @@ function runThermal() {
       th.snaps[m.i] = {t: m.t, T: m.T, hist: m.hist};
       paintThermal(m.i % 3 === 0);
     } else if (m.stage === 'done') {
-      th.busy = false;
-      setState(`${(th.info.nNodes / 1000).toFixed(0)} k cells of ${th.mesh} mm · solved in ${((performance.now() - t0) / 1000).toFixed(0)} s`, 1);
+      th.busy = false;th.worker.terminate();$('btn-th-solve').disabled=false;
+      setState(`${(th.info.nNodes / 1000).toFixed(0)} k cells of ${mesh} mm · solved in ${((performance.now() - t0) / 1000).toFixed(0)} s`, 1);
       paintThermal(true);
     }
   };
-  th.worker.postMessage({id, design: d, h: th.mesh, trace: {filtMap: tr.filtMap, nfx: tr.nfx, nfu: tr.nfu, fx: tr.fx, fu: tr.fu, cfg: tr.cfg, loss: tr.loss, absorbed: tr.absorbed}});
+  th.worker.postMessage({id, quick, design: d, h: mesh, trace: {filtMap: tr.filtMap, nfx: tr.nfx, nfu: tr.nfu, fx: tr.fx, fu: tr.fu, cfg: tr.cfg, loss: tr.loss, absorbed: tr.absorbed}});
 }
 function setState(text, p) {
   $('th-solve-state').textContent = text; $('th-status').textContent = p < 1 ? text : '';
@@ -491,7 +560,8 @@ function paintThermal(force) {
   if (st) {
     const bad = st.tj >= led.tjMax, warn = !bad && st.tj >= 85;
     $('th-note').className = 'heat-note' + (bad ? ' is-bad' : '');
-    $('th-note').textContent = (bad?'Junction limit exceeded. ':warn?'Above the 85 °C junction target. ':'')+(isNir()?'NIR estimate only. Confirm the package, thermal resistance and junction limit.':'Check the glass hotspot against the actual filter and seal ratings.');
+    $('th-note').textContent=bad?'Junction limit exceeded.':warn?'Above the 85 °C junction target.':
+      fmax>=85&&th.quick?'Glass above 85 °C. Check the local peak in Advanced.':'';
   }
 }
 function renderThKpis(useSteady, smp) {
@@ -653,17 +723,30 @@ window.addEventListener('resize', () => { if (state.tab === 'optics') drawMap();
 syncControls(); renderClearance(); renderDims(); renderSinkFacts();
 runOptics();
 function show(tab,advanced){
- document.body.classList.toggle('client',!advanced);
+  const leaving=state.advanced&&!advanced;
+  state.advanced=!!advanced;
+  document.body.classList.toggle('client',!advanced);
+  if(leaving){
+    for(const d of Object.values(heads)){
+      const {sink,hs,optic,nLed,gap}=d;
+      Object.assign(d,clone(d.led==='nir'?NIR_DESIGN:DEFAULT_DESIGN),{sink,hs,optic,nLed,gap});
+      if(d!==state.d&&window!==parent)parent.postMessage({kind:'barDesign',d:clone(d)},location.origin);
+    }
+    $('sel-rays').value=state.nRays=1000000;
+    state.nShow=128;$('ray-value').value=128;$('ray-count').value=538;$('ray-uniform').checked=true;
+    $('chk-spill').checked=state.showSpill=true;
+    $('chk-ko').checked=false;scene.setKeepout(false);
+    state.tab='sleep';changed();
+  }
  if(!advanced&&$('lab-drawer-layout').classList.contains('is-active'))document.querySelector('[data-lab-drawer="optics"]').click();
- if(!advanced&&$('lab-drawer-rays').classList.contains('is-active'))document.querySelector('[data-lab-drawer="optics"]').click();
+  if(tab==='sleep'){state.tab=tab;state.th.playing=false;return}
  switchTab(tab);requestAnimationFrame(()=>scene.resize());
 }
 if(window!==parent){
- document.body.classList.add('embedded');
  window.addEventListener('message',e=>{
    if(e.origin!==location.origin||e.source!==parent||e.data?.kind!=='headMode')return;
-   if(e.data.tab==='sleep'){state.tab='sleep';state.th.playing=false;return}
+
    show(e.data.tab,e.data.advanced);
  });
  parent.postMessage({kind:'barReady'},location.origin);
-}else show('optics',true);
+}else show('optics',false);
