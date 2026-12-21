@@ -44,7 +44,7 @@ const scene = createScene($('lab-viewport-stage'));
 scene.setDesign(state.d);
 scene.setMode('optics');
 const dimensions=headDimensions(scene,()=>state.d);
-const flour=fluorescence(fitCanvas);
+const flour=fluorescence(fitCanvas,{onVisibilityChange:()=>syncRightWindows()});
 dimensions.onTab('optics');
 /* ---------------- helpers ---------------- */
 const designKey = d => JSON.stringify(d);
@@ -94,7 +94,23 @@ function switchTab(tab){
   scene.setMode(tab === 'thermal' && scene.hasHeat() && !state.th.stale && !!state.th.steady ? 'thermal' : 'optics');
   if (tab === 'thermal') { if (state.th.stale || state.th.key !== designKey(state.d)) runThermal(); else paintThermal(true); }
   else {drawMap();if(state.lm)renderLabKpis()}
-  if ($('th-solve-row')) $('th-solve-row').hidden = !state.advanced && !$('th-solve-state').textContent;
+  syncRightWindows();
+}
+function syncRightWindows() {
+  const fl = $('fl-window'), mapWin = $('lab-map-window'), thWin = $('th-map-window');
+  const flOpen = fl && !fl.hidden && !fl.classList.contains('is-min');
+  if (mapWin) {
+    const wasSolo = mapWin.classList.contains('is-solo');
+    mapWin.classList.toggle('is-solo', !flOpen);
+    if (wasSolo !== !flOpen && state.tab === 'optics' && state.trace && state.lm) {
+      requestAnimationFrame(() => drawMap());
+    }
+  }
+  const activeWin = state.tab === 'thermal' ? thWin : mapWin;
+  const dockW = activeWin && !activeWin.hidden && !activeWin.classList.contains('is-min')
+    ? (activeWin.offsetWidth || 350)
+    : (state.tab === 'optics' && flOpen ? (fl.offsetWidth || 350) : 0);
+  scene.setRightDockWidth(dockW);
 }
 function wireRail(attr, prefix, titleEl, titles) {
   for (const b of document.querySelectorAll(`[${attr}]`)) b.addEventListener('click', () => {
@@ -103,10 +119,11 @@ function wireRail(attr, prefix, titleEl, titles) {
     for (const o of document.querySelectorAll(`[${attr}]`)) { const on = o === b; o.classList.toggle('is-active', on); o.setAttribute('aria-pressed', String(on)); }
     for (const p of document.querySelectorAll(`.drawer-pane[id^="${prefix}"]`)) { const on = p.id === prefix + name; p.hidden = !on; p.classList.toggle('is-active', on); }
     $(titleEl).textContent = titles[name] || name;
+    if (prefix === 'th-drawer-' && name === 'sink') requestAnimationFrame(() => renderSinkFacts());
   });
 }
 wireRail('data-lab-drawer', 'lab-drawer-', 'lab-drawer-title', {optics: 'Optics', layout: 'Layout', rays: 'Rays', dims: 'Dimensions'});
-wireRail('data-th-drawer', 'th-drawer-', 'th-drawer-title', {run: 'Heat', sink: 'Heatsink',dims:'Dimensions'});
+wireRail('data-th-drawer', 'th-drawer-', 'th-drawer-title', {run: 'Heat', sink: 'Heatsink', solver: 'Solver', dims: 'Dimensions'});
 $('btn-lab-rail-collapse').addEventListener('click', () => { $('lab-layout').classList.toggle('is-collapsed'); setTimeout(() => scene.resize(), 50); });
 $('btn-th-rail-collapse').addEventListener('click', () => { $('thermal-layout').classList.toggle('is-collapsed'); setTimeout(() => scene.resize(), 50); });
 for(const key of ['lab','th'])$('btn-'+key+'-drawer-close').onclick=()=>$('btn-'+key+'-rail-collapse').click();
@@ -116,16 +133,17 @@ for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('cl
   for (const o of b.parentElement.querySelectorAll('[data-view]')) o.classList.toggle('is-active', o === b);
 });
 /* ---------------- SolidWorks-style Section View UI ---------------- */
-let secState = {active: false, picking: false, placed: false, depth: 0, flipped: false, showGizmo: true};
+let secState = {active: false, panelOpen: false, picking: false, placed: false, depth: 0, flipped: false, showGizmo: false};
 function syncSectionUi(s) {
   secState = s;
   for (const b of document.querySelectorAll('[data-section-btn]')) {
     b.classList.toggle('is-active', s.active);
     b.setAttribute('aria-pressed', String(s.active));
+    b.textContent = !s.active ? 'Section' : (s.panelOpen ? 'Section ▴' : 'Section ▾');
   }
   const panel = $('section-panel');
   if (!panel) return;
-  panel.hidden = !s.active;
+  panel.hidden = !(s.active && s.panelOpen);
   const pickBtn = $('sec-pick');
   if (pickBtn) pickBtn.classList.toggle('is-active', s.picking);
   const hint = $('sec-hint');
@@ -149,7 +167,7 @@ scene.onSectionChange(syncSectionUi);
 for (const b of document.querySelectorAll('[data-section-btn]')) {
   b.addEventListener('click', () => {
     if (exploded) toggleExplode();
-    scene.setSectionActive(!secState.active);
+    scene.toggleSectionButton();
   });
 }
 $('sec-pick')?.addEventListener('click', e => { e.stopPropagation(); scene.startSectionPick(); });
@@ -170,8 +188,16 @@ document.addEventListener('keydown', e => {
 paintSlider($('sec-depth'));
 makeFloatingWindow($('lab-map-window'), {id: 'rl-lab-map', onResize: () => drawMap()});
 makeFloatingWindow($('th-map-window'), {id: 'rl-th-map', onResize: () => paintThermal(true)});
-$('btn-map-win-min').addEventListener('click', () => $('lab-map-window').classList.toggle('is-min'));
-$('btn-th-map-min').addEventListener('click', () => $('th-map-window').classList.toggle('is-min'));
+$('btn-map-win-min').addEventListener('click', () => {
+  $('lab-map-window').classList.toggle('is-min');
+  syncRightWindows();
+  if (!$('lab-map-window').classList.contains('is-min')) requestAnimationFrame(() => drawMap());
+});
+$('btn-th-map-min').addEventListener('click', () => {
+  $('th-map-window').classList.toggle('is-min');
+  syncRightWindows();
+  if (!$('th-map-window').classList.contains('is-min')) requestAnimationFrame(() => paintThermal(true));
+});
 $('map-legend').style.background = infernoGradient;
 $('th-bar').style.background = heatGradient;
 
@@ -186,9 +212,10 @@ function toggleExplode(){
  $('exploded').classList.toggle('is-active',exploded);$('exploded').textContent=exploded?'Assemble':'Explode bar';
 }
 $('exploded').onclick=toggleExplode;
-for(const el of [$('cool-choice'),$('sink-choice')]){
- el.innerHTML=Object.entries(SINKS).map(([k,s])=>'<option value="'+k+'">'+s.label+'</option>').join('');
- el.onchange=()=>{state.d.sink=el.value;state.d.hs=clone(SINKS[el.value]);changed('sink')};
+{
+  const el = $('sink-choice');
+  el.innerHTML = Object.entries(SINKS).map(([k, s]) => '<option value="' + k + '">' + s.label + '</option>').join('');
+  el.onchange = () => { state.d.sink = el.value; state.d.hs = clone(SINKS[el.value]); changed('sink'); };
 }
 const cosine=Math.cos(35*Math.PI/180);
 
@@ -196,26 +223,32 @@ $('seg-nled').addEventListener('click', e => { const b = e.target.closest('[data
   state.d.nLed = +b.dataset.nled;
   changed(); });
 const sliders = [
- ['blower-speed',v=>state.d.fanSpeed=v/100,'sink'],['hose-length',v=>state.d.hoseLength=v,'sink'],
- ['rng-current',v=>state.d.current=v,'sink'],
- ['rng-L',v=>state.d.L=v/cosine],['th-height',v=>state.d.L=v/cosine],
- ['rng-h',v=>state.d.hFlour=v]
+ ['blower-speed',v=>state.d.fanSpeed=v/100,'sink',false],['hose-length',v=>state.d.hoseLength=v,'sink',false],
+ ['rng-current',v=>state.d.current=v,'sink',true],
+ ['rng-L',v=>state.d.L=v/cosine,undefined,true],
+ ['rng-h',v=>state.d.hFlour=v,undefined,true]
 ];
-for (const [id, set, kind] of sliders) $(id).addEventListener('input', e => { if(!state.advanced)return;set(+e.target.value); changed(kind); });
+for (const [id, set, kind, advOnly] of sliders) $(id)?.addEventListener('input', e => {
+  if (advOnly && !state.advanced) return;
+  paintSlider(e.target);
+  set(+e.target.value);
+  changed(kind);
+});
 $('btn-preset').onclick=()=>{state.d.L=34;state.d.hFlour=0;changed()};
-$('chk-rays').addEventListener('change', e => { state.showRays = e.target.checked; drawRays(); });
-$('chk-spill').addEventListener('change', e => { state.showSpill = e.target.checked; drawRays(); });
+$('chk-rays').addEventListener('change', e => { state.showRays = e.target.checked; drawRays(); if (!state.smooth) drawMap(); });
+$('chk-spill').addEventListener('change', e => { state.showSpill = e.target.checked; drawRays(); if (!state.smooth) drawMap(); });
 $('chk-ko').addEventListener('change', e => scene.setKeepout(e.target.checked));
 $('chk-led-smooth').onchange=e=>{state.smooth=e.target.checked;drawRays();drawMap()};
 $('chk-irr').onchange=e=>scene.setMap(e.target.checked);
 $('chk-hs').onchange=e=>scene.setSink(e.target.checked);
-$('ray-uniform').onchange=()=>drawRays();
+$('ray-uniform').onchange=()=>{drawRays(); if (!state.smooth) drawMap();};
 function setCount(v){
   state.nShow=Math.max(1,Math.min(8192,Math.round(v||128)));
   $('ray-count').value=Math.log2(state.nShow)*1000/13;
   paintSlider($('ray-count'));
   $('ray-value').value=state.nShow;
   drawRays();
+  if (!state.smooth) drawMap();
 }
 paintSlider($('ray-count'));
 $('ray-count').oninput=e=>setCount(2**(13*e.target.value/1000));
@@ -251,11 +284,11 @@ function syncControls() {
   $('rng-current').max=maxCurrent;
   $('cur-cap').textContent=maxCurrent.toFixed(2)+' A';
   $('rng-current').value=d.current;$('val-current').textContent=d.current.toFixed(2)+' A';
-  $('th-height').value=$('rng-L').value=d.L*cosine;
-  $('th-height-value').textContent=$('val-L').textContent=(d.L*cosine).toFixed(1)+' mm';
+  $('rng-L').value=d.L*cosine;
+  $('val-L').textContent=(d.L*cosine).toFixed(1)+' mm';
   $('rng-h').value=d.hFlour;$('val-h').textContent=d.hFlour.toFixed(2)+' mm';
-  $('cool-choice').value=$('sink-choice').value=d.sink;
-  for (const id of ['rng-current', 'rng-L', 'th-height', 'rng-h', 'blower-speed', 'hose-length', 'ray-count']) paintSlider($(id));
+  $('sink-choice').value=d.sink;
+  for (const id of ['rng-current', 'rng-L', 'rng-h', 'blower-speed', 'hose-length', 'ray-count']) paintSlider($(id));
   if(window.parent!==window)parent.postMessage({kind:'barDesign',d:clone(d)},location.origin);
   $('th-ambient').value = d.ambient;
 }
@@ -393,12 +426,90 @@ function renderSinkFacts(){
  $('blower-val').textContent=($('blower-speed').value=Math.round(100*d.fanSpeed))+'%';
  $('hose-val').textContent=($('hose-length').value=d.hoseLength)+' m';
  paintSlider($('blower-speed'));paintSlider($('hose-length'));
- $('sink-facts').innerHTML='<span>Envelope</span><strong>80 × '+(s.uIn+s.uOut)+' × '+(5+s.finH)+' mm</strong><span>Material</span><strong>6063 Al</strong>';
- const p=$('duct-facts');p.textContent='';
+ $('sink-facts').innerHTML =
+   `<span>Envelope</span><strong>80 × ${s.uIn + s.uOut} × ${5 + s.finH} mm</strong>` +
+   (d.sink === 'duct' ? `<span>Plenum span</span><strong>144 × 28 × 26.5 mm</strong><span>Hose ports</span><strong>2 × Ø18 mm</strong>` : `<span>Fins</span><strong>${s.n} × ${s.finH} mm</strong>`) +
+   `<span>Material</span><strong>6063 Al</strong>`;
+ const p=$('duct-facts');p.innerHTML='';
  if(flow){
-  p.innerHTML='<strong>Blower per bar</strong><canvas width="380" height="80"></canvas>Channel · 0 to '+(Math.max(...flow.mesh.field)*flow.v).toFixed(1)+' m/s<br>'+ (flow.q*60000).toFixed(1)+' L/min · '+flow.pressure.toFixed(0)+' Pa · Re '+flow.Re.toFixed(0);
-  let ctx=p.querySelector('canvas').getContext('2d'),{field,M,N}=flow.mesh,peak=Math.max(...field);
-  for(let j=0;j<=M;j++)for(let i=0;i<=N;i++){let f=field[j*(N+1)+i]/peak;ctx.fillStyle='hsl('+(235-62*f)+' 78% '+(12+54*f)+'%)';ctx.fillRect(j*380/(M+1),i*80/(N+1),3,5)}
+  const vMax = Math.max(...flow.mesh.field) * flow.v;
+  p.innerHTML =
+    `<div class="duct-head"><strong>Fin-channel velocity</strong><span>20 × 2.5 mm duct</span></div>` +
+    `<canvas class="duct-canvas" aria-label="Laminar velocity cross-section between two fins"></canvas>` +
+    `<div class="duct-bar-row"><span>0</span><span class="duct-bar"></span><span>${vMax.toFixed(1)} m/s</span></div>` +
+    `<div class="heat-facts">` +
+      `<span>Flow / bar</span><strong>${(flow.q * 60000).toFixed(1)} L/min</strong>` +
+      `<span>Pressure drop</span><strong>${flow.pressure.toFixed(0)} Pa</strong>` +
+      `<span>Peak speed</span><strong>${vMax.toFixed(1)} m/s</strong>` +
+      `<span>Reynolds</span><strong>Re ${flow.Re.toFixed(0)}</strong>` +
+      `<span>Convection h</span><strong>${flow.effective.toFixed(0)} W/m²K</strong>` +
+    `</div>`;
+  const canvas = p.querySelector('canvas');
+  const {ctx, W, H} = fitCanvas(canvas, 108);
+  const {field, M, N} = flow.mesh, peak = Math.max(...field) || 1;
+  const padL = 24, padR = 12, padT = 14, padB = 18;
+  const wallT = 4;
+  const ix0 = padL, iy0 = padT + wallT, iw = Math.max(40, W - padL - padR), ih = Math.max(24, H - padT - padB - 2 * wallT);
+  // Crisp metallic fin walls (top/bottom = 2.5 mm fin channel, left = heatsink base, right = top shroud)
+  ctx.fillStyle = '#0c0c10';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#3c4554';
+  ctx.fillRect(ix0 - 4, iy0 - wallT, iw + 8, wallT);
+  ctx.fillRect(ix0 - 4, iy0 + ih, iw + 8, wallT);
+  ctx.fillStyle = '#586478';
+  ctx.fillRect(ix0 - 4, iy0 - wallT, 4, ih + 2 * wallT); // base plate
+  ctx.fillStyle = '#2d3748';
+  ctx.fillRect(ix0 + iw, iy0 - wallT, 4, ih + 2 * wallT); // duct shroud cover
+  // Smooth bilinear Poiseuille velocity field inside channel
+  const img = new ImageData(M + 1, N + 1);
+  for (let i = 0; i <= N; i++) {
+    for (let j = 0; j <= M; j++) {
+      const f = Math.max(0, Math.min(1, field[j * (N + 1) + i] / peak));
+      // Deep navy (#0d1633) -> steel blue (#174b8c) -> cyan (#17a2b8) -> bright aqua (#7cf5ff)
+      let r, g, b;
+      if (f < 0.35) {
+        const u = f / 0.35;
+        r = 13 + u * (23 - 13); g = 22 + u * (75 - 22); b = 51 + u * (140 - 51);
+      } else if (f < 0.72) {
+        const u = (f - 0.35) / 0.37;
+        r = 23 + u * (23 - 23); g = 75 + u * (162 - 75); b = 140 + u * (184 - 140);
+      } else {
+        const u = (f - 0.72) / 0.28;
+        r = 23 + u * (124 - 23); g = 162 + u * (245 - 162); b = 184 + u * (255 - 184);
+      }
+      const o = (i * (M + 1) + j) * 4;
+      img.data[o] = Math.round(r); img.data[o + 1] = Math.round(g); img.data[o + 2] = Math.round(b); img.data[o + 3] = 255;
+    }
+  }
+  const off = new OffscreenCanvas(M + 1, N + 1);
+  off.getContext('2d').putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(off, ix0, iy0, iw, ih);
+  // Subtle flow-velocity contour border & center peak annotation
+  ctx.strokeStyle = 'rgba(125,211,252,.35)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(ix0 + 0.5, iy0 + 0.5, iw - 1, ih - 1);
+  ctx.font = '600 9.5px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#07131c';
+  ctx.fillText(`v_max ${vMax.toFixed(1)} m/s`, ix0 + iw / 2 + 0.5, iy0 + ih / 2 + 0.5);
+  ctx.fillStyle = '#e8fbff';
+  ctx.fillText(`v_max ${vMax.toFixed(1)} m/s`, ix0 + iw / 2, iy0 + ih / 2);
+  // Crisp structural labels
+  ctx.font = '9px "JetBrains Mono", monospace';
+  ctx.fillStyle = '#9aa1b2';
+  ctx.textAlign = 'left'; ctx.fillText('Base', ix0 - 4, 7.5);
+  ctx.textAlign = 'center'; ctx.fillText('Al 6063 fin wall', ix0 + iw / 2, 7.5);
+  ctx.textAlign = 'right'; ctx.fillText('Shroud', ix0 + iw + 4, 7.5);
+  ctx.textAlign = 'center'; ctx.fillText('20 mm fin height', ix0 + iw / 2, H - 6.5);
+  ctx.save();
+  ctx.translate(10, iy0 + ih / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = 'center';
+  ctx.fillText('2.5 mm', 0, 0);
+  ctx.restore();
+  ctx.textBaseline = 'alphabetic';
  }
 }
 let listQueue = [];
@@ -444,17 +555,116 @@ function renderList() {
 }
 
 /* irradiance map + profiles */
+function selectDisplayedRays(paths, d, {spill = true, maxRays = 128, uniform = true} = {}) {
+  if (!paths || !paths.length) return {selected: [], totalDrawn: 0};
+  let ordered = paths;
+  if (uniform) {
+    const buckets = Array.from({length: d.nLed}, () => []);
+    for (const path of paths) {
+      const bin = Math.max(0, Math.min(d.nLed - 1, Math.floor((path.pts[0][0] / (2 * d.xm) + 0.5) * d.nLed)));
+      buckets[bin].push(path);
+    }
+    ordered = [];
+    const maxLen = Math.max(0, ...buckets.map(b => b.length));
+    for (let i = 0; i < maxLen; i++) for (const b of buckets) if (b[i]) ordered.push(b[i]);
+  }
+  const t = d.tilt * Math.PI / 180, st = Math.sin(t), ct = Math.cos(t);
+  const selected = [];
+  let shown = 0;
+  for (let p = 0; p < ordered.length; p++) {
+    const {pts, status} = ordered[p];
+    const last = pts[pts.length - 1];
+    const Y = d.yAim + (d.L - last[2]) * st + last[1] * ct;
+    const inBand = status === 'flour' && Math.abs(Y) <= 2 && Math.abs(last[0]) <= 25;
+    if ((!inBand && !spill) || Math.abs(last[0]) > 110 || Math.abs(Y) > 78) continue;
+    if (shown++ >= maxRays) break;
+    if (status === 'flour') selected.push({x: last[0], y: Y, inBand});
+  }
+  return {selected, totalDrawn: shown};
+}
+
 function drawMap() {
   const t = state.trace, lm = state.lm; if (!t || !lm) return;
-  const {nx, ny, xHalf, yHalf} = t, head = state.smooth ? (lm.smooth??=smoothField(lm.head,ny,nx,1.35,false)) : lm.head;
+  const d = state.d, {nx, ny, xHalf, yHalf, xBin, yBin} = t;
   const n = lineNumbers(), Tj = n.Tj, k = wattsPerRay(Tj) / BIN_CM2;   // W/cm2 per ray-weight per bin
+  const c = $('emap-canvas');
+  const W0 = Math.max(160, Math.round(c.getBoundingClientRect().width || 300));
+  const {ctx, W, H} = fitCanvas(c, Math.round(W0 * (2 * yHalf) / (2 * xHalf)));
+  const px = x => (x + xHalf) / (2 * xHalf) * W, py = y => (yHalf - y) / (2 * yHalf) * H;
+
+  if (!state.smooth) {
+    // Ray-traced mode: 2D belt map & 1D profiles follow the exact number of rays displayed (#ray-count)
+    const uniform = $('ray-uniform')?.checked ?? true;
+    const {selected, totalDrawn} = state.showRays
+      ? selectDisplayedRays(t.paths, d, {spill: state.showSpill, maxRays: state.nShow, uniform})
+      : {selected: [], totalDrawn: 0};
+    const rayHead = new Float64Array(nx * ny);
+    const profRay = new Float64Array(nx), acrossRay = new Float64Array(ny);
+    const hits = [];
+    for (const h of selected) {
+      const ys = d.bars === 2 ? [h.y, -h.y] : [h.y];
+      for (const yw of ys) {
+        hits.push({x: h.x, y: yw, inBand: h.inBand});
+        const ix = Math.floor((h.x + xHalf) / xBin), iy = Math.floor((yw + yHalf) / yBin);
+        if (ix >= 0 && ix < nx && iy >= 0 && iy < ny) {
+          rayHead[iy * nx + ix] += 1;
+          if (Math.abs(h.x) <= 25) acrossRay[iy] += 1;
+          if (Math.abs(h.x) <= 25 && Math.abs(yw) <= 2) profRay[ix] += 1;
+        }
+      }
+    }
+    let rayMx = 0;
+    for (let i = 0; i < rayHead.length; i++) if (rayHead[i] > rayMx) rayMx = rayHead[i];
+    // Scale sampled hits to physical W/cm² using the active ray sample count
+    const sampleScale = totalDrawn > 0 ? (t.nRays / totalDrawn) * k : k;
+    const EmaxRay = rayMx * sampleScale;
+    $('map-legend').style.background = isNir()
+      ? 'linear-gradient(90deg, #1b1214, #6b352c, #ff7850, #ffd8a8)'
+      : 'linear-gradient(90deg, #12121b, #4c4680, #9e7aff, #f0e6ff)';
+    $('map-legend-max').textContent = `${hits.length} hits (${state.nShow} rays)`;
+    scene.setIrradiance(rayHead, nx, ny, Math.max(1, rayMx));
+
+    // Crisp dark background + subtle gridlines + discrete ray hit scatter plot
+    ctx.fillStyle = '#0b0c10';
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(255,255,255,.06)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(px(0), 0); ctx.lineTo(px(0), H);
+    ctx.moveTo(0, py(0)); ctx.lineTo(W, py(0));
+    ctx.stroke();
+
+    const rDot = state.nShow <= 64 ? 2.6 : state.nShow <= 256 ? 2.1 : state.nShow <= 1024 ? 1.65 : state.nShow <= 2048 ? 1.35 : 1.05;
+    const alphaTarget = state.nShow <= 256 ? 0.92 : state.nShow <= 1024 ? 0.72 : 0.48;
+    const alphaSpill = state.nShow <= 256 ? 0.65 : state.nShow <= 1024 ? 0.45 : 0.28;
+    const colTarget = isNir() ? `rgba(255,126,80,${alphaTarget})` : `rgba(176,144,255,${alphaTarget})`;
+    const colSpill = `rgba(110,118,176,${alphaSpill})`;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const h of hits) {
+      if (Math.abs(h.x) > xHalf || Math.abs(h.y) > yHalf) continue;
+      ctx.fillStyle = h.inBand ? colTarget : colSpill;
+      ctx.beginPath();
+      ctx.arc(px(h.x), py(h.y), rDot, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    ctx.setLineDash([4, 3]); ctx.strokeStyle = 'rgba(125,211,252,.85)'; ctx.lineWidth = 1;
+    ctx.strokeRect(px(-25), py(2), px(25) - px(-25), py(-2) - py(2)); ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(244,244,246,.88)'; ctx.font = '10px "JetBrains Mono", monospace';
+    ctx.fillText('50 × 4 mm line', px(-25) + 3, py(2) - 4);
+    drawProfiles(sampleScale, {prof: profRay, across: acrossRay});
+    return;
+  }
+
+  // Smooth ray-density mode (full 1M-ray trace)
+  $('map-legend').style.background = infernoGradient;
+  const head = lm.smooth ??= smoothField(lm.head, ny, nx, 1.35, false);
   let mx = 0; for (let i = 0; i < head.length; i++) mx = Math.max(mx, head[i]);
   const Emax = mx * k;
   $('map-legend-max').textContent = Emax.toFixed(2) + ' W/cm²';
   scene.setIrradiance(head, nx, ny, mx);
-  const c = $('emap-canvas');
-  const W0 = Math.max(160, Math.round(c.getBoundingClientRect().width || 300));
-  const {ctx, W, H} = fitCanvas(c, Math.round(W0 * (2 * yHalf) / (2 * xHalf)));
   const img = new ImageData(nx, ny);
   for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) {
     const v = head[iy * nx + ix] / mx, [r, g, b] = inferno(v), o = ((ny - 1 - iy) * nx + ix) * 4;
@@ -462,19 +672,22 @@ function drawMap() {
   }
   const off = new OffscreenCanvas(nx, ny); off.getContext('2d').putImageData(img, 0, 0);
   ctx.imageSmoothingEnabled = true; ctx.drawImage(off, 0, 0, W, H);
-  const px = x => (x + xHalf) / (2 * xHalf) * W, py = y => (yHalf - y) / (2 * yHalf) * H;
   ctx.setLineDash([4, 3]); ctx.strokeStyle = 'rgba(125,211,252,.85)'; ctx.lineWidth = 1;
   ctx.strokeRect(px(-25), py(2), px(25) - px(-25), py(-2) - py(2)); ctx.setLineDash([]);
   ctx.fillStyle = 'rgba(244,244,246,.85)'; ctx.font = '10px "JetBrains Mono", monospace';
   ctx.fillText('50 × 4 mm line', px(-25) + 3, py(2) - 4);
   drawProfiles(k);
 }
-function drawProfiles(k) {
+function drawProfiles(k, override = null) {
   const t = state.trace, lm = state.lm, {nx, ny, xBin, yBin, xHalf, yHalf} = t;
-  const {ctx, W, H} = fitCanvas($('prof-canvas'));
+  const profEl = $('prof-canvas');
+  const soloH = $('lab-map-window')?.classList.contains('is-solo') && !$('lab-map-window')?.classList.contains('is-resized') ? 174 : 124;
+  const {ctx, W, H} = fitCanvas(profEl, soloH);
   const bandBins = Math.round(4 / yBin), lenBins = Math.round(50 / xBin);
-  const along = lm.prof.map(v => v * k / bandBins);                    // mean over the 4 mm band
-  const across = lm.across.map(v => v * k / lenBins);                  // mean over the 50 mm length
+  const srcProf = override ? override.prof : lm.prof;
+  const srcAcross = override ? override.across : lm.across;
+  const along = Array.from(srcProf, v => v * k / bandBins);                    // mean over the 4 mm band
+  const across = Array.from(srcAcross, v => v * k / lenBins);                  // mean over the 50 mm length
   const half = (W - 12) / 2;
   const arrowHead = (x, y, dir, col) => {
     ctx.beginPath();
@@ -609,7 +822,6 @@ function setState(text, p) {
   const active = p < 1 && Boolean(text);
   $('th-solve-state').textContent = active ? text : '';
   $('th-status').textContent = active ? text : '';
-  if ($('th-solve-row')) $('th-solve-row').hidden = !active && !state.advanced;
   $('th-progress').style.width = (100 * Math.max(0, Math.min(1, p))) + '%';
 }
 function cutX() { const info = state.th.info; return info ? (info.ledX[0] || 0) + info.h / 2 : 0; }
@@ -752,6 +964,17 @@ function drawSection(field, lo, hi, tj) {
       ctx.strokeStyle = 'rgba(158,122,255,.6)'; ctx.beginPath();
       for (const sg of (d.bars === 2 ? [1, -1] : [1])) { ctx.moveTo(X(sg * Yl), Zp(Zl)); ctx.lineTo(X(sg * d.yAim), Zp(0)); }
       ctx.stroke();
+      // Duct shroud cap across the fin tips when Remote blower is selected
+      if (d.sink === 'duct') {
+        const wCap = -12.03 - d.hs.finH - 0.8;
+        const [Y0, Z0] = toWorld(d, -d.hs.uIn, wCap), [Y1, Z1] = toWorld(d, d.hs.uOut, wCap);
+        ctx.strokeStyle = 'rgba(125,211,252,.85)'; ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        for (const sg of (d.bars === 2 ? [1, -1] : [1])) {
+          ctx.moveTo(X(sg * Y0), Zp(Z0)); ctx.lineTo(X(sg * Y1), Zp(Z1));
+        }
+        ctx.stroke();
+      }
       return [X, Zp];
     };
   } else if (th.plane === 'xw') {
@@ -785,8 +1008,8 @@ function drawSection(field, lo, hi, tj) {
     };
   }
   const resized = $('th-map-window').classList.contains('is-resized');
-  const maxH = resized ? Math.max(90, Math.round(($('th-map-window').clientHeight - 150) * 0.5)) : 190;
-  const H = Math.max(80, Math.min(maxH, Math.round(W0 * ch / cw) + 18));
+  const maxH = resized ? Math.max(90, Math.round(($('th-map-window').clientHeight - 150) * 0.5)) : 235;
+  const H = Math.max(88, Math.min(maxH, Math.round(W0 * ch / cw) + 18));
   const {ctx, W} = fitCanvas(c, H);
   scale = Math.min((W - 8) / cw, (H - 18) / ch);
   const ox = (W - cw * scale) / 2, oy = 2;
@@ -843,7 +1066,6 @@ function show(tab,advanced){
   const leaving=state.advanced&&!advanced;
   state.advanced=!!advanced;
   document.body.classList.toggle('client',!advanced);
-  if ($('th-solve-row')) $('th-solve-row').hidden = !state.advanced && !$('th-solve-state').textContent;
   if(leaving){
     for(const d of Object.values(heads)){
       const {sink,hs,optic,nLed,gap}=d;
@@ -857,6 +1079,7 @@ function show(tab,advanced){
     state.tab='sleep';changed();
   }
  if(!advanced&&$('lab-drawer-layout').classList.contains('is-active'))document.querySelector('[data-lab-drawer="optics"]').click();
+ if(!advanced&&$('th-drawer-solver')?.classList.contains('is-active'))document.querySelector('[data-th-drawer="run"]').click();
   if(tab==='sleep'){state.tab=tab;state.th.playing=false;return}
  switchTab(tab);requestAnimationFrame(()=>scene.resize());
 }

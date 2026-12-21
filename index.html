@@ -6,7 +6,7 @@
   <link rel="icon" href="assets/kinocam_visualizer.ico">
   <title>KinoCam — Hyperspectral 3D Instrument Console</title>
   <meta name="description" content="KinoCam dual-station VIS + NIR inline inspection 3D studio and optical lighting lab.">
-  <link rel="stylesheet" href="css/style.css?v=20261221b">
+  <link rel="stylesheet" href="css/style.css?v=20261221c">
   <style>
     #head-panel{display:block;width:100%;height:100%;border:0;min-height:0;flex:1;background:#101116}
     #head-panel[hidden],.view-head #panel-optics,.view-head #panel-thermal,.view-head #menu-view,.view-head #btn-pause,.view-head .hires-toggle{display:none!important}
@@ -624,6 +624,7 @@
           <div id="three-canvas-host" class="three-host" data-kinocam-viewport="true"></div>
           <aside id="scan-preview" aria-label="Line scan &amp; simulated preview" hidden>
             <header><strong>Line scan</strong><span>Preview</span>
+              <button type="button" id="scan-fold" class="icon-btn win-fold-btn" aria-label="Fold window" title="Fold / unfold"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6 8 10.5 12.5 6"/></svg></button>
               <button type="button" id="scan-close" aria-label="Close line scan preview">×</button></header>
             <div class="scan-body">
               <div class="scan-linescan">

@@ -1872,11 +1872,14 @@ button { cursor: pointer; }
 .scan-info { color:#b3edec; font-variant-numeric:tabular-nums; }
 #scan-preview {
   position:absolute; bottom:40px; right:14px; z-index:18; width:min(368px,calc(100% - 28px));
-  max-height:calc(100% - 76px); display:flex; flex-direction:column; overflow:hidden;
+  max-height:calc(100% - 62px); display:flex; flex-direction:column; overflow:hidden;
   background:#14161af7; border:1px solid #444850;
   color:#e7eaef; border-radius:8px; box-shadow:0 12px 32px #0006;
   font-size:12px; font-variant-numeric:tabular-nums;
 }
+#scan-preview.is-min { width: auto; }
+#scan-preview.is-min .scan-body { display: none; }
+#scan-preview.is-min > header { border-bottom: 0; }
 #scan-preview > header {
   flex:0 0 auto; display:flex; align-items:center; gap:9px;
   padding:9px 10px 8px 12px; border-bottom:1px solid var(--border);
@@ -1887,7 +1890,10 @@ button { cursor: pointer; }
 }
 .scan-controls { display:flex; align-items:center; gap:9px; margin-bottom:9px; }
 #scan-preview header span { color:#8ddfdc; font-size:10px; letter-spacing:.05em; text-transform:uppercase; }
-#scan-close { margin-left:auto; background:none; color:inherit; border:0; cursor:pointer; font-size:19px; line-height:1; padding:0 4px; }
+#scan-fold { margin-left: auto; }
+#scan-close { background:none; color:inherit; border:0; cursor:pointer; font-size:19px; line-height:1; padding:0 4px; }
+.win-fold-btn svg { display: block; transition: transform 0.16s ease; }
+.is-min .win-fold-btn svg { transform: rotate(180deg); }
 .scan-controls select { flex:1; min-width:0; width:auto; }
 #scan-image { display:block; width:100%; height:auto; border-radius:4px; background:#181b20; }
 #scan-preview table { width:100%; margin:6px 0; border-collapse:collapse; }

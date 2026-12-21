@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="../assets/kinocam_visualizer.ico"><title>KinoCam | Modular UV and NIR heads</title>
-  <link rel="stylesheet" href="../css/style.css?v=20261221b">
-  <link rel="stylesheet" href="css/rodlens.css?v=20261221b">
+  <link rel="stylesheet" href="../css/style.css?v=20261221c">
+  <link rel="stylesheet" href="css/rodlens.css?v=20261221c">
   <script type="importmap">
 {
   "imports": {
@@ -172,7 +172,7 @@
               <div class="sec-head">
                 <strong>Section View</strong>
                 <button type="button" class="btn-outline btn-xs" id="sec-pick">Pick face</button>
-                <button type="button" class="icon-btn" id="sec-close" aria-label="Exit section view">✕</button>
+                <button type="button" class="icon-btn" id="sec-close" title="Exit section view (restore full head)" aria-label="Exit section view">✕</button>
               </div>
               <div id="sec-hint" class="sec-hint">Click any 3D surface to set the cut plane</div>
               <div id="sec-controls" class="sec-body" hidden>
@@ -189,7 +189,7 @@
                   <button type="button" class="btn-outline btn-xs" data-sec-axis="x" title="Cut normal to X">X</button>
                   <button type="button" class="btn-outline btn-xs" data-sec-axis="y" title="Cut normal to Z (horizontal)">Z</button>
                   <button type="button" class="btn-outline btn-xs" data-sec-axis="z" title="Cut normal to Y">Y</button>
-                  <label class="sec-chk" title="Show plane frame & 3D drag arrow"><input type="checkbox" id="sec-gizmo" checked><span>Plane</span></label>
+                  <label class="sec-chk" title="Show plane outline & 3D drag arrow"><input type="checkbox" id="sec-gizmo"><span>Overlay</span></label>
                 </div>
               </div>
             </aside>
@@ -199,6 +199,7 @@
             <div id="lab-status" class="rl-status mono-muted"></div>
             <section id="fl-window" class="lab-map-window" aria-label="Flour fluorescence" hidden>
                 <header class="map-win__head"><strong>Flour fluorescence</strong><span id="fl-peak" aria-live="polite"></span>
+                  <button type="button" class="icon-btn win-fold-btn" id="btn-fl-min" aria-label="Fold window" title="Fold / unfold"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6 8 10.5 12.5 6"/></svg></button>
                   <button type="button" class="icon-btn" id="fl-close" aria-label="Close fluorescence">✕</button></header>
                 <div class="map-win__body">
                   <div class="fl-key">
@@ -219,10 +220,10 @@
                   <div class="expert ctrl__row"><label for="fl-distance">Reference distance (mm)</label><input id="fl-distance" type="number" class="num-input" min="5" max="150" value="20"></div>
                 </div>
               </section>
-              <section id="lab-map-window" class="lab-map-window" aria-label="2D belt irradiance map">
+              <section id="lab-map-window" class="lab-map-window is-solo" aria-label="2D belt irradiance map">
               <header class="map-win__head">
                 <strong>2D Belt Irradiance Map</strong>
-                <button id="btn-map-win-min" class="icon-btn" type="button" aria-label="Minimise" title="Minimise">–</button>
+                <button id="btn-map-win-min" class="icon-btn win-fold-btn" type="button" aria-label="Fold window" title="Fold / unfold"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6 8 10.5 12.5 6"/></svg></button>
               </header>
               <div class="map-win__body">
                 <div class="legend-row">
@@ -249,9 +250,13 @@
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 2.8v8.6"/><circle cx="10" cy="14.2" r="2.8"/><path d="M13.5 4.5h2M13.5 7.5h2M13.5 10.5h2"/></svg>
               <span>Heat</span>
             </button>
-            <button class="rail-btn" type="button" data-th-drawer="sink" title="Heatsink" aria-pressed="false">
+            <button class="rail-btn" type="button" data-th-drawer="sink" title="Heatsink and blower" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 16h14"/><path d="M5 16V6M8 16V4M11 16V4M14 16V6"/></svg>
               <span>Sink</span>
+            </button>
+            <button class="rail-btn expert" type="button" data-th-drawer="solver" title="3D thermal voxel solver" aria-pressed="false">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="3.5" width="13" height="13" rx="1.5"/><path d="M3.5 8h13M3.5 12h13M8 3.5v13M12 3.5v13"/></svg>
+              <span>Solver</span>
             </button>
             <button class="rail-btn" type="button" data-th-drawer="dims" title="All dimensions of this set-up" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="5" width="14" height="10" rx="1"/><path d="M6 5v3M9 5v2M12 5v3M15 5v2"/></svg>
@@ -268,20 +273,7 @@
           <div class="drawer-head"><h2 id="th-drawer-title">Heat</h2><button class="icon-btn" id="btn-th-drawer-close" aria-label="Hide panel">✕</button></div>
           <div class="drawer-scroll">
             <div id="th-drawer-run" class="drawer-pane is-active"><section class="rl-pad fixed-id"><div class="seg" role="group" aria-label="Head"><button type="button" class="seg__btn is-active" data-head="nichia">UV 365</button><button type="button" class="seg__btn" data-head="nir">NIR 980</button></div><div class="driver-readout"></div></section>
-              <div class="lab-band-row" id="th-solve-row" hidden>
-                <span id="th-solve-state" class="mono-muted"></span>
-                <button id="btn-th-solve" class="btn-outline btn-xs expert" type="button">Solve in 3D</button>
-              </div>
-              <div class="rl-progress expert"><span id="th-progress"></span></div>
               <section id="th-kpis" class="lab-kpis"></section>
-<section class="rl-ctrl ctrl"><label for="cool-choice">Rear heatsink</label><select class="sel" id="cool-choice"></select>
-<div class="expert"><label for="th-height">LED height</label> <strong id="th-height-value"></strong><input id="th-height" class="slider" type="range" min="27.86" max="45.06" step=".1"></div>
-<div class="expert" id="duct-settings" hidden>
-  <div class="ctrl__row"><label for="blower-speed">Blower speed</label><strong id="blower-val"></strong></div>
-  <input class="slider" type="range" min="50" max="100" step="5" id="blower-speed">
-  <div class="ctrl__row"><label for="hose-length">Total hose per bar</label><strong id="hose-val"></strong></div>
-  <input class="slider" type="range" min="0.5" max="3" step="0.25" id="hose-length">
-</div><div id="duct-facts"></div></section>
               <details class="fold" open>
                 <summary class="fold__head"><span>Time since switch-on</span><span id="th-clock" class="mono-val">Steady</span></summary>
                 <div class="fold__body">
@@ -316,8 +308,29 @@
                     </div></div>
                 </div>
               </details>
-              <details class="fold expert" open>
-                <summary class="fold__head"><span>Solver</span></summary>
+            </div>
+            <div id="th-drawer-sink" class="drawer-pane" hidden>
+              <div class="rl-ctrl ctrl">
+                <label class="ctrl__label" for="sink-choice">Rear heatsink</label>
+                <select class="sel" id="sink-choice"></select>
+              </div>
+              <div id="sink-facts" class="heat-facts rl-pad"></div>
+              <div id="duct-settings" class="rl-ctrl ctrl" hidden>
+                <div class="ctrl__row"><label class="ctrl__label" for="blower-speed">Blower speed</label><strong id="blower-val" class="mono-val"></strong></div>
+                <input class="slider" type="range" min="50" max="100" step="5" id="blower-speed">
+                <div class="ctrl__row"><label class="ctrl__label" for="hose-length">Total hose per bar</label><strong id="hose-val" class="mono-val"></strong></div>
+                <input class="slider" type="range" min="0.5" max="3" step="0.25" id="hose-length">
+              </div>
+              <div id="duct-facts" class="duct-facts rl-pad"></div>
+            </div>
+            <div id="th-drawer-solver" class="drawer-pane" hidden>
+              <div class="rl-ctrl ctrl">
+                <button id="btn-th-solve" class="btn-primary btn-block" type="button">Solve in 3D</button>
+                <div class="rl-progress"><span id="th-progress"></span></div>
+                <span id="th-solve-state" class="mono-muted"></span>
+              </div>
+              <details class="fold" open>
+                <summary class="fold__head"><span>Solver settings</span></summary>
                 <div class="fold__body">
                   <div class="ctrl__row"><span class="ctrl__label">Cell size</span>
                     <div class="seg" role="group" aria-label="Cell size" id="seg-mesh">
@@ -331,10 +344,6 @@
               </details>
             </div>
             <div id="th-drawer-dims" class="drawer-pane" hidden><div class="dims-panel" id="th-dims"></div></div>
-            <div id="th-drawer-sink" class="drawer-pane" hidden>
-<div class="rl-ctrl ctrl"><label for="sink-choice">Rear module</label><select class="sel" id="sink-choice"></select></div>
-              <div id="sink-facts" class="heat-facts rl-pad"></div>
-            </div>
           </div>
         </aside>
         <section class="lab-stage-col" aria-label="Thermal 3D view">
@@ -345,10 +354,10 @@
               <button class="float-pill" type="button" data-section-btn aria-pressed="false" title="SolidWorks-style surface-pick section view">Section</button>
             </div>
             <div id="th-status" class="rl-status mono-muted"></div>
-            <section id="th-map-window" class="lab-map-window th-map-window" aria-label="Heat propagation">
+            <section id="th-map-window" class="lab-map-window th-map-window is-solo" aria-label="Heat propagation">
               <header class="map-win__head">
                 <strong>Heat Propagation</strong>
-                <button id="btn-th-map-min" class="icon-btn" type="button" aria-label="Minimise" title="Minimise">–</button>
+                <button id="btn-th-map-min" class="icon-btn win-fold-btn" type="button" aria-label="Fold window" title="Fold / unfold"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6 8 10.5 12.5 6"/></svg></button>
               </header>
               <div class="map-win__body">
                 <div class="heat-readouts">

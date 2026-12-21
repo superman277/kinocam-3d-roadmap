@@ -97,12 +97,17 @@ export function createScanPreview(library, getMetrics) {
   function update(){if(!panel.hidden && !frame)frame=requestAnimationFrame(paint);}
   function show(on) {
     panel.hidden=!on;
+    if(on)panel.classList.remove('is-min');
     toggle.setAttribute('aria-expanded',String(on));
     toggle.textContent=on?'Hide line scan preview':'Open line scan preview ↗';
     if(on)update();
     else {card=sample=null;toggle.focus({preventScroll:true});}
   }
   toggle.addEventListener('click',()=>show(panel.hidden));
+  byId('scan-fold')?.addEventListener('click',()=>{
+    panel.classList.toggle('is-min');
+    if(!panel.classList.contains('is-min'))update();
+  });
   byId('scan-close').addEventListener('click',()=>show(false));
   choice.addEventListener('change',update); channel.addEventListener('change',update);
   panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();show(false);}});

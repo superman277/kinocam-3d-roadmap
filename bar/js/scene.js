@@ -138,9 +138,10 @@ export function createScene(host) {
   const cad = new THREE.Group();
   const rays = new THREE.Group();
   const heat = new THREE.Group();
+  const ductGhost = new THREE.Group();
   const ko = new THREE.Group();
   const stencilGroup = new THREE.Group();
-  scene.add(cad, rays, heat, ko, stencilGroup);
+  scene.add(cad, rays, heat, ductGhost, ko, stencilGroup);
 
   /* ---------------- Real KinoCam Flour & Conveyor Setup ---------------- */
   // Coordinates inside rigGroup match scene3d.js (metres, Z-up, Station1_VIS at Y=0, Station2_NIR at Y=0.160).
@@ -307,13 +308,14 @@ export function createScene(host) {
   /* ---------------- SolidWorks-Style Surface-Pick Section View ---------------- */
   const sec = {
     active: false,
+    panelOpen: false,
     picking: false,
     placed: false,
     origin: new THREE.Vector3(0, 32, 0),
     normal: new THREE.Vector3(-1, 0, 0), // points INTO the solid as depth increases
     depth: 0,
     flipped: false,
-    showGizmo: true,
+    showGizmo: false, // hidden automatically once a plane is selected
     plane: new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0),
     onChange: null,
   };
@@ -409,34 +411,34 @@ export function createScene(host) {
   hoverGizmo.renderOrder = 20;
   scene.add(hoverGizmo);
 
-  // Active SolidWorks section plane outline + draggable 3D normal drag arrow
+  // Active SolidWorks section plane outline + compact draggable 3D normal drag arrow (shown only when Overlay is enabled)
   const activeGizmo = new THREE.Group();
   activeGizmo.visible = false;
   const planeFrameFill = new THREE.Mesh(
-    new THREE.PlaneGeometry(132, 96),
-    new THREE.MeshBasicMaterial({color: 0x38bdf8, transparent: true, opacity: 0.055, side: THREE.DoubleSide, depthWrite: false})
+    new THREE.PlaneGeometry(116, 86),
+    new THREE.MeshBasicMaterial({color: 0x38bdf8, transparent: true, opacity: 0.05, side: THREE.DoubleSide, depthWrite: false})
   );
   const planeFrameEdge = new THREE.LineSegments(
-    new THREE.EdgesGeometry(new THREE.PlaneGeometry(132, 96)),
-    new THREE.LineBasicMaterial({color: 0x38bdf8, transparent: true, opacity: 0.78})
+    new THREE.EdgesGeometry(new THREE.PlaneGeometry(116, 86)),
+    new THREE.LineBasicMaterial({color: 0x38bdf8, transparent: true, opacity: 0.72})
   );
-  // Draggable 3D SolidWorks arrow pointing outward (toward the cut-away side)
+  // Compact 3D SolidWorks drag arrow pointing outward (toward the cut-away side)
   const arrowMat = new THREE.MeshBasicMaterial({color: 0x38bdf8, depthTest: false});
   const arrowGroup = new THREE.Group();
-  const aShaft = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 22, 14), arrowMat);
+  const aShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 14, 14), arrowMat);
   aShaft.rotation.x = Math.PI / 2;
-  aShaft.position.z = 11;
-  const aCone = new THREE.Mesh(new THREE.ConeGeometry(3.4, 9, 16), arrowMat);
+  aShaft.position.z = 7;
+  const aCone = new THREE.Mesh(new THREE.ConeGeometry(2.1, 5.8, 16), arrowMat);
   aCone.rotation.x = Math.PI / 2;
-  aCone.position.z = 25;
-  const aDot = new THREE.Mesh(new THREE.SphereGeometry(2.1, 14, 14), arrowMat);
+  aCone.position.z = 16.5;
+  const aDot = new THREE.Mesh(new THREE.SphereGeometry(1.3, 14, 14), arrowMat);
   // Generous invisible cylinder for easy mouse grabbing
   const arrowHit = new THREE.Mesh(
-    new THREE.CylinderGeometry(7.5, 7.5, 36, 10),
+    new THREE.CylinderGeometry(6.5, 6.5, 26, 10),
     new THREE.MeshBasicMaterial({visible: false})
   );
   arrowHit.rotation.x = Math.PI / 2;
-  arrowHit.position.z = 16;
+  arrowHit.position.z = 11;
   arrowGroup.add(aShaft, aCone, aDot, arrowHit);
   arrowGroup.renderOrder = 25;
   for (const ch of arrowGroup.children) ch.renderOrder = 25;
@@ -451,6 +453,7 @@ export function createScene(host) {
   function emitSectionState() {
     sec.onChange?.({
       active: sec.active,
+      panelOpen: sec.panelOpen,
       picking: sec.picking,
       placed: sec.placed,
       depth: sec.depth,
@@ -488,6 +491,14 @@ export function createScene(host) {
         mat.needsUpdate = true;
       }
     });
+    ductGhost.traverse(o => {
+      if (!o.isMesh && !o.isLineSegments) return;
+      for (const mat of [o.material].flat()) {
+        if (!mat) continue;
+        mat.clippingPlanes = planes;
+        mat.needsUpdate = true;
+      }
+    });
     heatMat.clippingPlanes = planes;
     heatMat.needsUpdate = true;
 
@@ -503,18 +514,42 @@ export function createScene(host) {
     sec.active = Boolean(on);
     if (sec.active) {
       sec.picking = !sec.placed;
+      sec.panelOpen = true;
+      sec.showGizmo = false;
     } else {
+      sec.panelOpen = false;
       sec.picking = false;
       sec.placed = false;
+      sec.showGizmo = false;
       hoverGizmo.userData.hasHit = false;
     }
     applySectionClipping();
     emitSectionState();
   }
 
+  function setSectionPanelOpen(open) {
+    if (!sec.active) return;
+    sec.panelOpen = Boolean(open);
+    if (!sec.panelOpen) sec.picking = false;
+    applySectionClipping();
+    emitSectionState();
+  }
+
+  function toggleSectionButton() {
+    if (!sec.active) {
+      setSectionActive(true);
+    } else if (!sec.placed) {
+      setSectionActive(false);
+    } else {
+      setSectionPanelOpen(!sec.panelOpen);
+    }
+  }
+
   function startSectionPick() {
     sec.active = true;
+    sec.panelOpen = true;
     sec.picking = true;
+    sec.showGizmo = false;
     hoverGizmo.userData.hasHit = false;
     applySectionClipping();
     emitSectionState();
@@ -539,6 +574,8 @@ export function createScene(host) {
     sec.placed = true;
     sec.flipped = false;
     sec.depth = 0;
+    sec.showGizmo = false;
+    sec.panelOpen = false;
     const cy = design ? design.L * Math.cos(design.tilt * Math.PI / 180) + 4 : 32;
     sec.origin.set(0, cy, 0);
     if (axis === 'x') sec.normal.set(-1, 0, 0);
@@ -692,6 +729,9 @@ export function createScene(host) {
           sec.flipped = false;
           sec.picking = false;
           sec.placed = true;
+          // Auto-hide the plane overlay and fold the Section View box back to the Section button
+          sec.showGizmo = false;
+          sec.panelOpen = false;
           hoverGizmo.userData.hasHit = false;
           hoverGizmo.visible = false;
           rebuildStencilCaps();
@@ -712,9 +752,10 @@ export function createScene(host) {
 
   /* ---------------- Camera Presets & Scene State ---------------- */
   let design = null, mode = 'optics', heatState = null, clip = {on: false, i: Infinity};
+  let rightDockPx = 360;
   const view = {
-    closeup: {pos: [178, 66, 72], tgt: [0, 34, 0]},
-    overview: {pos: [240, 148, 195], tgt: [0, 42, -16]},
+    closeup: {pos: [186, 68, 76], tgt: [0, 34, 0]},
+    overview: {pos: [275, 165, 224], tgt: [0, 42, -10]},
     service: {pos: [184, -156, 212], tgt: [0, 29, 25]},
   };
   let lastPreset = 'closeup', manual = false;
@@ -734,6 +775,7 @@ export function createScene(host) {
     dirty = true;
     showSink = on;
     cad.traverse(o => { if (o.userData.rear) o.visible = on; });
+    ductGhost.visible = mode === 'thermal' && design?.sink === 'duct' && on;
     rebuildStencilCaps();
     applySectionClipping();
   }
@@ -759,6 +801,65 @@ export function createScene(host) {
     console.error(e);
   });
 
+  function rebuildDuctGhost(d) {
+    for (const c of [...ductGhost.children]) {
+      ductGhost.remove(c);
+      c.traverse?.(o => {
+        if (o.userData?.ownGeo) o.geometry?.dispose();
+        for (const m of [o.material].flat()) m?.dispose?.();
+      });
+    }
+    if (!assemble || !d || d.sink !== 'duct') {
+      ductGhost.visible = false;
+      return;
+    }
+    const shroudMat = new THREE.MeshStandardMaterial({
+      color: 0x8cc8e8, transparent: true, opacity: 0.22,
+      roughness: 0.35, metalness: 0.25, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const hoseGhostMat = new THREE.MeshStandardMaterial({
+      color: 0x3b485b, transparent: true, opacity: 0.58,
+      roughness: 0.55, metalness: 0.2, side: THREE.DoubleSide,
+    });
+    const edgeMat = new THREE.LineBasicMaterial({color: 0x7dd3fc, transparent: true, opacity: 0.34});
+    for (const k of ['A', 'B']) {
+      const src = assemble(d, 0);
+      const grp = new THREE.Group();
+      grp.matrixAutoUpdate = false;
+      grp.matrix.copy(barMatrix(d, k)).multiply(new THREE.Matrix4().makeScale(1, 1, -1));
+      src.traverse(o => {
+        if (!o.isMesh) return;
+        const isShell = /^(duct_top|plenum)/.test(o.name);
+        const isHose = Boolean(o.userData?.ductPart);
+        if (!isShell && !isHose) return;
+        const geo = o.geometry.clone();
+        const m = new THREE.Mesh(geo, (isShell ? shroudMat : hoseGhostMat).clone());
+        m.position.copy(o.position);
+        m.quaternion.copy(o.quaternion);
+        m.scale.copy(o.scale);
+        m.userData.ownGeo = true;
+        m.renderOrder = isShell ? 8 : 7;
+        grp.add(m);
+        if (isShell) {
+          const eg = new THREE.EdgesGeometry(geo, 24);
+          const ed = new THREE.LineSegments(eg, edgeMat.clone());
+          ed.position.copy(o.position);
+          ed.quaternion.copy(o.quaternion);
+          ed.scale.copy(o.scale);
+          ed.userData.ownGeo = true;
+          ed.renderOrder = 9;
+          grp.add(ed);
+        }
+      });
+      disposeBar(src);
+      ductGhost.add(grp);
+    }
+    shroudMat.dispose();
+    hoseGhostMat.dispose();
+    edgeMat.dispose();
+    ductGhost.visible = mode === 'thermal' && showSink;
+  }
+
   function buildCad(d) {
     dirty = true;
     irr.visible = false;
@@ -778,6 +879,7 @@ export function createScene(host) {
       part.matrix.copy(barMatrix(d, k)).multiply(new THREE.Matrix4().makeScale(1, 1, -1));
       cad.add(part);
     }
+    rebuildDuctGhost(d);
     setSink(showSink);
     // Camera keep-out wedge |Y| < 1.5 + 0.06 Z (to Z = 90 mm)
     const kz = 90, kx = 34;
@@ -927,6 +1029,7 @@ export function createScene(host) {
     dirty = true;
     mode = m;
     heat.visible = m === 'thermal';
+    ductGhost.visible = m === 'thermal' && design?.sink === 'duct' && showSink;
     cad.visible = m !== 'thermal';
     rays.visible = m === 'optics' && !exploded;
     setMap(showMap);
@@ -947,11 +1050,17 @@ export function createScene(host) {
   function fitHead() {
     const h = renderer.domElement.parentElement;
     if (!h?.clientWidth || !h?.clientHeight) return;
-    const w = h.clientWidth, ht = h.clientHeight, space = w > 742 ? Math.min(410, w * 0.42) : 0;
-    const radius = lastPreset === 'overview' ? 210 : lastPreset === 'service' ? 185 : (design?.hs.finH > 40 ? 160 : 142);
+    const w = h.clientWidth, ht = h.clientHeight;
+    const space = w > 742 ? Math.min(rightDockPx, w * 0.42) : 0;
+    const isDuct = design?.sink === 'duct';
+    const radius = lastPreset === 'overview'
+      ? (isDuct ? 264 : 222)
+      : lastPreset === 'service'
+        ? 188
+        : (isDuct ? 176 : (design?.hs.finH > 40 ? 162 : 146));
     const dist = Math.max(
       new THREE.Vector3(...view[lastPreset].pos).distanceTo(controls.target),
-      radius / (2 * Math.tan(camera.fov * Math.PI / 360) * Math.max(0.4, (w - space) / ht))
+      radius / (2 * Math.tan(camera.fov * Math.PI / 360) * Math.max(0.45, (w - space) / ht))
     );
     camera.position.sub(controls.target).setLength(dist).add(controls.target);
   }
@@ -963,8 +1072,22 @@ export function createScene(host) {
     renderer.setSize(w, ht, false);
     camera.aspect = w / ht;
     camera.clearViewOffset();
-    if (w > 742) camera.setViewOffset(w, ht, Math.min(w * 0.15, 161), 0, w, ht);
+    if (w > 742 && rightDockPx > 0) {
+      const shift = Math.min(w * 0.13, rightDockPx * 0.36);
+      camera.setViewOffset(w, ht, shift, 0, w, ht);
+    }
     camera.updateProjectionMatrix();
+    if (h.clientWidth && h.clientHeight && !document.hidden) {
+      renderer.render(scene, camera);
+      dirty = false;
+    }
+  }
+  function setRightDockWidth(px) {
+    const next = Math.max(0, Number(px) || 0);
+    if (Math.abs(next - rightDockPx) < 4) return;
+    rightDockPx = next;
+    resize();
+    if (!manual) fitHead();
   }
 
   preset('closeup');
@@ -1012,9 +1135,11 @@ export function createScene(host) {
     setRigState(next) { Object.assign(rigState, next || {}); applyRigState(); },
     setOverlay(fn) { overlay = fn; },
     setMap, setSink,
-    setRays, setIrradiance, setHeatModel, colorHeat, setCut, setMode, setKeepout, preset, attach, resize,
+    setRays, setIrradiance, setHeatModel, colorHeat, setCut, setMode, setKeepout, preset, attach, resize, setRightDockWidth,
     // SolidWorks-style Section View API
     setSectionActive,
+    setSectionPanelOpen,
+    toggleSectionButton,
     startSectionPick,
     setSectionDepth,
     flipSection,

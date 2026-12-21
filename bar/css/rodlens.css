@@ -5,8 +5,10 @@
 .rl-pad { padding: 10px 14px; }
 .rl-status { position: absolute; left: 12px; top: 12px; z-index: 14; font-size: 11px; background: rgba(14,14,17,.7); padding: 3px 7px; border-radius: 4px; pointer-events: none; }
 .rl-status:empty { display: none; }
-.rl-prof { width: 100%; height: 128px; display: block; margin-top: 6px; border: 1px solid var(--border); border-radius: 3px; background: #0c0c0f; }
-.rl-progress { height: 3px; margin: 0 14px 6px; background: var(--border); border-radius: 2px; overflow: hidden; }
+.rl-prof { width: 100%; height: 124px; display: block; margin-top: 6px; border: 1px solid var(--border); border-radius: 3px; background: #0c0c0f; }
+.lab-map-window.is-solo:not(.is-resized) .rl-prof { height: 174px; }
+.th-map-window.is-solo:not(.is-resized) .th-chart-wrap { height: 164px; }
+.rl-progress { height: 3px; margin: 4px 0 0; background: var(--border); border-radius: 2px; overflow: hidden; }
 .rl-progress span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 .th-section { width: 100%; display: block; border: 1px solid var(--border); border-radius: 3px; background: #0c0c0f; }
 .lab-band-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px 6px; }
@@ -18,7 +20,7 @@
 #btn-preset { margin: 10px 14px 0; width: calc(100% - 28px); }
 .study-bar-row .study-bar-sub { font-size: 10px; color: var(--ink-3); font-family: var(--font-mono); }
 
-body.embedded #embedded-top, body.client .expert, body.client [data-lab-drawer="layout"] {display:none!important}
+body.embedded #embedded-top, body.client .expert, body.client [data-lab-drawer="layout"], body.client [data-th-drawer="solver"] {display:none!important}
 body.embedded .console-shell {grid-template-rows:minmax(0,1fr);height:100dvh;}
 .console-shell .win-panel[hidden]{display:none!important}
 .console-shell .win-panel:not([hidden]){display:flex;flex:1;min-height:0}
@@ -26,11 +28,18 @@ body.embedded .console-shell {grid-template-rows:minmax(0,1fr);height:100dvh;}
 .fixed-id {font:11px var(--font-mono);color:var(--ink-2);border-bottom:1px solid var(--border)}
 .fixed-id b{color:#c0abfa}
 #duct-facts,#along-axis,#sink-facts p,#dims-facts p,.heat-facts p{white-space:normal;color:var(--ink-2);font-size:11px;line-height:1.55;grid-column:1/-1}
-#duct-facts canvas{display:block;width:100%;height:64px;margin:6px 0}
-#duct-facts:empty{display:none}
+.duct-facts { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); }
+.duct-facts:empty { display: none; }
+.duct-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--ink); }
+.duct-head strong { font-weight: 600; }
+.duct-head span { font-family: var(--font-mono); font-size: 10px; color: var(--ink-3); }
+.duct-canvas { display: block; width: 100%; height: 108px; border: 1px solid var(--border); border-radius: 4px; background: #0c0c10; }
+.duct-bar-row { display: flex; align-items: center; gap: 7px; font-size: 10px; font-family: var(--font-mono); color: var(--ink-3); }
+.duct-bar { flex: 1; height: 5px; border-radius: 2px; background: linear-gradient(90deg, #0d1633, #174b8c, #17a2b8, #7cf5ff); }
 #drive-w {color:var(--ink)}
-#th-solve-state{font-size:10px;overflow-wrap:anywhere}
-body.embedded .lab-map-window, body.embedded .th-map-window {max-height:calc(100% - 65px)}
+#th-solve-state{font-size:10.5px;overflow-wrap:anywhere}
+#th-solve-state:empty{display:none}
+body.embedded .lab-map-window, body.embedded .th-map-window {max-height:calc(100% - 60px)}
 #val-L,#val-h,#th-height-value{font:11px var(--font-mono)}
 #th-height-value {float:right}
 #lab-drawer-layout label, #th-drawer-run label {font-size:11px}
@@ -210,3 +219,5 @@ body.embedded .lab-map-window, body.embedded .th-map-window {max-height:calc(100
 .lab-band-row[hidden] { display: none !important; }
 .map-win__head #btn-map-win-min,
 .map-win__head #btn-th-map-min { margin-left: auto; }
+.win-fold-btn svg { display: block; transition: transform 0.16s ease; }
+.is-min .win-fold-btn svg { transform: rotate(180deg); }

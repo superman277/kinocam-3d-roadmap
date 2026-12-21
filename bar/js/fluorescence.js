@@ -31,7 +31,7 @@ export function cameraCounts(E,exposureMs,distance=20){
   return {samples,clipMs,clipped:exposureMs>=clipMs,peak:samples[upperPeak].high};
 }
 
-export function fluorescence(fitCanvas) {
+export function fluorescence(fitCanvas, {onVisibilityChange = null} = {}) {
   const $=id=>document.getElementById(id);
   const win=$('fl-window'), btn=$('btn-fl'), map=$('lab-map-window');
   const chart=$('fl-chart'),distance=$('fl-distance');
@@ -70,10 +70,17 @@ export function fluorescence(fitCanvas) {
   new ResizeObserver(()=>{dock();draw()}).observe(win);
   function open(on){
     win.hidden=!on;
+    if(on)win.classList.remove('is-min');
     btn.setAttribute('aria-expanded',String(on));
+    onVisibilityChange?.(on && !win.classList.contains('is-min'));
     if(on){dock();floating.sync();floating.raise();draw()}
   }
   btn.onclick=()=>open(win.hidden);
+  $('btn-fl-min')?.addEventListener('click',()=>{
+    win.classList.toggle('is-min');
+    onVisibilityChange?.(!win.hidden && !win.classList.contains('is-min'));
+    if(!win.classList.contains('is-min')){dock();draw()}
+  });
   $('fl-close').onclick=()=>{open(false);btn.focus()};
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!win.hidden)open(false)});
   distance.oninput=()=>{if(distance.value&&distance.validity.valid)draw()};
