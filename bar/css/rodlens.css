@@ -3,7 +3,7 @@
 .rl-ctrl { padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid var(--border); }
 .rl-ctrl .ctrl__row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .rl-pad { padding: 10px 14px; }
-.rl-status { position: absolute; left: 12px; top: 12px; z-index: 14; font-size: 11px; background: rgba(14,14,17,.7); padding: 3px 7px; border-radius: 4px; pointer-events: none; }
+.rl-status { position: absolute; left: calc(var(--inset, 0px) + 12px); top: 12px; z-index: 14; font-size: 11px; background: rgba(14,14,17,.7); padding: 3px 7px; border-radius: 4px; pointer-events: none; }
 .rl-status:empty { display: none; }
 .rl-prof { width: 100%; height: 124px; display: block; margin-top: 6px; border: 1px solid var(--border); border-radius: 3px; background: #0c0c0f; }
 .lab-map-window.is-solo:not(.is-resized) .rl-prof { height: 174px; }
@@ -156,7 +156,6 @@ body.embedded .lab-map-window, body.embedded .th-map-window {max-height:calc(100
   border-radius: 6px;
   padding: 8px 10px 9px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(8px);
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -261,7 +260,7 @@ p.list-note.rl-ctrl{margin:0}
 .part-tag[hidden]{display:none}
 #ray-key.is-off{opacity:.35}
 .lab-layout.is-collapsed .rail-btn.is-active{background:none;color:var(--ink-3)}
-.lab-layout.is-collapsed .rail-btn.is-active::before{opacity:0}
+.lab-layout.is-collapsed .leica-rail__top>.ink{opacity:0!important}
 @media(max-width:760px){#ray-key{bottom:62px!important}}
 .lab-map-window.is-dark .map-win__body{opacity:.28;filter:grayscale(.7)}
 .map-win__body{transition:opacity .35s,filter .35s}

@@ -1,14 +1,14 @@
 /**
  * The industrial PC: live screen and required specification.
  *
- * Screen: a canvas texture on the monitor showing what the acquisition
- * software would show. Each camera frame of the simulation adds one line of
- * the push-broom image, sampled from exactly the pattern on the belt (flour
- * or test card) under the VIS slit: N pixels across the imaged line (pitch
- * dx = line length / N) and the frame's footprint along the belt (dy: slit
- * width image + travel during the exposure, line pitch = travel per frame).
- * The monitor uses two-point quadrature on each axis of the sampling model.
- * The larger motion preview integrates the full line-spread function.
+ * Screen: what the acquisition software would show. Each camera frame of the simulation adds one line of the push-broom image,
+ * sampled from exactly the pattern on the belt (flour or test card) under the VIS slit: N pixels across the imaged line (pitch
+ * dx = line length / N) and the frame's footprint along the belt (dy: slit width image + travel during the exposure, line
+ * pitch = travel per frame). The larger motion preview integrates the full line-spread function.
+ *
+ * The two images live in ring buffers on the graphics card: a new line is one row of pixels, and the picture slides on evenly
+ * between two lines. The sensor picture and the spectra are worked out there from the newest line. Painting the texts and bars
+ * around them takes much longer than a frame, so that is only done when one of them changes.
  *
  * The monitor and computer menu share the same cropped USB stream.
  */
@@ -16,8 +16,13 @@ import * as T from 'three';
 
 const W = 1024, H = 626;                       // logical screen layout (monitor aspect ~1.64)
 const SCALE = 1.6;                             // 600 * 1.6 = 960 device px -> exact 1:1 sensor pixel mapping across X
-const MAX_LINES = 1600;
+const ROWS = 1024;                             // lines kept per camera
 const MM = .001;
+// where things are on the screen
+const VIS = {x: 16, y: 66, w: 600, h: 432}, NIR = {x: 636, y: 66, w: 372, h: 132}, SENSOR = {x: 16, y: 543, w: 600, h: 44};
+const PLOT_V = {x: 636, y: 256, w: 179, h: 92}, PLOT_N = {x: 829, y: 256, w: 179, h: 92}, COUNT = {x: 250, y: 599, w: 230, h: 24}, LAMP = {x: 852, y: 13, w: 16, h: 16};
+const SPAN_V = [350, 720], SPAN_N = [700, 1100];           // nm
+const NAMES = {colors: 'COLOUR MATRIX', bars: 'RESOLUTION BARS', star: 'SIEMENS STAR', image: 'IMAGE'};
 
 /** Requirements of the acquisition PC for the current settings. */
 export function pcRequirements(m, pc = {}, spatialPx = m.spatial_px ?? 960) {
@@ -38,16 +43,153 @@ export function pcRequirements(m, pc = {}, spatialPx = m.spatial_px ?? 960) {
     storageMBs: total, recordMin: 2e6 / Math.max(total, 1e-6) / 60, spatialPx, roi: [sx, sy]};
 }
 
-function flourShade(x, u, out) {
-  // Same harmonics and powder scales as the 3D flour (no exact phase needed).
-  const k = 2 * Math.PI / 568;
-  const h = Math.sin(5 * k * u + .02 * x) + .65 * Math.sin(9 * k * u - .05 * x) + .4 * Math.sin(16 * k * u + .069 * x) + .24 * Math.sin(27 * k * u - .11 * x);
-  const slope = Math.cos(5 * k * u + .02 * x) + .9 * Math.cos(9 * k * u - .05 * x) + 1.1 * Math.cos(16 * k * u + .069 * x);
-  const hash = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
-  const n = (hash(Math.floor(x * 2.7), Math.floor(u * 2.7)) - .5) * .12 + (hash(Math.floor(x * 8), Math.floor(u * 8)) - .5) * .07;
-  const v = .8 + .05 * h + .06 * slope + n;
-  out[0] = .91 * v; out[1] = .823 * v; out[2] = .68 * v;
+/**
+ * Brightness of one line of flour. Same harmonics and powder scales as the 3D flour (no exact phase needed). What depends on the
+ * place across the belt is worked out once per picture width.
+ */
+const WAVES = [[5, .02, 1, 1], [9, -.05, .65, .9], [16, .069, .4, 1.1], [27, -.11, .24, 0]];    // turns per 568 mm, slant, height, slope
+const cell = (a, b) => { let h = Math.imul(a, 374761393) + Math.imul(b, 668265263) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296 - .5; };
+const widths = new Map();                                 // one entry per camera, they have different numbers of pixels
+function flourLine(u, fov, N, out) {
+  let columns = widths.get(N);
+  if (columns?.fov !== fov) {
+    const x = Float32Array.from({length: N}, (_, i) => (i + .5) / N * fov - fov / 2);
+    columns = {fov, cos: WAVES.map(w => x.map(v => Math.cos(w[1] * v))), sin: WAVES.map(w => x.map(v => Math.sin(w[1] * v))),
+      coarse: Int32Array.from(x, v => Math.floor(v * 2.7)), fine: Int32Array.from(x, v => Math.floor(v * 8))};
+    widths.set(N, columns);
+  }
+  out.fill(.8);
+  WAVES.forEach(([n, , height, slope], j) => {
+    const a = n * 2 * Math.PI / 568 * u, s = Math.sin(a), c = Math.cos(a), C = columns.cos[j], S = columns.sin[j];
+    const p = .05 * height * s + .06 * slope * c, q = .05 * height * c - .06 * slope * s;
+    for (let i = 0; i < N; i++) out[i] += p * C[i] + q * S[i];
+  });
+  const j1 = Math.floor(u * 2.7), j2 = Math.floor(u * 8);
+  for (let i = 0, ka = NaN, kb = NaN, a = 0, b = 0; i < N; i++) {
+    if (columns.coarse[i] !== ka) { ka = columns.coarse[i]; a = .12 * cell(ka, j1); }
+    if (columns.fine[i] !== kb) { kb = columns.fine[i]; b = .07 * cell(kb, j2); }
+    out[i] += a + b;
+  }
   return out;
+}
+
+const screenVertex = /* glsl */`
+  varying vec2 vUV;
+  void main() { vUV = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`;
+/** Newest line on top. phase: how much of the next line has already passed, so the picture slides instead of jumping. */
+const screenFragment = /* glsl */`
+  varying vec2 vUV;
+  uniform sampler2D map;
+  uniform float rows, across, head, lines, phase, filled;
+  uniform vec3 beam;
+  void main() {
+    vec2 foot = vec2(fwidth(vUV.x), fwidth(vUV.y) * lines);
+    float y0 = (1. - vUV.y) * lines - phase;
+    vec3 sum = vec3(0.);
+    // average over the area of one screen pixel: sharp from near, no shimmer from far
+    for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+      vec2 o = (vec2(float(i), float(j)) + .5) / 4. - .5;
+      float y = y0 + o.y * foot.y, x = clamp(vUV.x + o.x * foot.x, .5 / across, 1. - .5 / across);
+      if (y < 0.) sum += beam * .16;                          // the line that is being exposed
+      else if (y < filled) sum += texture2D(map, vec2(x, (mod(head - floor(y), rows) + .5) / rows)).rgb;
+    }
+    vec3 c = sum / 16.;
+    c = mix(c, beam, .85 * (1. - smoothstep(0., 1.6 * max(foot.y, lines * .0012), abs(y0))));
+    gl_FragColor = vec4(c, 1.);
+    #include <colorspace_fragment>
+  }`;
+
+/**
+ * Light of the newest line by wavelength. VIS: fluorescence of the flour (or the card's inks) excited at 365 nm, only inside
+ * 400-650 nm; the 365 nm excitation itself is blocked before the sensor. NIR: the 980 nm LED band reflected by the product.
+ */
+const lightGLSL = /* glsl */`
+  uniform sampler2D map; uniform float rows, head, card;
+  vec3 newest(float x) { return pow(texture2D(map, vec2(x, (head + .5) / rows)).rgb, vec3(1. / 2.2)); }
+  float bell(float l, float at, float w) { float d = (l - at) / w; return exp(-d * d); }
+  float glow(float l, vec3 p) {
+    float band = clamp((l - 400.) / 12., 0., 1.) * clamp((650. - l) / 25., 0., 1.);
+    float inks = .9 * p.b * bell(l, 455., 32.) + .8 * p.g * bell(l, 530., 34.) + .75 * p.r * bell(l, 605., 30.);
+    float flour = (.95 * bell(l, 445., 42.) + .35 * bell(l, 520., 55.)) * (p.r + p.g + p.b) / 2.2;
+    return band * mix(flour, inks, card);
+  }
+  /** Colour of a wavelength as a display shows it. */
+  vec3 hue(float l) {
+    vec3 c = mix(vec3(.30, .12, .60), vec3(.43, .16, .86), smoothstep(350., 398., l));
+    c = mix(c, vec3(.15, .39, .92), smoothstep(405., 465., l));
+    c = mix(c, vec3(.09, .66, .30), smoothstep(490., 532., l));
+    c = mix(c, vec3(.93, .72, .05), smoothstep(545., 590., l));
+    c = mix(c, vec3(.88, .16, .14), smoothstep(600., 650., l));
+    return mix(c, vec3(.50, .12, .12), smoothstep(690., 760., l));
+  }`;
+/** What the sensor sees of one line: across the belt from left to right, wavelength from top to bottom. */
+const sensorFragment = lightGLSL + /* glsl */`
+  varying vec2 vUV;
+  void main() {
+    float l = mix(650., 400., vUV.y), step = max(fwidth(vUV.x), 1. / 480.);
+    vec3 p = (newest(clamp(vUV.x - .3 * step, 0., 1.)) + newest(clamp(vUV.x + .3 * step, 0., 1.))) / 2.;
+    gl_FragColor = vec4(pow(hue(l) * min(1., 1.25 * glow(l, p)), vec3(2.2)), 1.);
+    #include <colorspace_fragment>
+  }`;
+/** Spectrum of the centre pixel. */
+const plotFragment = lightGLSL + /* glsl */`
+  varying vec2 vUV;
+  uniform vec2 span; uniform vec3 centre; uniform float infrared;
+  void main() {
+    float l = mix(span.x, span.y, vUV.x);
+    float f = infrared > .5 ? centre.r * bell(l, 980., 24.) : glow(l, centre);
+    float top = .045 + .86 * min(1., f), d = vUV.y - top;
+    float edge = 1. - smoothstep(.55, 1.5, abs(d) / max(fwidth(d), 1e-5));
+    vec3 ink = infrared > .5 ? mix(vec3(.55, .13, .13), vec3(.95, .30, .26), bell(l, 980., 60.)) : hue(l);
+    vec3 c = mix(vec3(.062, .078, .106), ink, d < 0. ? .36 : 0.);
+    if (infrared < .5) c = mix(c, vec3(.66, .55, .98), (1. - smoothstep(.5, 1.2, abs(l - 365.) / max(fwidth(l), 1e-5))) * step(.45, fract(vUV.y * 14.)) * .8);
+    gl_FragColor = vec4(pow(mix(c, ink, edge), vec3(2.2)), 1.);
+    #include <colorspace_fragment>
+  }`;
+/**
+ * A painted canvas. Browsers need some 50 ms to copy a canvas of this size into an sRGB texture and 3 ms into a plain one, so it is
+ * plain and turned into light values here.
+ */
+const canvasFragment = /* glsl */`
+  varying vec2 vUV;
+  uniform sampler2D map;
+  void main() {
+    vec3 c = texture2D(map, vUV).rgb;
+    gl_FragColor = vec4(mix(pow((c + .055) / 1.055, vec3(2.4)), c / 12.92, step(c, vec3(.04045))), 1.);
+    #include <colorspace_fragment>
+  }`;
+const lampFragment = /* glsl */`
+  varying vec2 vUV;
+  uniform vec3 colour; uniform float pulse;
+  void main() {
+    float r = length(vUV - .5) * 2., a = 1. - smoothstep(.52, .66, r);
+    gl_FragColor = vec4(mix(vec3(.0054, .0080, .0144), colour * mix(.35, 1., pulse), max(a, .5 * pulse * (1. - smoothstep(.5, 1., r)))), 1.);
+    #include <colorspace_fragment>
+  }`;
+
+/** One camera image: a ring of lines and the shader that shows it. */
+function lineImage(N, beam) {
+  const data = new Uint8Array(N * ROWS * 4);
+  const map = new T.DataTexture(data, N, ROWS, T.RGBAFormat);
+  map.colorSpace = T.SRGBColorSpace;
+  map.magFilter = map.minFilter = T.LinearFilter;
+  map.wrapT = T.RepeatWrapping;
+  map.needsUpdate = true;
+  const u = {map: {value: map}, rows: {value: ROWS}, across: {value: N}, head: {value: 0}, lines: {value: 90}, phase: {value: 0}, filled: {value: 0}, beam: {value: new T.Color(beam)}};
+  const material = new T.ShaderMaterial({uniforms: u, vertexShader: screenVertex, fragmentShader: screenFragment, toneMapped: false});
+  let uploaded = false;
+  return {
+    N, data, uniforms: u, material,
+    write(k, row) {
+      const at = ((k % ROWS) + ROWS) % ROWS * N * 4;
+      data.set(row, at);
+      if (uploaded) map.addUpdateRange(at, N * 4);
+      map.needsUpdate = true;
+    },
+    /** After the first picture only single lines are sent to the graphics card. */
+    sent() { if (!uploaded) { uploaded = true; map.clearUpdateRanges(); } },
+    row: k => data.subarray((((k % ROWS) + ROWS) % ROWS) * N * 4, (((k % ROWS) + ROWS) % ROWS + 1) * N * 4),
+  };
 }
 
 export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
@@ -55,14 +197,30 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
   canvas.width = Math.round(W * SCALE); canvas.height = Math.round(H * SCALE);
   const ctx = canvas.getContext('2d');
   const texture = new T.CanvasTexture(canvas);
-  texture.colorSpace = T.SRGBColorSpace;
   texture.anisotropy = 8;
-  const off = document.createElement('canvas'), octx = off.getContext('2d');
-  const offN = document.createElement('canvas'), octxN = offN.getContext('2d');
+  const N = getSpatialPx(), vis = lineImage(N, '#9d86ff'), nir = lineImage(N >> 1, '#ff7a5c');
+  // The parts that change all the time, each with its own plate on the monitor
+  const card = {value: 0}, shader = (fragmentShader, uniforms) => new T.ShaderMaterial({vertexShader: screenVertex, fragmentShader, uniforms, toneMapped: false});
+  const {map, rows, head: headU} = vis.uniforms, newestLine = {map, rows, head: headU, card};
+  const sensor = shader(sensorFragment, newestLine);
+  const plotV = shader(plotFragment, {...newestLine, span: {value: new T.Vector2(...SPAN_V)}, centre: {value: new T.Vector3(.5, .5, .5)}, infrared: {value: 0}});
+  const plotN = shader(plotFragment, {...newestLine, span: {value: new T.Vector2(...SPAN_N)}, centre: {value: new T.Vector3(.5, .5, .5)}, infrared: {value: 1}});
+  const lamp = shader(lampFragment, {colour: {value: new T.Color('#34d399')}, pulse: {value: 1}});
+  const counter = document.createElement('canvas'); counter.width = COUNT.w * 2; counter.height = COUNT.h * 2;
+  const cctx = counter.getContext('2d'), counterTexture = new T.CanvasTexture(counter);
+  counterTexture.anisotropy = 4;
   let view = null, mesh = null, belt = null, pcInfo = null, spacing = 160;
-  let lines = [], nirLines = [], lineN = 0, lastFrame = -1, lastDraw = 0, frames = 0, pulse = 0;
-  const tmp = [0, 0, 0];
+  let head = 0, lastFrame = -1, lastTrail = 0, lastPaint = -1e9, lastCount = -1e9, paintKey = '', valid = 0, todo = null;
+  const tmp = [0, 0, 0], shade = new Float32Array(N), shade2 = new Float32Array(N), rowV = new Uint8ClampedArray(N * 4), rowN = new Uint8ClampedArray((N >> 1) * 4);
 
+  /** Plane on the front of the monitor for a rectangle of the screen layout. */
+  function plate(w, h, r) {
+    const geo = new T.PlaneGeometry(w * r.w / W, h * r.h / H);
+    geo.rotateX(Math.PI / 2);                    // width along X, height along Z
+    geo.rotateZ(Math.PI / 2);                    // width along Y, facing +X (the monitor front)
+    geo.translate(0, ((r.x + r.w / 2) / W - .5) * w, (.5 - (r.y + r.h / 2) / H) * h);
+    return geo;
+  }
   function attach(v) {
     view = v;
     const monitor = v.scene.getObjectByName('PC_Monitor_Hypercube');
@@ -72,233 +230,214 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
     belt = v.getBelt?.();
     if (!monitor || mesh) return;
     const w = (pcInfo.monitor_width_mm - 13) * MM, h = (pcInfo.monitor_height_mm - 13) * MM;
-    const geo = new T.PlaneGeometry(w, h);
-    geo.rotateX(Math.PI / 2);                    // width along X, height along Z
-    geo.rotateZ(Math.PI / 2);                    // width along Y, facing +X (the monitor front)
-    mesh = new T.Mesh(geo, new T.MeshBasicMaterial({map: texture, toneMapped: false}));
+    mesh = new T.Mesh(plate(w, h, {x: 0, y: 0, w: W, h: H}), shader(canvasFragment, {map: {value: texture}}));
     mesh.name = 'PC_Live_Screen';
     mesh.position.x = (pcInfo.monitor_depth_mm * .55 + 1.4) * MM;
+    for (const [material, r, name] of [[vis.material, VIS, 'VIS'], [nir.material, NIR, 'NIR'], [sensor, SENSOR, 'Sensor'], [plotV, PLOT_V, 'Spectrum_VIS'], [plotN, PLOT_N, 'Spectrum_NIR'],
+      [lamp, LAMP, 'Lamp'], [shader(canvasFragment, {map: {value: counterTexture}}), COUNT, 'Counter']]) {
+      const m = new T.Mesh(plate(w, h, r), material);
+      m.name = 'PC_Live_' + name;
+      m.position.x = .35 * MM;
+      mesh.add(m);
+    }
     monitor.add(mesh);
-    draw(getMetrics());
+    refill(getMetrics());
+    paint(getMetrics());
+    count(getMetrics());
   }
 
-  function sampleLine(m, travel, yStation, nir) {
-    const N = getSpatialPx(), fov = m.fov_x_mm, dx = fov / N;
-    const halfBelt = m.belt_width_mm / 2;
-    const target = getTarget();
-    const row = new Uint8ClampedArray(N * 4);
+  /** One line as a camera takes it, written to out (RGBA). */
+  function sampleLine(m, travel, yStation, infrared, n, out) {
+    const fov = m.fov_x_mm, dx = fov / n, halfBelt = m.belt_width_mm / 2, target = getTarget();
     const u0 = belt ? belt.beltCoord(yStation, travel) : yStation - travel;
-    if (target?.sampleBox) {
-      for (let i = 0; i < N; i++) {
-        const x = -fov / 2 + (i + .5) * dx;
-        if (Math.abs(x) > halfBelt) { row[4 * i + 3] = 255; continue; }
-        target.sampleBox(x, u0, dx, m.dy_slit_mm, m.dy_mm, tmp);
-        let r = tmp[0], g = tmp[1], b = tmp[2];
-        if (nir) {
-          const v = Math.min(1, .25 * r + .3 * g + .15 * b + .35 * Math.max(r, g, b));
-          r = g = b = v;
-        }
-        row[4 * i] = 255 * r; row[4 * i + 1] = 255 * g; row[4 * i + 2] = 255 * b; row[4 * i + 3] = 255;
+    if (!target) {
+      // Two places along the belt stand for the footprint of slit and travel.
+      const q = Math.hypot(m.dy_slit_mm, m.dy_mm) / Math.sqrt(12);
+      const a = flourLine(u0 - q, fov, n, shade), b = flourLine(u0 + q, fov, n, shade2);
+      for (let i = 0; i < n; i++) {
+        const o = 4 * i, x = -fov / 2 + (i + .5) * dx;
+        out[o + 3] = 255;
+        if (Math.abs(x) > halfBelt) { out[o] = out[o + 1] = out[o + 2] = 0; continue; }
+        const v = (a[i] + b[i]) / 2;
+        // Flour seen through the VIS camera under 365 nm: blue-white fluorescence. NIR camera: grey reflectance at 980 nm.
+        if (infrared) out[o] = out[o + 1] = out[o + 2] = 255 * Math.min(1, .895 * v);
+        else { const f = 1.0054 * v; out[o] = 255 * .58 * f; out[o + 1] = 255 * .68 * f; out[o + 2] = 255 * Math.min(1, 1.02 * f); }
       }
-      return row;
+      return out;
     }
-    // Independent rectangular apertures for the slit and shutter travel (procedural flour).
-    const q = 1 / Math.sqrt(12), slit = m.dy_slit_mm * q, motion = m.dy_mm * q;
-    for (let i = 0; i < N; i++) {
-      let r = 0, g = 0, b = 0;
-      for (let sx = -1; sx <= 1; sx += 2) for (let k = 0; k < 4; k++) {
-        const x = -fov / 2 + (i + .5 + sx * q) * dx;
-        const u = u0 + (k & 1 ? slit : -slit) + (k & 2 ? motion : -motion);
-        if (Math.abs(x) > halfBelt) continue;
-        if (target) target.sample(x, u, tmp); else flourShade(x, u, tmp);
-        r += tmp[0]; g += tmp[1]; b += tmp[2];
-      }
-      r /= 8; g /= 8; b /= 8;
-      if (!nir && !target) {
-        // Flour seen through the VIS camera under 365 nm: blue-white fluorescence.
-        const v = (r + g + b) / 2.4;
-        r = .58 * v; g = .68 * v; b = Math.min(1, 1.02 * v);
-      }
-      if (nir) {
-        // NIR camera: monochrome reflectance at 980 nm (organic dyes go bright, carbon stays dark).
-        const v = Math.min(1, .25 * r + .3 * g + .15 * b + .35 * Math.max(r, g, b));
-        r = g = b = v;
-      }
-      row[4 * i] = 255 * r; row[4 * i + 1] = 255 * g; row[4 * i + 2] = 255 * b; row[4 * i + 3] = 255;
+    for (let i = 0; i < n; i++) {
+      const o = 4 * i, x = -fov / 2 + (i + .5) * dx;
+      out[o + 3] = 255;
+      if (Math.abs(x) > halfBelt) { out[o] = out[o + 1] = out[o + 2] = 0; continue; }
+      target.sampleBox(x, u0, dx, m.dy_slit_mm, m.dy_mm, tmp);
+      let [r, g, b] = tmp;
+      // monochrome reflectance at 980 nm (organic dyes go bright, carbon stays dark)
+      if (infrared) r = g = b = Math.min(1, .25 * r + .3 * g + .15 * b + .35 * Math.max(r, g, b));
+      out[o] = 255 * r; out[o + 1] = 255 * g; out[o + 2] = 255 * b;
     }
-    return row;
+    return out;
+  }
+  function take(m, k, travel) {
+    vis.write(k, sampleLine(m, travel, 0, false, vis.N, rowV));
+    nir.write(k, sampleLine(m, travel, spacing, true, nir.N, rowN));
   }
 
-  /** Pre-fill visible VIS & NIR strips immediately on target/parameter reset so paused screens are never blank. */
-  function prefill(s) {
-    if (!s || !s.fov_x_mm || !(s.step_mm > 0)) return;
-    const lineH = Math.max(.25, s.step_mm * 600 / s.fov_x_mm);
-    const count = Math.min(360, MAX_LINES, Math.max(1, Math.ceil(420 / lineH) + 2));
-    const latest = s.slices?.length ? (s.slices[s.slices.length - 1].lead_mm + s.slices[s.slices.length - 1].trail_mm) / 2 : (s.belt_mm || 0);
-    lines = []; nirLines = []; lineN = getSpatialPx();
-    for (let k = 0; k < count; k++) {
-      const tr = latest - k * s.step_mm;
-      lines.push(sampleLine(s, tr, 0, false));
-      nirLines.push(sampleLine(s, tr, spacing, true));
-    }
-    lastFrame = s.frame_index ?? -1;
+  /** Lines that fill the picture from top to bottom, true proportions. */
+  const linesFor = (m, r) => Math.min(ROWS - 16, Math.max(.6, r.h * m.fov_x_mm / (r.w * Math.max(m.step_mm, 1e-6))));
+  /** Works the whole picture out again after a change, newest lines first. The old picture stays until its lines are replaced. */
+  function refill(s) {
+    if (!s?.fov_x_mm || !(s.step_mm > 0)) return;
+    const newest = s.slices?.at(-1);
+    lastTrail = newest ? newest.trail_mm : s.belt_mm || 0;
+    const from = newest ? (newest.lead_mm + newest.trail_mm) / 2 : s.belt_mm || 0;
+    lastFrame = s.frame_index != null ? (newest ? newest.frame_index : s.frame_index - 1) : -1;
+    todo = {m: s, head, from, k: 0, n: Math.min(ROWS - 8, Math.ceil(linesFor(s, VIS)) + 3)};
+    work(9);
   }
+  function work(ms) {
+    if (!todo) return;
+    const end = performance.now() + ms, {m, from, n} = todo;
+    do { take(m, todo.head - todo.k, from - todo.k * m.step_mm); todo.k++; } while (todo.k < n && performance.now() < end);
+    valid = Math.max(valid, Math.min(ROWS, todo.k + head - todo.head));
+    if (todo.k >= n) { valid = n + head - todo.head; todo = null; }
+    show(m, true);
+    view?.invalidate?.();
+  }
+  function show(s, jump = false) {
+    const progress = s.belt_mm != null && s.step_mm > 0 ? (s.belt_mm - lastTrail) / s.step_mm : 0;
+    for (const [image, r] of [[vis, VIS], [nir, NIR]]) {
+      const u = image.uniforms;
+      u.head.value = ((head % ROWS) + ROWS) % ROWS;
+      u.lines.value = linesFor(s, r);
+      u.phase.value = Math.min(1, Math.max(0, progress));
+      u.filled.value = Math.min(valid, ROWS - 1);
+    }
+    card.value = getTarget() ? 1 : 0;
+    // the spectra follow the centre pixel softly
+    const a = vis.row(head), b = nir.row(head), i = 4 * (N >> 1), j = 4 * (nir.N >> 1), soft = jump ? 1 : .18;
+    plotV.uniforms.centre.value.lerp(tone.set(a[i] / 255, a[i + 1] / 255, a[i + 2] / 255), soft);
+    plotN.uniforms.centre.value.lerp(tone.setScalar(b[j] / 255), soft);
+    const still = s.animated === false;
+    lamp.uniforms.colour.value.set(still ? '#f5b04a' : '#34d399');
+    lamp.uniforms.pulse.value = still ? .6 : .5 + .5 * Math.sin(performance.now() / 260);
+  }
+  const tone = new T.Vector3();
 
   /** Called with every simulation frame (physics snapshot). */
   function onFrame(s) {
     if (!view || !mesh) return;
-    frames++;
-    pulse = (pulse + 1) % 120;
-    if (lineN !== getSpatialPx()) { lines = []; nirLines = []; lineN = getSpatialPx(); }
+    vis.sent(); nir.sent();
     // Sample completed exposures at their actual centres, independent of display FPS.
-    if (s.frame_index < lastFrame) { lines = []; nirLines = []; lastFrame = -1; }
+    if (s.frame_index < lastFrame) { refill(s); return; }
     for (const slice of s.slices) {
       if (slice.frame_index <= lastFrame) continue;
-      const travel = (slice.lead_mm + slice.trail_mm) / 2;
-      lines.unshift(sampleLine(s, travel, 0, false));
-      nirLines.unshift(sampleLine(s, travel, spacing, true));
-      lastFrame = slice.frame_index;
+      take(s, ++head, (slice.lead_mm + slice.trail_mm) / 2);
+      lastFrame = slice.frame_index; lastTrail = slice.trail_mm;
+      valid = Math.min(ROWS - 1, valid + 1);
     }
-    if (lines.length > MAX_LINES) { lines.length = MAX_LINES; nirLines.length = MAX_LINES; }
+    if (todo) work(5);
+    show(s);
     const now = performance.now();
-    if (now - lastDraw > 50) { lastDraw = now; draw(s); }
+    if (now - lastCount > 180) { lastCount = now; count(s); }
+    if (now - lastPaint > 160) { lastPaint = now; paint(s); }
   }
 
-  function blit(c, cx, list, N, count) {
-    c.width = N; c.height = Math.max(1, count);
-    const img = cx.createImageData(N, c.height);
-    for (let j = 0; j < Math.min(count, list.length); j++) img.data.set(list[j], j * N * 4);
-    cx.putImageData(img, 0, 0);
+  /** Running number of the newest line. */
+  function count(s) {
+    cctx.setTransform(2, 0, 0, 2, 0, 0);
+    cctx.fillStyle = '#121620'; cctx.fillRect(0, 0, COUNT.w, COUNT.h);
+    cctx.font = '12px Consolas, monospace'; cctx.textBaseline = 'middle'; cctx.fillStyle = '#9aa3b2';
+    cctx.fillText(`VIS + NIR  ·  line ${s?.frame_index?.toLocaleString('en-US') ?? 0}`, 0, COUNT.h / 2);
+    counterTexture.needsUpdate = true;
   }
 
-  function draw(s) {
-    if (!s) return;
-    if (!lines.length && view && mesh) prefill(s);
-    const N = getSpatialPx(), fov = s.fov_x_mm, req = pcInfo ? pcRequirements(s, pcInfo, N) : null;
-    const target = getTarget();
+  /** Everything that stands still: only painted when something in it changes. */
+  function paint(s) {
+    if (!s?.fov_x_mm) return;
+    const fov = s.fov_x_mm, req = pcInfo ? pcRequirements(s, pcInfo, N) : null, target = getTarget();
+    const shown = Math.min(todo ? todo.n : valid, Math.ceil(linesFor(s, VIS)));
+    const key = [fov, s.step_mm, s.speed_mm_s, s.exp_ms, s.phase, s.belt_coverage_pct, s.animated, target?.id, shown, req?.fps].join();
+    if (key === paintKey) return;
+    paintKey = key;
+    const title = '600 13px "Segoe UI", sans-serif', mono = '12px Consolas, monospace', small = '11px Consolas, monospace';
+    const text = (t, x, y, font, color, align = 'left') => { ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align; ctx.fillText(t, x, y); };
+    const um = v => v < 1 ? (v * 1000).toFixed(0) + ' µm' : v.toFixed(2) + ' mm';
     ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+    ctx.textBaseline = 'middle';
     ctx.fillStyle = '#0b0d12'; ctx.fillRect(0, 0, W, H);
     // Header
     ctx.fillStyle = '#121620'; ctx.fillRect(0, 0, W, 42);
-    ctx.fillStyle = '#e8ebf1'; ctx.font = '600 17px "Segoe UI", sans-serif'; ctx.textBaseline = 'middle';
-    ctx.fillText('KinoCam  ·  Live hyperspectral cube', 18, 21);
-    ctx.fillStyle = pulse < 60 ? '#34d399' : '#1d7a59';
-    ctx.beginPath(); ctx.arc(W - 156, 21, 5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#9aa3b2'; ctx.font = '500 13px "Consolas", monospace';
-    ctx.fillText(`SIMULATED  ${req ? req.fps.toFixed(0) : '–'} fps`, W - 144, 21);
-    ctx.fillText(target ? 'TARGET · ' + target.id.toUpperCase() : 'FLOUR', 400, 21);
-    // VIS push-broom image with exact 1:1 sensor pixel mapping across X (600 * 1.6 = 960 px), newest line on top.
-    const px0 = 16, py0 = 66, pw = 600, ph = 420;
-    const lineH = Math.max(.25, s.step_mm * pw / fov);  // logical px per line (physical aspect)
-    const count = Math.min(lines.length, Math.ceil(ph / lineH));
-    blit(off, octx, lines, N, count);
-    ctx.fillStyle = '#000'; ctx.fillRect(px0, py0, pw, ph);
-    ctx.imageSmoothingEnabled = lineH * SCALE < 1 || pw * SCALE < N - 0.5;
-    ctx.imageSmoothingQuality = 'high';
-    const rows = Math.min(count, ph / lineH);
-    if (rows > 0) ctx.drawImage(off, 0, 0, N, rows, px0, py0, pw, rows * lineH);
-    ctx.imageSmoothingEnabled = true;
-    ctx.strokeStyle = '#2a3140'; ctx.lineWidth = 1; ctx.strokeRect(px0 + .5, py0 + .5, pw - 1, ph - 1);
-    ctx.fillStyle = '#c9d1dd'; ctx.font = '600 13px "Segoe UI", sans-serif';
-    ctx.fillText(s.phase===2 ? 'VIS · 4 UV · interleaved' : 'VIS · 365 nm', px0, 54);
-    ctx.fillStyle = '#8b95a5'; ctx.font = '12px Consolas, monospace';
-    ctx.fillText(`${count} lines  ·  Δx ${(fov / N * 1000).toFixed(0)} µm  ·  Δy ${(s.step_mm * 1000).toFixed(0)} µm`, px0 + 310, 54);
-    // 10 mm scale bar and pixel inset
-    const bar = 10 * pw / fov;
-    ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(px0 + 8, py0 + ph - 30, bar + 16, 22);
-    ctx.fillStyle = '#f4f4f6'; ctx.fillRect(px0 + 16, py0 + ph - 14, bar, 3);
-    ctx.font = '11px Consolas, monospace'; ctx.fillText('10 mm', px0 + 16, py0 + ph - 22);
-    // Right column: NIR strip, spectrum, data rates
-    const rx = 636, rw = 372;
-    ctx.fillStyle = '#c9d1dd'; ctx.font = '600 13px "Segoe UI", sans-serif';
-    ctx.fillText('NIR 980 nm  ·  160 mm downstream', rx, 54);
-    const nh = 120, nCount = Math.min(nirLines.length, Math.ceil(nh / (lineH * rw / pw)));
-    blit(offN, octxN, nirLines, N, nCount);
-    ctx.fillStyle = '#000'; ctx.fillRect(rx, py0, rw, nh);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    const nirH = lineH * rw / pw, nRows = Math.min(nCount, nh / nirH);
-    if (nRows > 0) ctx.drawImage(offN, 0, 0, N, nRows, rx, py0, rw, nRows * nirH);
-    ctx.imageSmoothingEnabled = true;
-    ctx.strokeStyle = '#2a3140'; ctx.strokeRect(rx + .5, py0 + .5, rw - 1, nh - 1);
-    // Spectra of the centre pixel of the newest lines. VIS: fluorescence of
-    // the flour (or the card's inks) excited at 365 nm, only inside 400-650 nm;
-    // the 365 nm excitation itself is blocked before the sensor. NIR: the
-    // 980 nm LED band reflected by the product (no fluorescence there).
-    const sy0 = py0 + nh + 34, sh = 112, half = (rw - 12) / 2;
-    ctx.fillStyle = '#c9d1dd'; ctx.font = '600 13px "Segoe UI", sans-serif';
-    ctx.fillText('Spectra  ·  centre pixel', rx, sy0 - 12);
-    const mid = N >> 1;
-    const pix = (list, k) => list[0] ? list[0][4 * mid + k] / 255 : .5;
-    const c = [pix(lines, 0), pix(lines, 1), pix(lines, 2)], nirV = pix(nirLines, 0);
-    const band = l => l < 400 || l > 650 ? 0 : Math.min(1, (l - 400) / 12) * Math.min(1, (650 - l) / 25);
-    const flu = l => band(l) * (target
-      ? .9 * c[2] * Math.exp(-(((l - 455) / 32) ** 2)) + .8 * c[1] * Math.exp(-(((l - 530) / 34) ** 2)) + .75 * c[0] * Math.exp(-(((l - 605) / 30) ** 2))
-      : (.95 * Math.exp(-(((l - 445) / 42) ** 2)) + .35 * Math.exp(-(((l - 520) / 55) ** 2))) * (c[0] + c[1] + c[2]) / 2.2);
-    const nirS = l => nirV * Math.exp(-(((l - 980) / 24) ** 2));
-    const plot = (x0, w, l0, l1, f, stops, label, tick) => {
-      ctx.fillStyle = '#10141b'; ctx.fillRect(x0, sy0, w, sh);
-      const g = ctx.createLinearGradient(x0, 0, x0 + w, 0);
-      for (const [t, col] of stops) g.addColorStop(t, col);
-      let peak = .05;
-      for (let k = 0; k <= 100; k++) peak = Math.max(peak, f(l0 + (l1 - l0) * k / 100));
-      ctx.beginPath();
-      for (let k = 0; k <= 100; k++) {
-        const l = l0 + (l1 - l0) * k / 100, x = x0 + w * k / 100, y = sy0 + sh - 6 - (sh - 22) * f(l) / Math.max(peak, .35);
-        k ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-      }
-      ctx.lineTo(x0 + w, sy0 + sh); ctx.lineTo(x0, sy0 + sh); ctx.closePath();
-      ctx.globalAlpha = .35; ctx.fillStyle = g; ctx.fill(); ctx.globalAlpha = 1;
-      ctx.strokeStyle = g; ctx.lineWidth = 2; ctx.stroke();
-      ctx.fillStyle = '#8b95a5'; ctx.font = '11px Consolas, monospace';
-      ctx.fillText(label, x0 + 6, sy0 + 13);
-      ctx.fillStyle = '#6b7383';
-      ctx.fillText(String(l0), x0 + 1, sy0 + sh + 12);
-      ctx.textAlign = 'right'; ctx.fillText(l1 + ' nm', x0 + w - 1, sy0 + sh + 12); ctx.textAlign = 'left';
-      tick?.(x0, w, l0, l1);
-    };
-    plot(rx, half, 380, 720, flu, [[0, '#4c1d95'], [.06, '#6d28d9'], [.25, '#2563eb'], [.45, '#16a34a'], [.62, '#eab308'], [.8, '#dc2626'], [1, '#7f1d1d']],
-      'VIS fluorescence · 365 nm exc.', (x0, w, l0, l1) => {
-        const x = x0 + w * (365 - l0) / (l1 - l0);
-        ctx.strokeStyle = 'rgba(167,139,250,.55)'; ctx.setLineDash([3, 3]); ctx.beginPath();
-        ctx.moveTo(Math.max(x0 + 1, x), sy0 + 18); ctx.lineTo(Math.max(x0 + 1, x), sy0 + sh); ctx.stroke(); ctx.setLineDash([]);
-      });
-    plot(rx + half + 12, half, 700, 1100, nirS, [[0, '#7f1d1d'], [.5, '#991b1b'], [.7, '#ef4444'], [1, '#3f3f46']], 'NIR reflectance · 980 nm LED');
+    text('KinoCam  ·  Live hyperspectral cube', 18, 21, '600 17px "Segoe UI", sans-serif', '#e8ebf1');
+    text(target ? 'TARGET  ·  ' + (NAMES[target.id] || target.id) : 'FLOUR', 400, 21, '500 13px Consolas, monospace', '#9aa3b2');
+    text(s.animated === false ? 'PAUSED' : `SIMULATED  ${req ? req.fps.toFixed(0) : '–'} fps`, W - 153, 21, '500 13px Consolas, monospace', '#9aa3b2');
+    // VIS image: the pixels are drawn by its own plane, newest line on top.
+    text(s.phase === 2 ? 'VIS · 4 UV · interleaved' : 'VIS · 365 nm', VIS.x, 54, title, '#c9d1dd');
+    text(`${shown} lines  ·  Δx ${um(fov / N)}  ·  Δy ${um(s.step_mm)}`, VIS.x + VIS.w, 54, mono, '#8b95a5', 'right');
+    ctx.fillStyle = '#000'; ctx.fillRect(VIS.x, VIS.y, VIS.w, VIS.h);
+    text(`NIR 980 nm  ·  ${Math.round(spacing)} mm downstream`, NIR.x, 54, title, '#c9d1dd');
+    ctx.fillStyle = '#000'; ctx.fillRect(NIR.x, NIR.y, NIR.w, NIR.h);
+    ctx.strokeStyle = '#2a3140'; ctx.lineWidth = 1;
+    for (const r of [VIS, NIR]) ctx.strokeRect(r.x - .5, r.y - .5, r.w + 1, r.h + 1);
+    // 10 mm scale under the image
+    const bar = 10 * VIS.w / fov, ys = VIS.y + VIS.h + 13;
+    ctx.fillStyle = '#8b95a5'; ctx.fillRect(VIS.x, ys - 1, bar, 2); ctx.fillRect(VIS.x, ys - 4, 1.5, 8); ctx.fillRect(VIS.x + bar - 1.5, ys - 4, 1.5, 8);
+    text('10 mm', VIS.x + bar + 8, ys, small, '#8b95a5');
+    text(`line ${fov.toFixed(1)} mm`, VIS.x + VIS.w, ys, small, '#8b95a5', 'right');
+
+    // Names and scales of the parts that are drawn by their own plates
+    text('Sensor picture of the newest line', VIS.x, SENSOR.y - 11, title, '#c9d1dd');
+    text('across the belt →   wavelength ↓ 400–650 nm', VIS.x + VIS.w, SENSOR.y - 11, mono, '#8b95a5', 'right');
+    ctx.strokeStyle = '#2a3140'; ctx.strokeRect(SENSOR.x - .5, SENSOR.y - .5, SENSOR.w + 1, SENSOR.h + 1);
+    const rx = NIR.x, rw = NIR.w, under = PLOT_V.y + PLOT_V.h;
+    text('Spectra  ·  centre pixel', rx, PLOT_V.y - 36, title, '#c9d1dd');
+    text('VIS fluorescence', PLOT_V.x, PLOT_V.y - 12, small, '#8b95a5');
+    text('NIR reflectance', PLOT_N.x, PLOT_N.y - 12, small, '#8b95a5');
+    const at365 = PLOT_V.x + PLOT_V.w * (365 - SPAN_V[0]) / (SPAN_V[1] - SPAN_V[0]);
+    text('365 excitation', at365 - 6, under + 11, small, '#a78bfa');
+    text(SPAN_V[1] + ' nm', PLOT_V.x + PLOT_V.w - 1, under + 11, small, '#6b7383', 'right');
+    text(String(SPAN_N[0]), PLOT_N.x + 1, under + 11, small, '#6b7383');
+    text(SPAN_N[1] + ' nm', PLOT_N.x + PLOT_N.w - 1, under + 11, small, '#6b7383', 'right');
+
     // Data rates
     if (req) {
-      let y = sy0 + sh + 36;
-      ctx.fillStyle = '#c9d1dd'; ctx.font = '600 13px "Segoe UI", sans-serif'; ctx.fillText('Acquisition', rx, y); y += 20;
-      const rows = [
+      let y = under + 40;
+      text('Acquisition', rx, y, title, '#c9d1dd'); y += 21;
+      for (const [k, v, f] of [
         ['Camera links', `${req.total.toFixed(0)} MB/s`, req.total / 760],
         ['Cube engine (GPU)', `${req.gflops.toFixed(1)} GFLOP/s`, req.gflops / 2400],
         ['Cube out → client', `${req.cube.toFixed(0)} MB/s`, req.cube / 290],
-      ];
-      ctx.font = '12px Consolas, monospace';
-      for (const [k, v, f] of rows) {
-        ctx.fillStyle = '#8b95a5'; ctx.fillText(k, rx, y);
-        ctx.fillStyle = '#e8ebf1'; ctx.textAlign = 'right'; ctx.fillText(v, rx + rw, y); ctx.textAlign = 'left';
-        ctx.fillStyle = '#1b2230'; ctx.fillRect(rx, y + 8, rw, 5);
-        ctx.fillStyle = f > .85 ? '#ef4444' : f > .6 ? '#f59e0b' : '#34d399'; ctx.fillRect(rx, y + 8, rw * Math.min(1, f), 5);
-        y += 26;
+      ]) {
+        text(k, rx, y, mono, '#8b95a5'); text(v, rx + rw, y, mono, '#e8ebf1', 'right');
+        ctx.fillStyle = '#1b2230'; ctx.fillRect(rx, y + 9, rw, 5);
+        ctx.fillStyle = f > .85 ? '#ef4444' : f > .6 ? '#f59e0b' : '#34d399'; ctx.fillRect(rx, y + 9, Math.max(3, rw * Math.min(1, f)), 5);
+        y += 28;
       }
+      // Settings of this run
+      y += 6;
+      const facts = [['Belt', (s.speed_mm_s / 10).toFixed(2) + ' cm/s'], ['Exposure', +s.exp_ms.toPrecision(4) + ' ms'], ['Line pitch', um(s.step_mm)], ['Coverage', Math.min(100, s.belt_coverage_pct).toFixed(0) + ' %']], cw = (rw - 24) / 4;
+      facts.forEach(([k, v], i) => {
+        const x = rx + i * (cw + 8);
+        ctx.fillStyle = '#121620'; ctx.fillRect(x, y, cw, 42);
+        text(k, x + 8, y + 13, '11px "Segoe UI", sans-serif', '#8b95a5'); text(v, x + 8, y + 29, '600 12px Consolas, monospace', '#e8ebf1');
+      });
     }
     // Footer: frame counter and cube band strip
-    ctx.fillStyle = '#121620'; ctx.fillRect(0, H - 36, W, 36);
-    for (let k = 0; k < 24; k++) { ctx.fillStyle = `hsl(${270 - k * 11}, 75%, ${45 + (k % 3) * 6}%)`; ctx.fillRect(18 + k * 9, H - 26, 7, 16); }
-    ctx.fillStyle = '#9aa3b2'; ctx.font = '12px Consolas, monospace';
-    ctx.fillText(`VIS + NIR · line ${s.frame_index.toLocaleString('en-US')} · belt ${(s.speed_mm_s / 10).toFixed(2)} cm/s`, 250, H - 18);
+    ctx.fillStyle = '#121620'; ctx.fillRect(0, H - 30, W, 30);
+    for (let k = 0; k < 24; k++) { ctx.fillStyle = `hsl(${270 - k * 11}, 75%, ${45 + (k % 3) * 6}%)`; ctx.fillRect(18 + k * 9, H - 22, 7, 14); }
+    ctx.textAlign = 'left';
     texture.needsUpdate = true;
     view?.invalidate?.();
   }
 
   return {
     texture, attach, onFrame,
+    /** The settings or the target changed. */
     reset() {
       const s = getMetrics();
-      lines = []; nirLines = []; lastDraw = 0;
-      if (view && mesh && s) { prefill(s); draw(s); }
+      // the texts follow with the next frames, so a dragged slider stays smooth
+      if (view && mesh && s) { refill(s); view.invalidate?.(); }
       else lastFrame = (s?.frame_index ?? 0) - 1;
     },
-    redraw() { draw(getMetrics()); },
+    redraw() { paint(getMetrics()); },
   };
 }

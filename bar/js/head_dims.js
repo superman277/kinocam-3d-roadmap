@@ -110,8 +110,8 @@ export function headDimensions(scene,design){
     canvas.hidden=!dims.length||scene.inspecting();
     if(canvas.hidden||!host.clientWidth)return;
     if(canvas.parentElement!==host){host.append(canvas);prev=''}
-    const width=host.clientWidth,height=host.clientHeight;
-    const key=[width,height,...camera.matrixWorld.elements,...camera.projectionMatrix.elements].join(',');
+    const width=host.clientWidth,height=host.clientHeight,left=host._inset||0;   // left: covered by the side panel
+    const key=[width,height,left,...camera.matrixWorld.elements,...camera.projectionMatrix.elements].join(',');
     if(key===prev)return;
     prev=key;
     const scale=Math.min(2,devicePixelRatio);
@@ -129,7 +129,7 @@ export function headDimensions(scene,design){
     function chip(x,y,text,fg,out,small=false) {
       ctx.font=small?'600 11px "Inter","Segoe UI",sans-serif':'600 12px "Inter","Segoe UI",sans-serif';
       const w=ctx.measureText(text).width+(small?13:20),h=small?19:24;
-      x=clamp(x,w/2+3,width-w/2-3);
+      x=clamp(x,left+w/2+3,width-w/2-3);
       y=clamp(y,h/2+3,height-h/2-3);
       ctx.beginPath(); ctx.roundRect(x-w/2,y-h/2,w,h,4);
       ctx.fillStyle='rgba(16,16,19,.92)'; ctx.fill();
@@ -171,7 +171,7 @@ export function headDimensions(scene,design){
         px=qa[0]+(qb[0]-qa[0])*t; py=qa[1]+(qb[1]-qa[1])*t;
         if(!hit(px,py)){found=true;break;}
       }
-      const onScreen=(x,y)=>x>=cw/2 && x<=width-cw/2 && y>=chh/2 && y<=height-chh/2;
+      const onScreen=(x,y)=>x>=left+cw/2 && x<=width-cw/2 && y>=chh/2 && y<=height-chh/2;
       if(!found){
         // Step aside: up and down first, then sideways, nearest spot first.
         const mx=(qa[0]+qb[0])/2, my=(qa[1]+qb[1])/2, spots=[];

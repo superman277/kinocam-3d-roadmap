@@ -28,6 +28,7 @@
   --topbar-h:    46px;
   --rail-w:      52px;
   --drawer-w:    clamp(240px, 24vw, 292px);
+  --ease:        cubic-bezier(.3, .75, .25, 1);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -257,6 +258,7 @@ button { cursor: pointer; }
 }
 .tb-icon { width: 13px; height: 13px; }
 .tb-caret { width: 11px; height: 11px; opacity: 0.7; }
+.tb-short { display: none; }
 
 .tb-menu { position: relative; }
 .tb-menu__pop {
@@ -414,14 +416,14 @@ button { cursor: pointer; }
 /* ==========================================================================
    WINDOW 1 — LEICA ICON RAIL + SINGLE SLIDE-OUT DRAWER + CINEMA 3D STAGE
    ========================================================================== */
+/* The stage always has the full width beside the rail. The panel slides over it and the 3D picture glides aside
+   (drawer_follow.js), so the picture is never rebuilt while something moves. --inset: width that the panel covers. */
 .studio-layout {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: var(--rail-w) var(--drawer-w) 1fr;
-}
-.studio-layout.is-collapsed {
-  grid-template-columns: var(--rail-w) 0px 1fr;
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
 }
 
 /* 52 px Icon Rail */
@@ -480,25 +482,32 @@ button { cursor: pointer; }
 }
 .rail-btn--accent { color: var(--ink-2); }
 .rail-btn--accent:hover { color: var(--accent); }
-.studio-layout.is-collapsed #btn-rail-collapse svg {
-  transform: rotate(180deg);
-}
+.leica-rail__bottom [id$="rail-collapse"] svg { transition: transform .26s var(--ease); }
+.studio-layout.is-collapsed .leica-rail__bottom [id$="rail-collapse"] svg { transform: rotate(180deg); }
 
 /* Single Slide-Out Drawer */
 .leica-drawer {
+  position: absolute;
+  z-index: 19;
+  top: 0;
+  bottom: 0;
+  left: var(--rail-w);
+  width: var(--drawer-w);
   display: flex;
   flex-direction: column;
-  min-width: 0;
   min-height: 0;
   overflow: hidden;
   background: var(--bg-console);
   border-right: 1px solid var(--border);
+  transition: transform .3s var(--ease), visibility 0s;
 }
 .studio-layout.is-collapsed .leica-drawer {
-  border-right: 0;
-  opacity: 0;
-  pointer-events: none;
+  transform: translateX(-101%);
+  visibility: hidden;
+  transition: transform .26s var(--ease), visibility 0s .26s;
 }
+.drawer-pane.is-active { animation: pane-in .24s var(--ease); }
+@keyframes pane-in { from { opacity: 0; transform: translateY(7px); } }
 
 .drawer-head {
   height: 40px;
@@ -558,16 +567,21 @@ button { cursor: pointer; }
   user-select: none;
 }
 .fold__head::-webkit-details-marker { display: none; }
-.fold__head > span:first-child::before {
-  content: "▸";
+.fold__head > span:first-child::before, .dims-group > summary::after {
+  content: "";
   display: inline-block;
-  width: 14px;
-  color: var(--ink-3);
-  transition: transform 0.14s ease;
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border: solid var(--ink-3);
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(-45deg);
+  transition: transform .2s var(--ease), border-color .2s;
 }
+.fold__head > span:first-child::before { margin: 0 9px 1px 1px; vertical-align: middle; }
 .fold[open] > .fold__head > span:first-child::before {
-  transform: rotate(90deg);
-  color: var(--accent);
+  transform: translateY(-2px) rotate(45deg);
+  border-color: var(--accent);
 }
 .fold__head:hover { background: rgba(255, 255, 255, 0.02); }
 .fold__body {
@@ -1009,6 +1023,7 @@ button { cursor: pointer; }
   min-height: 0;
   background: var(--bg-canvas);
   overflow: hidden;
+  isolation: isolate;                     /* its windows stay below the side panel */
 }
 .three-host {
   position: absolute;
@@ -1029,18 +1044,17 @@ button { cursor: pointer; }
   gap: 7px;
   height: 28px;
   padding: 0 11px;
-  background: rgba(20, 20, 24, 0.86);
+  background: rgba(20, 20, 24, 0.92);
   border: 1px solid var(--border-hi);
   border-radius: 4px;
   font-size: 11.5px;
   font-weight: 500;
   color: var(--ink);
-  backdrop-filter: blur(8px);
 }
 .float-pill:hover { border-color: var(--accent); }
 .float-pill.is-active {
   border-color: var(--accent);
-  background: rgba(224, 70, 34, 0.18);
+  background: #38201b;
   color: var(--ink);
 }
 .float-pill__dot {
@@ -1052,14 +1066,14 @@ button { cursor: pointer; }
 
 .stage-telemetry {
   position: absolute;
-  left: 14px;
+  left: calc(var(--inset, 0px) + 14px);
   bottom: 12px;
   z-index: 15;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 4px 9px;
-  background: rgba(16, 16, 20, 0.78);
+  background: rgba(16, 16, 20, 0.88);
   border: 1px solid var(--border);
   border-radius: 4px;
   font-family: var(--font-mono);
@@ -1070,7 +1084,7 @@ button { cursor: pointer; }
 #viewport-hud-status.is-warn { color: var(--bad); }
 
 /* Fallback 2D canvas */
-.viewport-fallback { position: absolute; inset: 0; z-index: 10; }
+.viewport-fallback { position: absolute; inset: 0 0 0 var(--inset, 0px); z-index: 10; }
 .fallback-canvas { width: 100%; height: 100%; display: block; }
 .fallback-banner {
   position: absolute;
@@ -1090,7 +1104,7 @@ button { cursor: pointer; }
 /* Split-Compare Overlay */
 .rt-overlay {
   position: absolute;
-  inset: 0;
+  inset: 0 0 0 var(--inset, 0px);
   z-index: 30;
   pointer-events: auto;
 }
@@ -1413,6 +1427,8 @@ button { cursor: pointer; }
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-hi) transparent;
   background: var(--bg-console);
   border: 1px solid var(--border);
   border-radius: 5px;
@@ -1465,7 +1481,7 @@ button { cursor: pointer; }
   border:1px solid var(--border-hi); background:#111216; color:#d5cfff; border-radius:4px;
 }
 .ray-key {
-  position:absolute; bottom:14px; left:14px; display:flex; gap:16px;
+  position:absolute; bottom:14px; left:calc(var(--inset, 0px) + 14px); display:flex; gap:16px;
   padding:7px 12px; color:#e7edf7; pointer-events:none; font-size:11.5px;
   background:rgba(13,17,26,.88); border:1px solid #ffffff25; border-radius:6px;
 }
@@ -1476,8 +1492,8 @@ button { cursor: pointer; }
   background:linear-gradient(90deg, var(--density-ramp));
   box-shadow:inset 0 0 0 1px #ffffff20;
 }
-.stage-telemetry { font-size:12px; color:#e1e4ee; }
-[data-mode="advanced"] .stage-telemetry { left:88px; }
+.stage-telemetry { font-size:12px; color:#e1e4ee; white-space:nowrap; transition:opacity .2s; }
+[data-mode="advanced"] .stage-telemetry { left:calc(var(--inset, 0px) + 88px); }
 .stage-top-right { display:flex; gap:8px; }
 .lab-inspector,.lab-stage-col { min-width:0; }
 .lab-kpi__val { font-size:14px; }
@@ -1498,7 +1514,6 @@ button { cursor: pointer; }
 /* ==========================================================================
    LIGHTING LAB · RAIL DRAWER CONTENT, FIXED MAP WINDOW, HEAT PROPAGATION
    ========================================================================== */
-.lab-layout.is-collapsed #btn-lab-rail-collapse svg { transform: rotate(180deg); }
 .lab-band-row {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 10px 14px; border-bottom: 1px solid var(--border);
@@ -1548,7 +1563,6 @@ button { cursor: pointer; }
   background: rgba(16, 16, 20, .94);
   border: 1px solid var(--border-hi); border-radius: 6px;
   box-shadow: 0 10px 32px rgba(0, 0, 0, .48);
-  backdrop-filter: blur(8px);
 }
 .lab-filter-window {
   top: 50px; bottom: auto; right: 12px;
@@ -1634,7 +1648,7 @@ button { cursor: pointer; }
 .heat-chart { width: 100%; height: 132px; display: block; border: 1px solid var(--border); border-radius: 3px; background: #0c0c0f; }
 .heat-note { font-size: 10.5px; line-height: 1.45; color: var(--ink-3); }
 .heat-note.is-bad { color: #ff8a80; }
-.lab-viewport-stage .ray-key { bottom: 12px; left: 12px; }
+.lab-viewport-stage .ray-key { bottom: 12px; left: calc(var(--inset, 0px) + 12px); }
 [data-heat="on"] .ray-key { display: none; }
 .heat-scale-row { padding: 10px 14px; border-bottom: 1px solid var(--border); }
 
@@ -1702,8 +1716,9 @@ button { cursor: pointer; }
 .dims-group { border: 1px solid var(--border); border-radius: 4px; background: var(--bg-canvas); }
 .dims-group > summary { display: flex; align-items: center; gap: 8px; padding: 7px 9px; font-size: 12px; font-weight: 600; color: var(--ink); cursor: pointer; list-style: none; }
 .dims-group > summary::-webkit-details-marker { display: none; }
-.dims-group > summary::after { content: '▸'; color: var(--ink-3); font-size: 10px; margin-left: 4px; transition: transform .15s ease; }
-.dims-group[open] > summary::after { transform: rotate(90deg); }
+.dims-group > summary::after { margin: 0 3px 0 5px; }
+.dims-group[open] > summary::after { transform: translateY(-2px) rotate(45deg); }
+.dims-group > summary > span:not([class]) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dims-group > summary input[type="checkbox"],
 .chip-chk input[type="checkbox"],
 .motion-option input[type="checkbox"],
@@ -1749,7 +1764,7 @@ button { cursor: pointer; }
 /* ---------------- PC spec card ---------------- */
 .pc-spec { position: absolute; z-index: 30; width: 318px; pointer-events: none; opacity: 0; transform: translateY(6px) scale(.98);
   transition: opacity .18s ease, transform .18s ease; background: rgba(14, 15, 19, .95); border: 1px solid var(--border-hi);
-  border-radius: 6px; box-shadow: 0 12px 36px rgba(0, 0, 0, .5); padding: 10px 12px; font-size: 11px; color: var(--ink-2); backdrop-filter: blur(8px); }
+  border-radius: 6px; box-shadow: 0 12px 36px rgba(0, 0, 0, .5); padding: 10px 12px; font-size: 11px; color: var(--ink-2); }
 .pc-spec.is-on { opacity: 1; transform: none; }
 .pc-spec h4 { margin: 0 0 2px; font-size: 12px; color: var(--ink); letter-spacing: .02em; }
 .pc-spec .pc-sub { margin: 0 0 7px; font-size: 10.5px; color: var(--ink-3); }
@@ -1782,7 +1797,7 @@ button { cursor: pointer; }
 .pcp-head p { margin: 3px 0 0; font-size: 11.5px; color: var(--ink-3); }
 .pcp-live { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; background: rgba(52, 211, 153, .1);
   color: var(--ok); font: 600 11px var(--font-mono); white-space: nowrap; }
-.pcp-live i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 0 rgba(52, 211, 153, .6); animation: pcp-pulse 1.6s infinite; }
+.pcp-live i { width: 7px; height: 7px; margin-right: 3px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 0 rgba(52, 211, 153, .6); animation: pcp-pulse 1.6s infinite; }
 @keyframes pcp-pulse { 70% { box-shadow: 0 0 0 7px rgba(52, 211, 153, 0); } 100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); } }
 .pcp-sec { margin: 8px 0 2px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3); }
 .pcp-meters { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
@@ -1846,11 +1861,8 @@ button { cursor: pointer; }
    the stage instead of taking its width. */
 @media (max-width: 900px) {
   .wordmark__title, .win-tab__count, #backend-status-badge { display: none; }
-  .studio-layout, .studio-layout.is-collapsed { grid-template-columns: var(--rail-w) 0 1fr; position: relative; }
-  /* The floating drawer takes no grid cell: keep the stage in the last column. */
-  .studio-layout > .viewport-stage, .studio-layout > .lab-stage-col { grid-column: 3; grid-row: 1; min-width: 0; }
-  .leica-drawer { position: absolute; z-index: 30; top: 0; bottom: 0; left: var(--rail-w);
-    width: min(var(--drawer-w), calc(100vw - var(--rail-w) - 36px)); box-shadow: 12px 0 30px rgba(0, 0, 0, .5); }
+  .leica-drawer { width: min(var(--drawer-w), calc(100vw - var(--rail-w) - 36px)); box-shadow: 12px 0 30px rgba(0, 0, 0, .5); }
+  .studio-layout.is-collapsed .leica-drawer { box-shadow: none; }
   .lab-map-window:not(.is-resized) { width: min(300px, calc(100vw - var(--rail-w) - 24px)); }
   .tb-menu__pop { position: fixed; top: calc(var(--topbar-h) + 4px); right: 8px; left: auto; max-width: calc(100vw - 16px); }
 }
@@ -1864,7 +1876,9 @@ button { cursor: pointer; }
   .topbar__center, .topbar__right { height: 36px; align-items: flex-start; }
   .topbar__right { margin-left: auto; min-width: 0; }
   .topbar__right > .adv-toggle { height: 28px; }
-  .stage-top-right { left: 8px; right: 8px; top: 8px; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .studio-layout:not(.is-collapsed) .stage-telemetry { opacity: 0; }            /* no room beside the open panel */
+  #viewport-hud-status { display: none; }
+  .stage-top-right { left: calc(var(--inset, 0px) + 8px); right: 8px; top: 8px; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
   .float-pill { height: 30px; padding: 0 10px; }
   /* scope: one card per item instead of a six-column table */
   .scope-shell { padding: 12px 10px; }
@@ -1889,6 +1903,12 @@ button { cursor: pointer; }
 @media (max-width: 520px) {
   :root { --rail-w: 44px; }
   .stage-telemetry { font-size: 10px; }
+  /* all buttons of the second line fit, also with the Computer menu of the Advanced mode */
+  .topbar__right { gap: 4px; }
+  .tb-btn .tb-caret { display: none; }
+  .tb-btn .tb-long { display: none; }
+  .tb-btn .tb-short { display: inline; }
+  [data-mode="advanced"] .adv-toggle__label { display: none; }
 }
 @media (max-width: 420px) {
   .topbar__right { gap: 4px; }
@@ -1906,7 +1926,7 @@ button { cursor: pointer; }
 .scan-info { color:#b3edec; font-variant-numeric:tabular-nums; }
 #scan-preview {
   position:absolute; bottom:40px; right:14px; z-index:18; width:min(368px,calc(100% - 28px));
-  max-height:calc(100% - 62px); display:flex; flex-direction:column; overflow:hidden;
+  max-height:calc(100% - 88px); display:flex; flex-direction:column; overflow:hidden;   /* the buttons above stay free */
   background:#14161af7; border:1px solid #444850;
   color:#e7eaef; border-radius:8px; box-shadow:0 12px 32px #0006;
   font-size:12px; font-variant-numeric:tabular-nums;
@@ -1919,9 +1939,12 @@ button { cursor: pointer; }
   padding:9px 10px 8px 12px; border-bottom:1px solid var(--border);
 }
 #scan-preview .scan-body {
-  flex:1 1 auto; min-height:0; overflow-y:auto; padding:10px 12px 12px;
+  flex:1 1 auto; min-height:0; overflow:hidden; padding:10px 12px 12px;
   scrollbar-width:thin; scrollbar-color:var(--border-hi) transparent;
 }
+/* Only where the content can be higher than the stage. The place of the scroll bar is kept free, or it would
+   shrink the picture, which makes itself unnecessary, and the window would jump. */
+@media (max-height: 816px) { #scan-preview:not(.is-resized) .scan-body { overflow-y:auto; scrollbar-gutter:stable; } }
 .scan-controls { display:flex; align-items:center; gap:9px; margin-bottom:9px; }
 #scan-preview header span { color:#8ddfdc; font-size:10px; letter-spacing:.05em; text-transform:uppercase; }
 #scan-fold { margin-left: auto; }
@@ -2023,3 +2046,99 @@ button { cursor: pointer; }
 .map-irr .axis-row { gap: 6px; }
 .map-irr .axis-row span { white-space: nowrap; }
 .map-irr .axis-row span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* ==========================================================================
+   MOVEMENT · one easing, short times, nothing that delays a click
+   ========================================================================== */
+/* The marker of the chosen tab, tool or option glides (ink.js) */
+.has-ink { position: relative; }
+.has-ink > :not(.ink) { position: relative; z-index: 1; }
+.ink {
+  position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; opacity: 0; border-radius: 3px;
+  transition: transform .28s var(--ease), width .28s var(--ease), height .28s var(--ease), opacity .16s;
+}
+.seg > .ink, .phase-seg > .ink { background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--border-hi); }
+.seg.has-ink > .seg__btn.is-active, .phase-seg.has-ink > .phase-seg__btn.is-active { background: none; box-shadow: none; }
+[data-phase="2"] .phase-seg > .ink { box-shadow: inset 0 0 0 1px rgba(245, 158, 11, .55); }
+.win-nav > .ink { background: linear-gradient(var(--accent), var(--accent)) center bottom / calc(100% - 20px) 2px no-repeat; }
+.win-nav.has-ink > .win-tab.is-active::after { display: none; }
+.leica-rail__top > .ink { background: var(--bg-surface); border-radius: 4px; }
+.leica-rail__top > .ink::before { content: ""; position: absolute; left: -4px; top: 8px; bottom: 8px; width: 2px; background: var(--accent); }
+.leica-rail__top.has-ink > .rail-btn.is-active { background: none; }
+.leica-rail__top.has-ink > .rail-btn.is-active::before { display: none; }
+
+.seg__btn, .chip, .phase-row, .target-card, .speed-stops button, .motion-views button, .float-pill, .tb-menu__item, .icon-btn, .dims-group, .study-bar-row {
+  transition: background-color .16s, border-color .16s, color .16s, box-shadow .16s;
+}
+.tb-btn:active, .btn-outline:active, .btn-primary:active, .chip:active, .float-pill:active, .speed-stops button:active, .target-card:active { transform: translateY(1px); }
+.slider::-webkit-slider-thumb { transition: background .16s, box-shadow .16s, transform .16s; }
+.slider:active::-webkit-slider-thumb { transform: scale(1.18); }
+
+/* Menus, sections, windows, tabs */
+.tb-menu[open] > .tb-menu__pop { animation: menu-in .17s var(--ease); }
+@keyframes menu-in { from { opacity: 0; transform: translateY(-6px); } }
+.tb-menu[open] > summary .tb-caret { transform: rotate(180deg); }
+.tb-caret { transition: transform .2s var(--ease); }
+.win-panel.is-active, #head-panel:not([hidden]) { animation: panel-in .26s ease-out; }
+@keyframes panel-in { from { opacity: 0; } }
+.fw-window { transition: opacity .2s, transform .2s var(--ease), border-color .16s, box-shadow .16s, display .2s allow-discrete; }
+.fw-window[hidden] { opacity: 0; transform: translateY(10px); pointer-events: none; }
+@starting-style { .fw-window:not([hidden]) { opacity: 0; transform: translateY(10px); } }
+#matrix-tbody tr { animation: panel-in .24s ease-out; }
+@supports (interpolate-size: allow-keywords) {
+  :root { interpolate-size: allow-keywords; }
+  .fold::details-content, .dims-group::details-content {
+    block-size: 0; overflow: clip; opacity: 0;
+    transition: block-size .26s var(--ease), opacity .2s, content-visibility .26s allow-discrete;
+  }
+  .fold[open]::details-content, .dims-group[open]::details-content { block-size: auto; opacity: 1; }
+}
+
+/* Pause button: two bars while the belt runs, a triangle while it stands */
+#btn-pause .tb-icon path { transition: opacity .16s; }
+#btn-pause .is-play, #btn-pause[aria-pressed="true"] .is-bars { opacity: 0; }
+#btn-pause[aria-pressed="true"] .is-play { opacity: 1; }
+#btn-pause-label { min-width: 34px; text-align: left; }
+.tb-menu__item kbd { margin-left: 18px; font: 500 10px var(--font-mono); color: var(--ink-3); opacity: .75; }
+.tb-menu__item.is-active kbd { margin-left: auto; margin-right: 9px; }
+@media (pointer: coarse) { .tb-menu__item kbd { display: none; } }
+
+/* While the machine loads: a scan line runs over a piece of belt */
+.stage-loader {
+  position: absolute; inset: 0; z-index: 28; display: grid; place-items: center;
+  background: radial-gradient(circle at calc(50% + var(--inset, 0px) / 2) 46%, #1a2130, #0e0e11 62%);
+  transition: opacity .6s ease;
+}
+.stage-loader.is-done { opacity: 0; pointer-events: none; }
+.stage-loader__box { width: 216px; display: flex; flex-direction: column; gap: 11px; transform: translateX(calc(var(--inset, 0px) / 2)); font-size: 12px; color: var(--ink-2); text-align: center; }
+.stage-loader__belt { position: relative; height: 40px; border-radius: 4px; overflow: hidden; background: repeating-linear-gradient(90deg, #d9cdb4 0 3px, #d3c6ab 3px 7px, #dcd1b9 7px 12px); }
+.stage-loader__belt::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 30%, rgba(5, 203, 232, .55) 96%, #a48bff 98.5%, #fff); animation: loader-scan 1.7s cubic-bezier(.45, .1, .55, .9) infinite; }
+@keyframes loader-scan { from { transform: translateX(-101%); } to { transform: translateX(101%); } }
+.stage-loader .prog-bar__fill { transition: width .35s var(--ease); }
+
+
+/* Export in the Report menu: a bar runs while it works */
+.tb-menu__item:disabled { opacity: .5; cursor: default; }
+#report-status:empty { display: none; }
+#report-status.is-busy { position: relative; padding-bottom: 7px; color: var(--ink-2); }
+#report-status.is-busy::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 1px; background: linear-gradient(90deg, transparent, var(--accent), transparent) 0 0 / 45% 100% no-repeat var(--border); animation: busy-run 1.1s ease-in-out infinite alternate; }
+@keyframes busy-run { from { background-position: 0 0; } to { background-position: 100% 0; } }
+
+/* Drawing of the scan in the Data panel (scan_figure.js) */
+.scan-figure { padding: 4px 0 2px; }
+.scan-figure svg { display: block; width: 100%; height: auto; }
+.scan-figure rect { transition: x .35s var(--ease), width .35s var(--ease); }
+.fig-belt { fill: #d6c9ad; }
+.fig-line { fill: #22d3ee; stroke: #8f78ff; stroke-width: 1; }
+.fig-miss { fill: rgba(239, 68, 68, .62); }
+.fig-gap { fill: rgba(239, 68, 68, .5); }
+.fig-strip { fill: #45b9ca; }
+.fig-text { fill: var(--ink-3); font: 500 10.5px var(--font-mono); }
+.fig-text--line { fill: #67e8f9; }
+.fig-text--gap { fill: #ff8a80; }
+.fig-run { animation: fig-run 1.5s linear infinite; }
+@keyframes fig-run { from { transform: translateX(0); } to { transform: translateX(26.4px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; transition-delay: 0s !important; }
+}

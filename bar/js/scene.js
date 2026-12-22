@@ -16,6 +16,7 @@ import {turbo, inferno} from './colormaps.js';
 import {densityMesh} from './density.js';
 import {voxelSurface} from './voxel_surface.js';
 import {createBeltDetail} from '../../js/shaders.js';
+import {smoothWheel} from '../../js/flight.js';
 
 /** Bar frame (x, u, w) to three for bar A; mirror z for bar B; mirror x for the other half of a half model. */
 export function barMatrix(d, bar = 'A', mirrorX = false) {
@@ -127,6 +128,8 @@ export function createScene(host) {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.12;
+  controls.minDistance = 24; controls.maxDistance = 2600;
+  const wheel = smoothWheel(renderer.domElement, camera, controls, () => { manual = true; fly = null; if (controls.autoRotate) setTurn(false); });
 
   // Leica studio 3-point lighting matching Instrument tab
   scene.add(new THREE.HemisphereLight(0xe4e9f5, 0x3b404c, 1.25));
@@ -1246,8 +1249,9 @@ export function createScene(host) {
     if (!h?.clientWidth || !h?.clientHeight) return;
     const w = h.clientWidth, ht = h.clientHeight;
     if (isHead(design)) { fitView(w, ht, reset); return; }
-    if(splitView){inspector.fit(camera,controls,w,ht,reset);return}
-    const space = w > 742 ? Math.min(rightDockPx, w * 0.42) : 0;
+    const wide = w - leftGoal;                               // what the panel at the left leaves free
+    if(splitView){inspector.fit(camera,controls,wide,ht,reset);return}
+    const space = wide > 742 ? Math.min(rightDockPx, wide * 0.42) : 0;
     const isDuct = design?.sink === 'duct';
     const radius = lastPreset === 'overview'
       ? (isDuct ? 264 : 222)
@@ -1256,7 +1260,7 @@ export function createScene(host) {
         : (isDuct ? 176 : (design?.hs.finH > 40 ? 162 : 146));
     const dist = Math.max(
       new THREE.Vector3(...view[lastPreset].pos).distanceTo(controls.target),
-      radius / (2 * Math.tan(camera.fov * Math.PI / 360) * Math.max(0.45, (w - space) / ht))
+      radius / (2 * Math.tan(camera.fov * Math.PI / 360) * Math.max(0.45, (wide - space) / ht))
     );
     camera.position.sub(controls.target).setLength(dist).add(controls.target);
   }
@@ -1275,7 +1279,7 @@ export function createScene(host) {
     const dir = reset ? new THREE.Vector3(...v.dir).normalize() : camera.position.clone().sub(controls.target).normalize();
     box.getCenter(controls.target);
     camera.position.copy(controls.target).add(dir); camera.lookAt(controls.target);
-    const inv = camera.quaternion.clone().invert(), tan = Math.tan(camera.fov * Math.PI / 360), free = Math.max(.35, (w - dockSpace(w)) / w), p = new THREE.Vector3();
+    const inv = camera.quaternion.clone().invert(), tan = Math.tan(camera.fov * Math.PI / 360), free = Math.max(.24, (w - leftGoal - dockSpace(w - leftGoal)) / w), p = new THREE.Vector3();
     let dist = 0;
     for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
       p.set(x, y, z).sub(controls.target).applyQuaternion(inv);
@@ -1283,19 +1287,45 @@ export function createScene(host) {
     }
     camera.position.copy(controls.target).addScaledVector(dir, dist);
   }
+  // The middle of the picture sits between the panel at the left and the open window at the right. Both glide.
+  let leftInset = 0, leftGoal = 0, dockNow = 0, stageW = 800, stageH = 600;
+  const dockGoal = () => { const wide = stageW - leftGoal; return !(rightDockPx > 0) || wide <= (isHead(design) ? 560 : 742) ? 0 : isHead(design) ? dockSpace(wide) / 2 : Math.min(wide * .13, rightDockPx * .36); };
+  function applyOffset() {
+    const shift = dockNow - leftInset / 2;
+    if (Math.abs(shift) > .3) camera.setViewOffset(stageW, stageH, shift, 0, stageW, stageH);
+    else { camera.clearViewOffset(); camera.aspect = stageW / stageH; }
+    camera.updateProjectionMatrix();
+    renderer.setScissor(Math.floor(leftInset), 0, stageW, stageH);      // nothing is drawn under the panel
+    renderer.setScissorTest(leftInset > .5);
+    dirty = true;
+  }
+  /** Width in px that the panel covers: now, and when it has stopped moving. */
+  function setLeftInset(now, goal = now, still = false) {
+    const turned = Math.abs(goal - leftGoal) > .5;
+    if (!turned && Math.abs(now - leftInset) < .05) return;
+    leftInset = now; leftGoal = goal;
+    if (still) dockNow = dockGoal();
+    applyOffset();
+    if (turned && !manual) reFit(still);
+  }
+  function reFit(still = false) {
+    const from = {pos: camera.position.clone(), tgt: controls.target.clone()};
+    fitHead();
+    if (!still) glide(from);
+  }
+  let lastSize = '';
   function resize() {
     dirty = true;
     const h = renderer.domElement.parentElement;
     if (!h) return;
-    const w = h.clientWidth || 800, ht = h.clientHeight || 600;
+    const w = h.clientWidth || 800, ht = h.clientHeight || 600, size = [w, ht, renderer.getPixelRatio(), h.id].join();
+    if (size === lastSize) { applyOffset(); return; }        // nothing to rebuild
+    lastSize = size;
     renderer.setSize(w, ht, false);
+    stageW = w; stageH = ht;
     camera.aspect = w / ht;
-    camera.clearViewOffset();
-    if (rightDockPx > 0 && w > (isHead(design) ? 560 : 742)) {
-      const shift = isHead(design) ? dockSpace(w) / 2 : Math.min(w * 0.13, rightDockPx * 0.36);
-      camera.setViewOffset(w, ht, shift, 0, w, ht);
-    }
-    camera.updateProjectionMatrix();
+    dockNow = dockGoal();
+    applyOffset();
     if(splitView&&!manual)fitHead();
     if (h.clientWidth && h.clientHeight && !document.hidden) {
       renderer.render(scene, camera);
@@ -1306,12 +1336,12 @@ export function createScene(host) {
     const next = Math.max(0, Number(px) || 0);
     if (Math.abs(next - rightDockPx) < 4) return;
     rightDockPx = next;
-    resize();
-    if (!manual) fitHead();
+    dirty = true;
+    if (!manual) reFit(!shownOnce);
   }
 
   preset('closeup');
-  const observer = new ResizeObserver(() => { resize(); if (!manual) fitHead(); });
+  const observer = new ResizeObserver(() => { const was = lastSize; resize(); if (lastSize !== was && !manual) { fly = null; fitHead(); } });
   controls.addEventListener('start', () => { manual = true; fly = null; if (controls.autoRotate) setTurn(false); });
   let turnListener = null;
   function setTurn(on) { controls.autoRotate = on; controls.autoRotateSpeed = 1.4; if (on) manual = true; dirty = true; turnListener?.(on); }
@@ -1372,6 +1402,10 @@ export function createScene(host) {
       const dt = Math.min(.1, (now - (lastFrameMs || now)) / 1000);
       lastFrameMs = now;
       if (fly) flyStep(dt);
+      wheel.step(dt);
+      if (wheel.busy) dirty = true;
+      const dock = dockGoal();
+      if (dock !== dockNow) { dockNow = calm.matches || Math.abs(dock - dockNow) < .4 ? dock : dockNow + (dock - dockNow) * (1 - Math.exp(-8 * dt)); applyOffset(); }
       if (head.root.visible && head.update(dt)) { dirty = true; if (head.anim.explode.v !== wasAt.explode || head.anim.drawer.v !== wasAt.drawer) { wasAt = {explode: head.anim.explode.v, drawer: head.anim.drawer.v}; renderer.shadowMap.needsUpdate = true; if (!headOpen() || wasAt.explode < .001) refreshCut(); } }
       if (rays.visible && flowOn.value && !calm.matches) { flow.value += dt; dirty = true; }
       if (gain.value < 1 && (rays.visible || irr.visible)) { gain.value = Math.min(1, gain.value + dt / .7); irrGain.value = gain.value; head.setGlow(gain.value); dirty = true; }
@@ -1428,7 +1462,7 @@ export function createScene(host) {
       head.setHeat(mode === 'thermal' && (!splitView || heatOn));
       recolorHead();
     },
-    setRays, setIrradiance, setHeatModel, colorHeat, setCut, setMode, setKeepout, preset, attach, resize, setRightDockWidth,
+    setRays, setIrradiance, setHeatModel, colorHeat, setCut, setMode, setKeepout, preset, attach, resize, setRightDockWidth, setLeftInset,
     // SolidWorks-style Section View API
     setSectionActive,
     setSectionPanelOpen,

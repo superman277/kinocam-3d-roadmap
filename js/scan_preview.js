@@ -30,7 +30,27 @@ export function createScanPreview(library, getMetrics) {
   const panel=byId('scan-preview'), toggle=byId('scan-toggle'), choice=byId('scan-target');
   const canvas=byId('scan-image'), ctx=canvas.getContext('2d',{alpha:false}), channel=byId('scan-channel');
   const {width:w,height:h}=canvas, img=ctx.createImageData(w,h);
-  let card, sample, frame=0;
+  const calm=matchMedia('(prefers-reduced-motion: reduce)');
+  let card, sample, frame=0, drawn=1, linePx=1;             // drawn: share of the picture that is already written
+  /** The picture is written line by line, as the camera takes it. Only after opening or with a new target. */
+  function write() {
+    const at=Math.min(h,Math.ceil(drawn*h/linePx)*linePx);
+    if(at<h){ctx.fillStyle='#181b20';ctx.fillRect(0,0,w,h);}
+    ctx.putImageData(img,0,0,0,0,w,at);
+    if(at<h){ctx.fillStyle='rgba(157,134,255,.35)';ctx.fillRect(0,at-9,w,9);ctx.fillStyle='#cfc4ff';ctx.fillRect(0,at-2,w,3);}
+  }
+  function scan() {
+    if(calm.matches){drawn=1;return;}
+    drawn=0;
+    const start=performance.now();
+    const step=now=>{
+      if(panel.hidden){drawn=1;return;}
+      drawn=Math.min(1,Math.max(0,(now-start)/900));
+      if(sample)write();
+      if(drawn<1)requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
   const fmt=v=>v<1 ? (1000*v).toLocaleString('en-US',{maximumSignificantDigits:4})+' µm' : v.toFixed(2)+' mm';
   function paint() {
     frame=0;
@@ -86,7 +106,8 @@ export function createScanPreview(library, getMetrics) {
         img.data[i+3]=255;
       }
     }
-    ctx.putImageData(img,0,0);
+    linePx=Math.max(1,pitch/dx);
+    write();
     byId('scan-dx').textContent=fmt(m.dx_mm);
     byId('scan-dy').textContent=fmt(pitch);
     byId('scan-fovx').textContent=fmt(fov);
@@ -100,7 +121,7 @@ export function createScanPreview(library, getMetrics) {
     if(on)panel.classList.remove('is-min');
     toggle.setAttribute('aria-expanded',String(on));
     toggle.textContent=on?'Hide line scan preview':'Open line scan preview ↗';
-    if(on)update();
+    if(on){update();scan();}
     else {card=sample=null;toggle.focus({preventScroll:true});}
   }
   toggle.addEventListener('click',()=>show(panel.hidden));
@@ -109,7 +130,13 @@ export function createScanPreview(library, getMetrics) {
     if(!panel.classList.contains('is-min'))update();
   });
   byId('scan-close').addEventListener('click',()=>show(false));
-  choice.addEventListener('change',update); channel.addEventListener('change',update);
+  choice.addEventListener('change',()=>{update();scan();}); channel.addEventListener('change',update);
   panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();show(false);}});
-  return {update};
+  /** Follows the target on the belt. */
+  function choose(id) {
+    if(choice.value===id || !choice.querySelector(`[value="${id}"]`))return;
+    choice.value=id;
+    if(!panel.hidden){update();scan();}
+  }
+  return {update,choose};
 }

@@ -10,21 +10,41 @@
  */
 import * as T from 'three';
 import {holderEnvelope, HOLDER, WATER, FAN} from './holder.js';
+import {morph} from './morph.js';
 
 const COLORS = ['#7dd3fc', '#fbbf24', '#a78bfa', '#34d399', '#f472b6', '#fb923c'];
 export const fmtMM = v => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)).replace(/\.0+$/, '');
 const fmt = fmtMM;
 
+/**
+ * Posts and cables stretch with the camera height. Their ready-made box covers the whole travel, so it is worked out from the
+ * points as they are now, once per position.
+ */
+const stretched = new WeakMap();
+function stretchedBox(o, out) {
+  const key = o.morphTargetInfluences.map(v => v.toFixed(4)).join() + '|' + o.matrixWorld.elements.map(v => v.toFixed(5)).join();
+  let known = stretched.get(o);
+  if (known?.key !== key) {
+    const box = new T.Box3(), p = new T.Vector3();
+    for (let i = 0, n = o.geometry.attributes.position.count; i < n; i++) box.expandByPoint(o.getVertexPosition(i, p));
+    stretched.set(o, known = {key, box: box.applyMatrix4(o.matrixWorld)});
+  }
+  return out.copy(known.box);
+}
 /** World bounding box (mm) of the visible meshes under an object. */
 function boxOf(obj) {
   if (!obj) return null;
   obj.updateMatrixWorld(true);
   const box = new T.Box3(), tmp = new T.Box3();
-  const shown = o => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; };
+  // Switched-off parts do not count. The object itself does, also while the line close-up takes the head out of sight.
+  const shown = o => { for (let p = o; p && p !== obj.parent; p = p.parent) if (!p.visible) return false; return true; };
   obj.traverse(o => {
     if (!o.isMesh || !shown(o) || o.userData.noBox || /Airflow|Coolant_Flow|Fan_Blur/.test(o.name)) return;
-    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-    tmp.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+    if (o.morphTargetInfluences?.length) stretchedBox(o, tmp);
+    else {
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      tmp.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+    }
     box.union(tmp);
   });
   if (box.isEmpty()) return null;
@@ -105,17 +125,19 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
       g.push({id: 'enclosure', name: 'Head enclosure (VIS, +10 mm)', dims: boxDims('Head enclosure (VIS, +10 mm)', 'Enclosure', head, '#86efac')});
     }
     // The suggested frame only when it is shown (Rig → Suggested mounting frame).
-    const gantry = view.isFrameVisible?.() === false ? null : boxOf(view.scene.getObjectByName('Gantry_Base'));
-    const carriage = gantry && boxOf(view.scene.getObjectByName('Gantry_Z_Carriage'));
-    if (gantry && carriage) {
-      const all = {min: gantry.min.clone().min(carriage.min), max: gantry.max.clone().max(carriage.max)};
-      g.push({id: 'gantry', name: 'Gantry overall (suggested frame)', dims: boxDims('Gantry overall', 'Gantry', all, COLORS[3])});
+    const all = view.isFrameVisible?.() === false ? null : (view.frameParts?.() || []).map(boxOf).filter(Boolean)
+      .reduce((a, b) => a ? {min: a.min.min(b.min), max: a.max.max(b.max)} : b, null);
+    if (all) {
+      g.push({id: 'gantry', name: 'Mounting frame (example)', dims: boxDims('Mounting frame', 'Frame', all, COLORS[3])});
     }
     const bar = boxOf(view.getLedHardware('UV').bar);
-    if (bar) g.push({id: 'led', name: 'LED head (installed)', dims: [
-      ...boxDims('LED head', 'LED head', bar, COLORS[4]),
-      {name: 'Lowest LED-head point → mean flour', tag: 'Gap to flour', value: bar.min.z, a: [bar.max.x + 4, y0, 0], b: [bar.max.x + 4, y0, bar.min.z], dir: [1, 0, 0], off: 6, color: COLORS[4]},
+    const headDims = (id, name, tag, b, y, color) => g.push({id, name, dims: [
+      ...boxDims(tag, tag, b, color),
+      {name: 'Lowest point → mean flour', tag: 'Gap to flour', value: b.min.z, a: [b.max.x + 4, y, 0], b: [b.max.x + 4, y, b.min.z], dir: [1, 0, 0], off: 6, color},
     ]});
+    if (bar) headDims('led', 'UV head (installed)', 'UV head', bar, y0, COLORS[4]);
+    const bar2 = boxOf(view.getLedHardware('NIR').bar);
+    if (bar2) headDims('led2', 'NIR head (installed)', 'NIR head', bar2, y0 + sp, '#fca5a5');
     const t1 = boxOf(view.scene.getObjectByName('TLight_1')), pc = boxOf(view.scene.getObjectByName('PC_Indus_Chassis'));
     const tl = d.t_light, p = d.pc_indus;
     if (t1) {
@@ -210,7 +232,7 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
     const el = panels[tab];
     if (!el) return;
     const on = enabled[tab], op = open[tab];
-    el.innerHTML = `
+    morph(el, `
       <div class="dims-actions">
         <button class="btn-outline btn-xs" type="button" data-dims-all="1">Show all</button>
         <button class="btn-outline btn-xs" type="button" data-dims-all="0">Hide all</button>
@@ -225,7 +247,7 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
         <button class="btn-outline btn-xs" type="button" data-dims-copy>Copy table</button>
         <button class="btn-outline btn-xs" type="button" data-dims-csv>CSV</button>
       </div>
-      ${groupsForTab?'':'<p class="dims-note">mm · origin on flour under VIS</p>'}`;
+      ${groupsForTab?'':'<p class="dims-note">mm · origin on flour under VIS</p>'}`);
   }
 
   function push() {

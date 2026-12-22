@@ -116,6 +116,9 @@ export function makeFloatingWindow(el, {
     return { w: Math.max(0, r.width), h: Math.max(0, r.height) };
   }
 
+  /** Left end of the stage for windows: the side panel covers what lies before it (drawer_follow.js). */
+  const edge = () => stage._inset || 0;
+
   function isVisible() {
     if (el.hidden) return false;
     const { w, h } = stageSize();
@@ -144,7 +147,7 @@ export function makeFloatingWindow(el, {
 
   function applyState() {
     if (!state || !isVisible()) return;
-    const { w: sw, h: sh } = stageSize();
+    const { w: sw, h: sh } = stageSize(), x0 = edge();
     const minimized = el.classList.contains('is-min');
 
     el.classList.add('is-floated');
@@ -157,7 +160,7 @@ export function makeFloatingWindow(el, {
       el.style.height = '';
       el.style.maxHeight = '';
     } else if (state.resized && Number.isFinite(state.width) && Number.isFinite(state.height)) {
-      const maxW = Math.max(minWidth, sw - 2 * MIN_MARGIN);
+      const maxW = Math.max(minWidth, sw - x0 - 2 * MIN_MARGIN);
       const maxH = Math.max(minHeight, sh - 2 * MIN_MARGIN);
       const w = clamp(Math.round(state.width), Math.min(minWidth, maxW), maxW);
       const h = clamp(Math.round(state.height), Math.min(minHeight, maxH), maxH);
@@ -167,7 +170,8 @@ export function makeFloatingWindow(el, {
       el.style.maxHeight = `${maxH}px`;
     } else {
       el.classList.remove('is-resized');
-      el.style.width = Number.isFinite(state.width) && state.width > 0 ? `${Math.round(clamp(state.width, Math.min(minWidth, sw - 16), sw - 16))}px` : '';
+      const most = Math.max(160, sw - x0 - 16);
+      el.style.width = Number.isFinite(state.width) && state.width > 0 ? `${Math.round(clamp(state.width, Math.min(minWidth, most), most))}px` : '';
       el.style.height = '';
       el.style.maxHeight = `${Math.max(160, Math.round(sh - 2 * MIN_MARGIN))}px`;
     }
@@ -178,7 +182,7 @@ export function makeFloatingWindow(el, {
 
     let left;
     if (state.anchorX === 'right') left = sw - ww - (state.rightOffset ?? MARGIN);
-    else if (state.anchorX === 'left') left = state.leftOffset ?? MARGIN;
+    else if (state.anchorX === 'left') left = x0 + (state.leftOffset ?? MARGIN);
     else left = Number.isFinite(state.left) ? state.left : sw - ww - MARGIN;
 
     let top;
@@ -186,7 +190,7 @@ export function makeFloatingWindow(el, {
     else if (state.anchorY === 'top') top = state.topOffset ?? MARGIN;
     else top = Number.isFinite(state.top) ? state.top : (defaultAnchor.includes('top') ? MARGIN : sh - wh - MARGIN);
 
-    left = clamp(Math.round(left), MIN_MARGIN, Math.max(MIN_MARGIN, Math.round(sw - ww - MIN_MARGIN)));
+    left = clamp(Math.round(left), Math.round(x0) + MIN_MARGIN, Math.max(Math.round(x0) + MIN_MARGIN, Math.round(sw - ww - MIN_MARGIN)));
     top = clamp(Math.round(top), MIN_MARGIN, Math.max(MIN_MARGIN, Math.round(sh - wh - MIN_MARGIN)));
 
     el.style.left = `${left}px`;
@@ -196,8 +200,9 @@ export function makeFloatingWindow(el, {
   }
 
   function updateAnchorsFromBox(left, top, width, height, sw, sh, resized) {
-    let anchorX = 'free', leftOffset = left, rightOffset = sw - (left + width);
-    if (left <= MARGIN + SNAP) { anchorX = 'left'; left = MARGIN; leftOffset = MARGIN; }
+    const x0 = edge();
+    let anchorX = 'free', leftOffset = left - x0, rightOffset = sw - (left + width);
+    if (leftOffset <= MARGIN + SNAP) { anchorX = 'left'; left = x0 + MARGIN; leftOffset = MARGIN; }
     else if (rightOffset <= MARGIN + SNAP) { anchorX = 'right'; left = Math.max(MIN_MARGIN, sw - width - MARGIN); rightOffset = MARGIN; }
 
     let anchorY = 'free', topOffset = top, bottomOffset = sh - (top + height);
@@ -260,15 +265,15 @@ export function makeFloatingWindow(el, {
       if (!moved && Math.hypot(dx, dy) < 3) return;
       moved = true;
       const { w: sw, h: sh } = stageSize();
-      const wr = el.getBoundingClientRect();
+      const wr = el.getBoundingClientRect(), x0 = edge();
       const ww = wr.width, wh = wr.height;
       el.classList.add('is-floated');
       el.style.right = 'auto';
       el.style.bottom = 'auto';
-      let nextL = clamp(start.left + dx, MIN_MARGIN, Math.max(MIN_MARGIN, sw - ww - MIN_MARGIN));
+      let nextL = clamp(start.left + dx, x0 + MIN_MARGIN, Math.max(x0 + MIN_MARGIN, sw - ww - MIN_MARGIN));
       let nextT = clamp(start.top + dy, MIN_MARGIN, Math.max(MIN_MARGIN, sh - wh - MIN_MARGIN));
       // Subtle live magnetic edge snap for effortless docking
-      if (Math.abs(nextL - MARGIN) <= SNAP) nextL = MARGIN;
+      if (Math.abs(nextL - x0 - MARGIN) <= SNAP) nextL = x0 + MARGIN;
       else if (Math.abs(sw - ww - nextL - MARGIN) <= SNAP) nextL = Math.max(MIN_MARGIN, sw - ww - MARGIN);
       if (Math.abs(nextT - MARGIN) <= SNAP) nextT = MARGIN;
       else if (Math.abs(sh - wh - nextT - MARGIN) <= SNAP) nextT = Math.max(MIN_MARGIN, sh - wh - MARGIN);
@@ -338,7 +343,7 @@ export function makeFloatingWindow(el, {
 
       let l = start.left, t = start.top, r = start.left + start.width, b = start.top + start.height;
       if (dir.includes('e')) r = clamp(r + dx, l + effMinW, sw - MIN_MARGIN);
-      if (dir.includes('w')) l = clamp(l + dx, MIN_MARGIN, r - effMinW);
+      if (dir.includes('w')) l = clamp(l + dx, edge() + MIN_MARGIN, r - effMinW);
       if (dir.includes('s')) b = clamp(b + dy, t + effMinH, sh - MIN_MARGIN);
       if (dir.includes('n')) t = clamp(t + dy, MIN_MARGIN, b - effMinH);
 

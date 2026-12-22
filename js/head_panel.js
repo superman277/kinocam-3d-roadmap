@@ -1,5 +1,5 @@
 // Keep the existing presentation PIN independent from the optical study.
-export function createHeadPanel({setAdvancedMode,changed}){
+export function createHeadPanel({setAdvancedMode,changed,result}){
  const $=s=>document.getElementById('access-'+s),btn=(id,fn)=>$(id).onclick=fn,display=(id,t)=>$(id).textContent=t;
  let pending=null,unlocked=false;
  function request(done){
@@ -36,11 +36,12 @@ export function createHeadPanel({setAdvancedMode,changed}){
    if(e.origin!==location.origin||e.source!==frame.contentWindow)return;
    if(e.data?.kind==='barReady'){ready=true;post()}
    if(e.data?.kind==='barDesign')changed(e.data.d);
+   if(e.data?.kind==='headResult')result?.(e.data.r);
  });
  function syncTab(t){
    tab=['thermal','optics'].includes(t)?t:'sleep';
    frame.hidden=tab==='sleep';document.body.classList.toggle('view-head',!frame.hidden);
-   if(!frame.hidden&&!frame.hasAttribute('src'))frame.src='bar/index.html?v=uvh1';
+   if(!frame.hidden&&!frame.hasAttribute('src'))frame.src='bar/index.html?v=uvh2';
    post();return !frame.hidden
  }
  function syncRig(next){

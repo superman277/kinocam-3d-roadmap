@@ -14,6 +14,9 @@ import {UV_DESIGN,B01_DESIGN,NIR_DESIGN, LEDS, OPTICS, HEAD_SINK, traceConfig, c
 import {createScene} from './scene.js';
 import {loadHeat, headHeat, HEAD_T_END, sectionAcross, sectionAlong, sectionFilter, filterProfile, headYZ} from './uvhead_heat.js';
 import {makeFloatingWindow} from './floating_windows.js';
+import {followDrawer} from '../../js/drawer_follow.js';
+import {glideMarkers} from '../../js/ink.js';
+import {numberField} from '../../js/num_field.js';
 import {turbo, turboCss, heatGradient, inferno, infernoGradient} from './colormaps.js';
 
 const $ = id => document.getElementById(id);
@@ -112,6 +115,8 @@ function fitCanvas(c, Hcss) {
 }
 
 /* ---------------- tabs, rails, drawers ---------------- */
+const windows = [];
+for (const id of ['sec-depth-num', 'th-ambient', 'fl-time', 'fl-distance', 'ray-value']) numberField($(id));
 for (const btn of document.querySelectorAll('.win-tab')) btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 function switchTab(tab){
   if(tab==='thermal'){if(exploded)toggleExplode();if(scene.drawerOut())toggleDrawer()}
@@ -126,7 +131,9 @@ function switchTab(tab){
   $('panel-thermal').hidden = tab !== 'thermal';
   const stageEl = $(tab === 'optics' ? 'lab-viewport-stage' : 'thermal-viewport-stage');
   if(scene.turning())scene.setTurn(false);
+  panels[tab].refresh();
   scene.attach(stageEl);
+  scene.setLeftInset(panels[tab].now(), panels[tab].goal(), true);
   if ($('section-panel') && $('section-panel').parentElement !== stageEl) stageEl.appendChild($('section-panel'));
   scene.preset('closeup');
   scene.setMode(tab === 'thermal' && scene.hasHeat() && !state.th.stale && !!state.th.steady ? 'thermal' : 'optics');
@@ -155,8 +162,8 @@ function wireRail(attr, prefix, titleEl, titles) {
   for (const b of document.querySelectorAll(`[${attr}]`)) b.addEventListener('click', () => {
     const name = b.getAttribute(attr), layout = b.closest('.studio-layout');
     // a second tap on the open panel's own button closes it, as in the Instrument tab
-    if (!layout.classList.contains('is-collapsed') && b.classList.contains('is-active')) { layout.classList.add('is-collapsed'); setTimeout(() => scene.resize(), 50); return; }
-    layout.classList.remove('is-collapsed'); setTimeout(() => scene.resize(), 50);
+    if (!layout.classList.contains('is-collapsed') && b.classList.contains('is-active')) { layout.classList.add('is-collapsed'); return; }
+    layout.classList.remove('is-collapsed');
     for (const o of document.querySelectorAll(`[${attr}]`)) { const on = o === b; o.classList.toggle('is-active', on); o.setAttribute('aria-pressed', String(on)); }
     for (const p of document.querySelectorAll(`.drawer-pane[id^="${prefix}"]`)) { const on = p.id === prefix + name; p.hidden = !on; p.classList.toggle('is-active', on); }
     $(titleEl).textContent = titles[name] || name;
@@ -169,8 +176,16 @@ function wireRail(attr, prefix, titleEl, titles) {
 }
 wireRail('data-lab-drawer', 'lab-drawer-', 'lab-drawer-title', {optics: 'Optics', layout: 'Layout', rays: 'Rays', dims: 'Dimensions'});
 wireRail('data-th-drawer', 'th-drawer-', 'th-drawer-title', {run: 'Heat', sink: 'Heatsink', split:'Split', solver: 'Solver', dims: 'Dimensions'});
-$('btn-lab-rail-collapse').addEventListener('click', () => { $('lab-layout').classList.toggle('is-collapsed'); setTimeout(() => scene.resize(), 50); });
-$('btn-th-rail-collapse').addEventListener('click', () => { $('thermal-layout').classList.toggle('is-collapsed'); setTimeout(() => scene.resize(), 50); });
+$('btn-lab-rail-collapse').addEventListener('click', () => $('lab-layout').classList.toggle('is-collapsed'));
+$('btn-th-rail-collapse').addEventListener('click', () => $('thermal-layout').classList.toggle('is-collapsed'));
+// The panel slides over the 3D view, the picture glides aside.
+const panels = {};
+for (const [tab, layout, stage] of [['optics', 'lab-layout', 'lab-viewport-stage'], ['thermal', 'thermal-layout', 'thermal-viewport-stage']])
+  panels[tab] = followDrawer($(layout), $(stage), (now, goal) => {
+    if (state.tab !== tab) return;
+    scene.setLeftInset(now, goal);
+    if (Math.abs(now - goal) < .5) for (const w of windows) w?.sync();
+  });
 for(const key of ['lab','th'])$('btn-'+key+'-drawer-close').onclick=()=>$('btn-'+key+'-rail-collapse').click();
 for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => {
   if(exploded)toggleExplode();
@@ -236,8 +251,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && secState.active) scene.setSectionActive(false);
 });
 paintSlider($('sec-depth'));
-makeFloatingWindow($('lab-map-window'), {id: 'rl-lab-map', onResize: () => drawMap()});
-makeFloatingWindow($('th-map-window'), {id: 'rl-th-map', onResize: () => paintThermal(true)});
+windows.push(makeFloatingWindow($('lab-map-window'), {id: 'rl-lab-map', onResize: () => drawMap()}),
+  makeFloatingWindow($('th-map-window'), {id: 'rl-th-map', onResize: () => paintThermal(true)}));
 $('btn-map-win-min').addEventListener('click', () => {
   $('lab-map-window').classList.toggle('is-min');
   syncRightWindows();
@@ -524,6 +539,8 @@ function renderLabKpis() {
   roll($('kpi-line'), n.pLine, 2, ' W');
   roll($('kpi-irr'), n.E, 2, ' W/cm²');
   $('kpi-warm').textContent = `Warm, LED chips at ${n.Tj.toFixed(0)} °C. On 50 × 4 mm, both bars.`;
+  // the report of the main page uses the numbers that are shown here
+  if (window.parent !== window) parent.postMessage({kind: 'headResult', r: {led: state.d.led, design: clone(state.d), eta: state.lm.etaBand, fwhm: state.lm.fwhm, U: state.lm.U, pLine: n.pLine, E: n.E, Tj: n.Tj}}, location.origin);
 }
 function renderLosses() {
   const t = state.trace, lm = state.lm, L = t.loss, A = t.absorbed;
@@ -1478,7 +1495,7 @@ function show(tab,advanced){
  if(!advanced&&$('lab-drawer-layout').classList.contains('is-active'))document.querySelector('[data-lab-drawer="optics"]').click();
  if(!advanced&&$('th-drawer-solver')?.classList.contains('is-active'))document.querySelector('[data-th-drawer="run"]').click();
   if(tab==='sleep'){state.tab=tab;state.th.playing=false;return}
- switchTab(tab);requestAnimationFrame(()=>scene.resize());
+ switchTab(tab);requestAnimationFrame(()=>{panels[tab]?.refresh();scene.resize()});
 }
 if(window!==parent){
  window.addEventListener('message',e=>{
@@ -1488,3 +1505,4 @@ if(window!==parent){
  });
  parent.postMessage({kind:'barReady'},location.origin);
 }else show('optics',false);
+glideMarkers();

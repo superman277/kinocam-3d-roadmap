@@ -12,8 +12,8 @@
  *
  * getRenderState() also includes the displayed slider values and cam_* keys.
  * Use the same aspect ratio in Cycles. onFrame receives the physics snapshot.
- * Options: dimensions, dimensionsURL, modelBase, onFallback, onFrame, params,
- * simulation, preset, maxPixelRatio, adaptiveResolution, autoStart.
+ * Options: dimensions, dimensionsURL, modelBase, onFallback, onFrame, onProgress,
+ * params, simulation, preset, maxPixelRatio, adaptiveResolution, autoStart.
  */
 import {getBar,disposeBar} from '../bar/js/bar.js';
 import {getUvHead,isMount} from '../bar/js/uvhead.js';
@@ -32,6 +32,8 @@ import {HEAD_W, wallPlugEfficiency} from './led_sources.js';
 import {createHeatsinkAssembly, createRemoteCooler} from './heatsink3d.js';
 import {holderEnvelope} from './holder.js';
 import {createOpticalPath, createBeltDetail, createLedOpticsOverlay, studioFloor, createStudioEnvironment} from './shaders.js';
+import {createFlight, smoothWheel} from './flight.js';
+import {createWipe} from './wipe.js';
 
 const mm = .001;
 const vec = (x,y,z) => new T.Vector3(x,y,z);
@@ -251,7 +253,7 @@ function proxy(index,d) {
 function annotations(canvas, camera) {
   const ctx=canvas.getContext('2d'), q=new T.Quaternion(), matrix=new T.Matrix4();
   const point=vec(0,0,0);
-  let width, height, last='', chipLog=[], later=[], quiet=false;
+  let width, height, last='', chipLog=[], later=[], quiet=false, inset=0, corner=null;
   function project(x,y,z) {
     point.set(x*mm,y*mm,z*mm).project(camera);
     return [(1+point.x)*width/2,(1-point.y)*height/2,point.z];
@@ -260,11 +262,16 @@ function annotations(canvas, camera) {
     ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]);
     ctx.strokeStyle=col; ctx.lineWidth=w; ctx.stroke();
   }
+  const free=(p,m=0)=>p[0]>inset-m && p[0]<width+m && p[1]>-m && p[1]<height+m;
   function chip(x,y,text,fg,out,small=false) {
     ctx.font=small?'600 11px "Inter","Segoe UI",sans-serif':'600 12px "Inter","Segoe UI",sans-serif';
     const w=ctx.measureText(text).width+(small?13:20),h=small?19:24;
-    x=clamp(x,w/2+3,width-w/2-3);
+    x=clamp(x,inset+w/2+3,width-w/2-3);
     y=clamp(y,h/2+3,height-h/2-3);
+    // never on top of another label or of the readout in the corner: up, one step after the other
+    const hit=()=>chipLog.find(r=>Math.abs(r[0]-x)<(r[2]+w)/2+2 && Math.abs(r[1]-y)<(r[3]+h)/2+1);
+    for(let k=0,r;k<6 && (r=hit());k++) y=r[1]-(r[3]+h)/2-3;
+    if(y<h/2) return;
     chipLog.push([x,y,w,h]);
     // painted after all lines, so no line runs through a number
     const font=ctx.font;
@@ -284,7 +291,7 @@ function annotations(canvas, camera) {
   }
   function drawTriad() {
     q.copy(camera.quaternion).invert();
-    const cx=42,cy=height-42;
+    const cx=inset+42,cy=height-42;
     const axes=[[vec(1,0,0),'X','#e05252'],[vec(0,1,0),'Y','#4ade80'],[vec(0,0,1),'Z','#60a5fa']];
     for (const [v] of axes) v.applyQuaternion(q);
     ctx.save(); ctx.translate(cx,cy);
@@ -329,7 +336,7 @@ function annotations(canvas, camera) {
       px=qa[0]+(qb[0]-qa[0])*t; py=qa[1]+(qb[1]-qa[1])*t;
       if(!hit(px,py)){found=true;break;}
     }
-    const onScreen=(x,y)=>x>=cw/2 && x<=width-cw/2 && y>=chh/2 && y<=height-chh/2;
+    const onScreen=(x,y)=>x>=inset+cw/2 && x<=width-cw/2 && y>=chh/2 && y<=height-chh/2;
     if(!found){
       // Step aside: up and down first, then sideways, nearest spot first.
       const mx=(qa[0]+qb[0])/2, my=(qa[1]+qb[1])/2, spots=[];
@@ -356,6 +363,10 @@ function annotations(canvas, camera) {
     setMode(m){ mode=m; last=''; },
     /** Close-up of a head: no belt measures across the hardware. */
     setQuiet(on){ quiet=Boolean(on); last=''; },
+    /** Width (px) at the left that is covered by the side panel. */
+    setInset(px){ inset=px; last=''; },
+    /** Readout in the lower left corner, {left, bottom, width, height} in px from the free part of the stage. */
+    setCorner(box){ corner=box; last=''; },
     resize(w,h){
       const dpr=clamp(window.devicePixelRatio || 1,1.5,2);
       width=w; height=h;
@@ -364,23 +375,24 @@ function annotations(canvas, camera) {
       last='';
     },
     draw(s,W,end,inlet){
-      const signature=[W,s.dy_mm,s.ruler_mm,s.fov_x_mm,camera.fov,width,height,simpleHud,mode,quiet,dimsVersion].join('|');
+      const signature=[W,s.dy_mm,s.ruler_mm,s.fov_x_mm,camera.fov,width,height,inset,simpleHud,mode,quiet,dimsVersion].join('|');
       if(last===signature && matrix.equals(camera.matrixWorld)) return;
       last=signature; matrix.copy(camera.matrixWorld);
       ctx.clearRect(0,0,width,height);
       ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineCap='round';
-      chipLog=[];later=[];
+      chipLog=corner?[[inset+corner.left+corner.width/2,height-corner.bottom-corner.height/2,corner.width+8,corner.height+8]]:[];later=[];
+      const measured=dims.some(x=>x.group==='line');        // the dimension lines already say how wide belt and line are
       // HUD first (belt width, Line, Δy), then the dimension labels around its chips.
       if(mode==='simple' && !quiet) (()=>{
       const side=camera.position.x<0?-1:1, x=side*W/2;
       const origin=project(0,0,0), edge=project(x,0,0);
       const zoom=Math.hypot(origin[0]-edge[0],origin[1]-edge[1]);
       const yellow='#f5c451', ice='#d4d4d8', dark='#111114';
-      if (origin[2]<1 && origin[2]>-1 && camera.position.z>-.001 &&
-          origin[0]>-30 && origin[0]<width+30 && origin[1]>-30 && origin[1]<height+30) {
+      if (!simpleHud) drawTriad();
+      if (origin[2]<1 && origin[2]>-1 && camera.position.z>-.001 && free(origin,30)) {
         const yy=-Math.min(inlet-10,zoom>64 ? Math.max(W*.61,s.ruler_mm*.32) : inlet*.57);
         const a=project(-x,yy,.4),b=project(x,yy,.4);
-        if (a[0]>0 && b[0]>0 && b[0]<width && a[0]<width) {
+        if (!measured && free(a) && free(b)) {
           line(a,b,dark,3.2);line(a,b,ice,1.2);
           for(const j of [-x,x]) {
             const m=project(j,yy-(zoom>64 ? .8 : 5),.4),n=project(j,yy+(zoom>64 ? .8 : 5),.4);
@@ -410,7 +422,7 @@ function annotations(canvas, camera) {
         {
           const hx=s.fov_x_mm/2, lift=zoom>64 ? 1.2 : 3;
           const la=project(-hx,0,lift), lb=project(hx,0,lift);
-          if(la[2]<1 && lb[2]<1 && Math.hypot(lb[0]-la[0],lb[1]-la[1])>24){
+          if(!measured && la[2]<1 && lb[2]<1 && Math.hypot(lb[0]-la[0],lb[1]-la[1])>24 && free([(la[0]+lb[0])/2,(la[1]+lb[1])/2])){
             const cyan='#67e8f9';
             for(const xx of [-hx,hx]){const m=project(xx,-(zoom>64?1.2:4),lift),n=project(xx,zoom>64?1.2:4,lift);line(m,n,dark,3);line(m,n,cyan,1.3);}
             line(la,lb,dark,3.4);line(la,lb,cyan,1.4);
@@ -435,6 +447,7 @@ function annotations(canvas, camera) {
         arrow(v,direction+(ext?Math.PI:0),yellow);
         const value=s.dy_mm<.1 ? +(s.dy_mm*1000).toPrecision(4)+' µm' : +s.dy_mm.toPrecision(4)+' mm';
         const mx=(u[0]+v[0])/2,my=(u[1]+v[1])/2;
+        if(!free([mx,my])) return;
         let ly=my>height-36 ? my-24 : my+24;
         // Clear of the belt-width and Line chips.
         const clash=y=>chipLog.some(r=>Math.abs(r[0]-mx)<(r[2]+96)/2 && Math.abs(r[1]-y)<(r[3]+24)/2);
@@ -442,7 +455,6 @@ function annotations(canvas, camera) {
         line([mx,my],[mx,ly],yellow);
         chip(mx,ly,'Δy  '+value,yellow,'rgba(245,196,81,.55)');
       }
-      if (!simpleHud) drawTriad();
       })();
       drawDims();
       for(const label of later)label();
@@ -953,6 +965,9 @@ export async function createScene3D(element,options={}) {
   fill.position.set(1.35,-.15,.65);
   scene.add(key,key.target,rim,fill,hemi);
 
+  // The files of the machine, one after the other: 0 to 1 for a progress bar.
+  let filesDone=0;
+  const step=()=>options.onProgress?.(Math.min(1,++filesDone/(modules.length+2)));
   async function loadModuleSet(baseUrl, { highRes = false, allowFallback = true } = {}) {
     const aniso = highRes ? maxAniso : Math.min(8, maxAniso);
     const loaded = await Promise.all(modules.map(async ([name,...required],i)=>{
@@ -972,6 +987,7 @@ export async function createScene3D(element,options={}) {
         else console.warn('KinoCam: using procedural geometry for '+file,error);
       }
       root.name=file;
+      step();
       return root;
     }));
     fitDrivers(loaded[2]);
@@ -991,8 +1007,8 @@ export async function createScene3D(element,options={}) {
   // and the old bars of the GLB never flash.
   const [stdSet] = await Promise.all([
     loadModuleSet(base, { highRes: false, allowFallback: true }),
-    getBar().catch(() => null),
-    getUvHead().catch(() => null),
+    getBar().catch(() => null).finally(step),
+    getUvHead().catch(() => null).finally(step),
   ]);
   tierCache.standard = stdSet.assets;
   let activeAssets = stdSet.assets;
@@ -1029,6 +1045,7 @@ export async function createScene3D(element,options={}) {
   // Peak-to-valley flour height (mm). Old configs stored an RMS sigma instead.
   const c0=d.conveyor;
   let pv=c0.flour_pv_mm ?? (c0.flour_sigma_mm!=null ? c0.flour_sigma_mm/0.9117634013*4.2959620498 : 5);
+  let pvNow=pv;
   let labBand='uv',cutaway=false,ledHeight=20.65,ledOffset=14.63;
   let lightingMode='simple',labHeatsinks=true;
   const bufferSize=new T.Vector2();
@@ -1087,21 +1104,42 @@ export async function createScene3D(element,options={}) {
   const hud=annotations(overlay,camera);
 
   let dirty=true,width=1,height=1,raf=0,previous=0,disposed=false,suspended=false;
+  let frameWipe=null,headWipe=null;
   const customHS=[null,null];   // procedural holder / fan assemblies per LED bar
   let hsSpec=null,cooler=null,beltTexture=null,filterGroup=null,ghostOn=false;
   let uvScale=1, nirScale=1, uvFit=null, uvKit=null;
   const holderGhosts=new Map(), holderHidden=new Set(), ghosted=new Map();
-  let state=sim.snapshot(),h=state.height_mm,blend=state.phase-1;
-  let preset=null,goal=null,frameTime=0,sampleCount=0;
+  let state=sim.snapshot(),h=state.height_mm,wide=state.belt_width_mm,blend=state.phase-1;
+  let preset=null,frameTime=0,sampleCount=0;
+  const flight=createFlight(camera,controls),wheel=smoothWheel(canvas,camera,controls,()=>manual());
   let safeRect={left:0,right:0,top:0,bottom:0};
-  let cap=1,dpr=1,minimum=1,stable=0;
-  // Budget the raster surface independently of the high-DPI measuring layer.
-  // Start supersampled and reduce to native resolution under sustained load.
+  // Width (px) at the left that the side panel covers, now and when it has stopped moving.
+  let inset=0,insetGoal=0;
+  const freeWidth=()=>Math.max(60,width-insetGoal);
+  let cap=1,dpr=0,minimum=1,stable=0,ceiling=Infinity,ceilingUntil=0,resting=false;
+  // Budget the raster surface independently of the high-DPI measuring layer: as sharp as the graphics chip can draw smoothly.
   const adaptive=options.adaptiveResolution!==false;
   function safeFitAspect() {
     const fw=Math.max(.24,1-(safeRect.left||0)-(safeRect.right||0));
     const fh=Math.max(.32,1-(safeRect.top||0)-(safeRect.bottom||0));
-    return camera.aspect*fw/fh;
+    return freeWidth()/height*fw/fh;
+  }
+  /** The middle of the picture sits in the middle of the part that the side panel leaves free. Nothing is drawn under the panel. */
+  function applyInset() {
+    if(inset>.5) camera.setViewOffset(width,height,-inset/2,0,width,height);
+    else {camera.clearViewOffset();camera.aspect=width/height;}
+    camera.updateProjectionMatrix();
+    renderer.setScissor(Math.floor(inset),0,width,height);
+    renderer.setScissorTest(inset>.5);
+    hud.setInset(inset);
+    dirty=true;
+  }
+  function setInset(now,end=now) {
+    const moved=Math.abs(end-insetGoal)>.5;
+    if(!moved && Math.abs(now-inset)<.05) return;
+    inset=now;insetGoal=end;
+    applyInset();
+    if(moved && preset) reframe();
   }
   function setPose(pose) {
     controls.target.copy(pose.aim);
@@ -1114,15 +1152,18 @@ export async function createScene3D(element,options={}) {
     const band=lightingMode!=='simple'?labBand:'uv';
     const ledScale=Math.min(1.9,Math.max(1,(customHS[band==='nir'?1:0]?.span||0)/72));
     const raw=viewPose(preset,dims,{...sim.metrics,labBand:band,thermalDetail:lightingMode==='thermal',opticalDetail:lightingMode==='raytraced',ledScale,headSpan:headSpan(band==='nir'?1:0),ledHeight,ledOffset,monitor:scene.getObjectByName('PC_Monitor_Hypercube')},safeFitAspect());
-    goal=offsetPoseForSafeRect(raw,camera.aspect,safeRect);
-    if(immediate) { setPose(goal); goal=null; }
+    const pose=offsetPoseForSafeRect(raw,freeWidth()/height,safeRect);
+    wheel.stop();
+    if(immediate) { flight.cancel(); setPose(pose); }
+    else flight.to(pose);
+    dirty=true;
   }
   function setPreset(name,immediate=false) {
     if(preset===name && name==='belt' && cutaway && !immediate && lightingMode==='simple'){
       reframe();
       return;
     }
-    preset=presetName(name);slow=0;
+    preset=presetName(name);
     closeUp=preset==='led';hud.setQuiet(closeUp);
     cutaway=preset==='belt' && lightingMode==='simple';
     applyLightingMode();
@@ -1137,12 +1178,12 @@ export async function createScene3D(element,options={}) {
   // A pointer-down cancels the camera tween, not the inspection. Restore the
   // near head only after leaving the line, or on an explicit view change.
   function manual(){
-    preset=null;goal=null;
+    preset=null;flight.cancel();
     if(turning)setTurntable(false);
     options.onPreset?.('manual');
   }
   /** Turns slowly around what is in the middle, for presentations. Any drag stops it. */
-  let turning=false,slow=0,closeUp=false;
+  let turning=false,closeUp=false;
   function setTurntable(on){
     turning=Boolean(on);
     controls.autoRotate=turning;controls.autoRotateSpeed=1.15;
@@ -1151,10 +1192,12 @@ export async function createScene3D(element,options={}) {
   /** First sight of the machine: the camera comes in from a little further away. */
   function arrive(){
     if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
-    goal={aim:controls.target.clone(),position:camera.position.clone(),fov:camera.fov};slow=2.3;
-    camera.position.sub(goal.aim).multiplyScalar(1.2).applyAxisAngle(vec(0,0,1),-.30).add(goal.aim);
+    const pose={aim:controls.target.clone(),position:camera.position.clone(),fov:camera.fov};
+    camera.position.sub(pose.aim).multiplyScalar(1.24).applyAxisAngle(vec(0,0,1),-.34).add(pose.aim);
+    flight.to(pose,2.6);
   }
-  controls.addEventListener('start',manual);
+  const drag=()=>{wheel.stop();manual();};
+  controls.addEventListener('start',drag);
   function resetView(){setPreset('isometric');}
   canvas.addEventListener('dblclick',resetView);
 
@@ -1213,10 +1256,15 @@ export async function createScene3D(element,options={}) {
     return composer;
   }
 
+  let sizeKey='';
   function resize() {
     const rect=canvas.getBoundingClientRect();
     const parent=container.getBoundingClientRect();
     suspended=rect.width<1 || rect.height<1;
+    if(suspended) return;                                  // the tab is hidden: keep picture and buffers
+    const key=[rect.width,rect.height,rect.left-parent.left,rect.top-parent.top,window.devicePixelRatio,highRes,lightingMode].join();
+    if(key===sizeKey) {dirty=true;return;}                 // same size: nothing to rebuild, a flight goes on
+    sizeKey=key;
     width=Math.max(1,Math.round(rect.width)); height=Math.max(1,Math.round(rect.height));
     Object.assign(overlay.style,{
       width:width+'px',height:height+'px',
@@ -1226,59 +1274,86 @@ export async function createScene3D(element,options={}) {
     const baseDpr = highRes
       ? clamp(Math.max(1.5, window.devicePixelRatio || 1), 1.5, 2.0)
       : Math.min(Math.max(lightingMode==='raytraced'?1:1.45,window.devicePixelRatio||1),options.maxPixelRatio||2);
-    const pixels=width*height;
+    const pixels=freeWidth()*height;
     cap=(adaptive && !highRes)
       ? Math.min(baseDpr,Math.max(1,Math.sqrt((lightingMode==='raytraced'?1050000:2950000)/pixels)))
       : baseDpr;
-    minimum=Math.min(cap, highRes ? 1.5 : 1.0);
-    dpr=cap;
+    minimum=Math.min(cap, highRes ? 1.5 : .9);
+    dpr=highRes ? cap : clamp(dpr||cap,minimum,cap);
     stable=sampleCount=frameTime=0;
+    resting=false;
     renderer.setPixelRatio(dpr);
     renderer.setSize(width,height,false);
     camera.aspect=width/height;
-    camera.updateProjectionMatrix();
-    syncComposerSize();
     hud.resize(width,height);
-    dirty=true;
+    applyInset();
+    syncComposerSize();
     reframe(true);
   }
+  let ready=false;
   const observer=new ResizeObserver(()=>{
     if(disposed) return;
     resize();
-    if(!suspended) render(0);
+    if(ready && !suspended) render(0);
   });
   observer.observe(canvas);
+  inset=insetGoal=options.inset||0;
   resize();
 
   function adapt(dt) {
     if (!adaptive || highRes || dt<=0 || dt>.15) return;
-    frameTime+=Math.min(.05,dt);
-    if(++sampleCount<72) return;
-    const avg=frameTime/sampleCount;
-    stable=avg<.0171 ? stable+1 : 0;
-    const factor=avg>.0185 ? .87 : stable>=5 ? 1.045 : 1;
-    const next=clamp(dpr*factor,minimum,cap);
-    if(Math.abs(next-dpr)>.02) {
-      // A new drawing buffer starts blank: always draw it again (paused or not).
-      renderer.setPixelRatio(dpr=next);
-      stable=0;
-      dirty=true;
+    frameTime+=Math.min(.08,dt);
+    if(++sampleCount<30) return;
+    const avg=frameTime/sampleCount,now=performance.now();
+    stable=avg<.0172 ? stable+1 : 0;
+    let next=dpr;
+    if(avg>.0195) {                                        // too slow: down in one step, and not back up for a while
+      next=dpr*clamp(Math.sqrt(.0172/avg),.72,.95);
+      ceiling=dpr*.96;ceilingUntil=now+45000;
+    } else if(stable>=8) {
+      if(now>ceilingUntil) ceiling=Infinity;
+      next=Math.min(dpr*1.06,ceiling);
     }
+    setRatio(next);
     sampleCount=frameTime=0;
+  }
+  function setRatio(next) {
+    next=clamp(next,minimum,cap);
+    if(Math.abs(next-dpr)<=.02) return;
+    usePixels(dpr=next);
+    stable=0;
+  }
+  /** Pixels per screen point. The renderer keeps the clip area in real pixels, so it has to be set again. */
+  function usePixels(ratio) {
+    renderer.setPixelRatio(ratio);
+    renderer.setScissor(Math.floor(inset),0,width,height);
+    dirty=true;                                            // a new drawing buffer starts blank, also while paused
+  }
+  /** A few timed pictures behind the loading screen, so that a slow graphics chip starts at the right sharpness at once. */
+  function calibrate() {
+    if(!adaptive || highRes || suspended || document.hidden) return;
+    const gl=renderer.getContext(),px=new Uint8Array(4);
+    const look=()=>{render(0);gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);};
+    look();look();
+    const start=performance.now();
+    look();look();look();
+    setRatio(dpr*Math.sqrt(15/((performance.now()-start)/3)));
   }
   function render(dt) {
     if(disposed) return;
     if(cooler?.root.visible) cooler.tick(Math.min(.1,dt));
-    const prevH=h,prevBlend=blend,prevW=state.belt_width_mm;
+    const prevH=h,prevBlend=blend,prevW=wide;
     const s=dt>0?sim.step(dt,true):sim.snapshot();
-    const f=1-Math.exp(-10*dt),fc=goal&&slow?1-Math.exp(-slow*dt):f;
+    const f=1-Math.exp(-7*dt);
     if(closeUp&&!preset&&camera.position.distanceTo(controls.target)>.8){closeUp=false;hud.setQuiet(false)}
     h=lerp(h,s.height_mm,f);
     if(Math.abs(h-s.height_mm)<.025) h=s.height_mm;
-    const w=s.belt_width_mm;
+    wide=lerp(wide,s.belt_width_mm,f);
+    if(Math.abs(wide-s.belt_width_mm)<.02) wide=s.belt_width_mm;
+    const w=wide;
     blend=clamp(blend+dt*(s.phase===2?3.5:-3.5),0,1);
     const fade=blend*blend*(3-2*blend);
-    const projection=h===s.height_mm?s:projectSlit(h,w);
+    const projection=h===s.height_mm?s:projectSlit(h,s.belt_width_mm);
     if (projection!==s) Object.assign(s,projection,{
       dx_mm:projection.fov_x_mm/s.spatial_px,dy_eff_mm:s.dy_mm+projection.dy_slit_mm,
       unsampled_mm:Math.max(0,s.gap_mm-projection.dy_slit_mm)
@@ -1293,27 +1368,22 @@ export async function createScene3D(element,options={}) {
       if(ports[i])ports[i].visible=false;
       if(!i)pair.traverse(o=>{if(o.material?.name==='die'||o.material?.name==='led_chip'){o.material.emissive.set(s.active_uv_color);o.material.emissiveIntensity=s.phase===1?1.5:s.exposure_open?2.45:.06}});
     });
-    if(prevH!==h||prevBlend!==blend||prevW!==w)renderer.shadowMap.needsUpdate=true;
+    const wiping=[frameWipe,headWipe].map(x=>x?.step(dt)).some(Boolean);
+    if(headWipe)paths[0].setVeil(headWipe.amount);
+    if(prevH!==h||prevBlend!==blend||prevW!==w||wiping)renderer.shadowMap.needsUpdate=true;
     if((prevBlend>0.01)!==(blend>0.01)) syncFloorShadow();
-    belt.update(w,s.belt_mm,pv);
-    for(const path of paths)if(path.root.visible)path.update(s,projection);
+    pvNow=Math.abs(pvNow-pv)<.01?pv:lerp(pvNow,pv,dt>0?f:1);        // the flour levels out or rises softly
+    belt.update(w,s.belt_mm,pvNow);
+    for(const path of paths)if(path.root.visible)path.update(s,projection,w);
     for(const a of customHS)if(a?.animated && a.root.visible)a.tick(Math.min(.1,dt));
     if(ledOverlay.root.visible){
       renderer.getDrawingBufferSize(bufferSize);
       ledOverlay.setViewport(bufferSize.x,bufferSize.y);
       ledOverlay.setColor(s.active_uv_color);
     }
-    if(goal) {
-      controls.target.lerp(goal.aim,fc);
-      camera.position.lerp(goal.position,fc);
-      camera.fov=lerp(camera.fov,goal.fov,fc);
-      if(camera.position.distanceToSquared(goal.position)<1e-10 &&
-         controls.target.distanceToSquared(goal.aim)<1e-10 && Math.abs(camera.fov-goal.fov)<.001) {
-        setPose(goal);
-        goal=null;
-      }
-    }
-    controls.update(turning&&!goal?dt:0);
+    flight.step(dt);
+    wheel.step(dt);
+    controls.update(turning&&!flight.goal?dt:0);
     camera.near=clamp(camera.position.distanceTo(controls.target)*.035,.00025,.1);
     camera.updateProjectionMatrix();
     if(cutaway && !preset && (controls.target.distanceTo(camera.position)>.45 ||
@@ -1334,19 +1404,41 @@ export async function createScene3D(element,options={}) {
     options.onFrame?.(state);
   }
   let lastRendered=false, sceneFrames=0;
+  // A chip that cannot draw the full sharpness 60 times a second draws lighter pictures while something moves. As soon as the
+  // view rests, only belt and monitor go on: then every second picture is enough, at twice the pixels.
+  let lastMove=0,restGain=1.42,restTime=0,restCount=0;
+  const moves=()=>{lastMove=performance.now();};
+  controls.addEventListener('change',moves);
+  function setResting(on) {
+    if(resting===on) return;
+    resting=on;restTime=restCount=0;
+    usePixels(on?Math.min(cap,dpr*restGain):dpr);
+  }
   function loop(now) {
     raf=requestAnimationFrame(loop);
-    const dt=previous?Math.max(0,(now-previous)/1000):0;
-    previous=now;
     if(suspended || document.hidden) {previous=0;return;}
-    if(sim.animated || goal || h!==sim.metrics.height_mm || blend!==sim.metrics.phase-1 ||
-       dirty || turning || controls.update(0) || customHS.some(a=>a?.animated && a.root.visible) || cooler?.root.visible) {
+    const dt=previous?Math.max(0,(now-previous)/1000):0;
+    if(flight.goal || wheel.busy || turning || frameWipe?.moving || headWipe?.moving || h!==sim.metrics.height_mm || pvNow!==pv ||
+       wide!==sim.metrics.belt_width_mm || blend!==sim.metrics.phase-1 || Math.abs(inset-insetGoal)>.5) moves();
+    const calm=now-lastMove>320;
+    if(!calm) setResting(false);
+    else if(adaptive && !highRes && dpr<cap*.96) {
+      setResting(true);
+      if(previous && dt<.0295) return;                     // time goes on, the next picture makes the bigger step
+      restTime+=Math.min(.2,dt);
+      if(++restCount>=24) {
+        if(restTime/restCount>.044 && restGain>1.05) {restGain=Math.max(1,restGain*.86);usePixels(Math.min(cap,dpr*restGain));}
+        restTime=restCount=0;
+      }
+    }
+    previous=now;
+    if(sim.animated || !calm || dirty || controls.update(0) || customHS.some(a=>a?.animated && a.root.visible) || cooler?.root.visible) {
       // Frame times only mean something on frames that render (not while paused).
-      adapt(lastRendered?dt:0);
+      if(!resting) adapt(lastRendered?dt:0);
       dirty=false;
       render(dt);
       lastRendered=true;
-      if(dirty){dirty=false;render(0);}     // the buffer was resized by adapt()
+      if(dirty && !resting){dirty=false;render(0);}         // the buffer was resized by adapt()
     } else lastRendered=false;
   }
   const invalidate=()=>{dirty=true;};
@@ -1458,7 +1550,7 @@ export async function createScene3D(element,options={}) {
     if(fresh){
       const body=lib.buildMerged(d.nLed,u=>!isMount(u)),mount=lib.buildMerged(d.nLed,isMount);
       body.scale.setScalar(mm);mount.scale.setScalar(mm);
-      mount.name='FixedRailMount';mount.visible=frameOn;mount.traverse(o=>{o.userData.noBox=true});
+      mount.name='FixedRailMount';mount.visible=frameWipe?.shown??frameOn;mount.traverse(o=>{o.userData.noBox=true});
       pair.add(body,mount,plugs());
       lib.onTexture.add(()=>{dirty=true});
     }else for(let sign of [-1,1]){
@@ -1475,7 +1567,7 @@ export async function createScene3D(element,options={}) {
     // The machined yoke locates the nominal pair only. A changed aim needs a new hole pattern.
     if(!fresh&&Math.abs(d.L-34)<.001){
       const adapter=assemble(d,0,true);
-      adapter.name='FixedRailMount';adapter.scale.setScalar(mm);adapter.visible=frameOn;
+      adapter.name='FixedRailMount';adapter.scale.setScalar(mm);adapter.visible=frameWipe?.shown??frameOn;
       adapter.traverse(o=>{o.userData.noBox=true});
       pair.add(adapter);
     }
@@ -1488,6 +1580,7 @@ export async function createScene3D(element,options={}) {
     const tilt=d.tilt*Math.PI/180;
     paths[idx].setLedGeometry(d.L*Math.cos(tilt),-d.L*Math.sin(tilt),true);
     fitWiring(idx);syncFloorShadow();
+    if(frameWipe){frameWipe.dress(pair.getObjectByName('FixedRailMount'));if(!idx)dressHead();}
     if(preset==='led')reframe();
     renderer.shadowMap.needsUpdate=dirty=true;
   }
@@ -1508,14 +1601,30 @@ export async function createScene3D(element,options={}) {
       highRes,
     });
   }
+  // The frame builds itself up from the floor and dissolves again. The near head does the same for the line close-up.
+  frameWipe=createWipe({low:(d.conveyor.floor_z_mm-6)*mm,high:()=>(h+232)*mm,seconds:.9,onEnd:()=>applyFrame()});
+  headWipe=createWipe({low:(d.conveyor.floor_z_mm-6)*mm,high:()=>.194,seconds:.62,tint:0x9a7bff,edge:.005,onEnd:()=>applyLightingMode()});
+  if(!frameOn)frameWipe.set(false,true);
+  function dressFrame(){
+    if(gantryBase) for(const c of gantryBase.children) if(c.isMesh) frameWipe.dress(c);
+    frameWipe.dress(zSlide);
+    for(const o of supports) frameWipe.dress(o);
+    for(const pair of barPairs) frameWipe.dress(pair?.getObjectByName('FixedRailMount'));
+  }
+  function dressHead(){
+    headWipe.dress(barPairs[0]);
+    for(const row of ['A','B']) headWipe.dress(scene.getObjectByName('LED_Power_UV_'+row));
+  }
+  dressFrame();dressHead();
   function applyFrame(){
-    if(gantryBase) for(const c of gantryBase.children) if(c.isMesh) c.visible=frameOn;
-    if(zSlide) zSlide.visible=frameOn;
-    for(const o of supports) o.visible=frameOn;
+    const show=frameWipe.shown;
+    if(gantryBase) for(const c of gantryBase.children) if(c.isMesh) c.visible=show;
+    if(zSlide) zSlide.visible=show;
+    for(const o of supports) o.visible=show;
     for(let i=0;i<2;i++) {
-      if(hangers[i])hangers[i].visible=frameOn && !barPairs[i] && !(cutaway && i===0);
+      if(hangers[i])hangers[i].visible=show && !barPairs[i] && !(cutaway && i===0);
       const mount=barPairs[i]?.getObjectByName('FixedRailMount');
-      if(mount)mount.visible=frameOn;
+      if(mount)mount.visible=show;
     }
     syncFloorShadow();
     renderer.shadowMap.needsUpdate=true;
@@ -1524,8 +1633,9 @@ export async function createScene3D(element,options={}) {
 
   // Both windows share the installed hardware. Only the diagnostic cutaway
   // removes the near head and only the lab substitutes the mean-plane study.
-  function applyLightingMode(){
+  function applyLightingMode(instant=false){
     const lab=lightingMode==='raytraced', thermal=lightingMode==='thermal';
+    headWipe?.set(!cutaway,instant || !sceneFrames);
     rig.setHeatsinksVisible(!lab||labHeatsinks);
     for(const a of customHS)if(a)a.root.visible=!lab||labHeatsinks;
     if(cooler)cooler.root.visible=hsSpec?.cooling==='water';
@@ -1534,13 +1644,13 @@ export async function createScene3D(element,options={}) {
     for(const o of harness) o.visible=!lab || preset==='isometric' || preset==='power' || preset==='top';
     for(const row of ['A','B']){
       const lead=scene.getObjectByName('LED_Power_UV_'+row);
-      if(lead)lead.visible=!cutaway;
+      if(lead)lead.visible=headWipe?.shown??!cutaway;
     }
     ghostHolder(lab);
     for(let i=0;i<2;i++){
-      const hidden=cutaway && i===0;
+      const hidden=i===0 && (headWipe?!headWipe.shown:cutaway);
       rig.mounts[i].visible=!hidden;
-      if(hangers[i])hangers[i].visible=frameOn && !barPairs[i] && !hidden;
+      if(hangers[i])hangers[i].visible=(frameWipe?.shown??frameOn) && !barPairs[i] && !hidden;
       paths[i].root.visible=!lab && !thermal;
       for(const name of ['IlluminationFanA','IlluminationFanB','Aperture_f4','CollectionFan'])
         paths[i].root.getObjectByName(name).visible=!hidden;
@@ -1965,11 +2075,13 @@ export async function createScene3D(element,options={}) {
     render(0);
     return true;
   }
+  /** Place across the free part of the stage, -1 to 1. */
+  const freeX=x=>((x+1)*width/2-inset)/Math.max(1,width-inset)*2-1;
   /** A world box (mm) is on screen at a useful size (centre in view, > frac of the frame). */
   function boxInView(min,max,frac=.12){
     camera.updateMatrixWorld();
     const c=xyz(...min).lerp(xyz(...max),.5).project(camera);
-    if(c.z<-1 || c.z>1 || Math.abs(c.x)>.85 || Math.abs(c.y)>.85) return false;
+    if(c.z<-1 || c.z>1 || Math.abs(freeX(c.x))>.85 || Math.abs(c.y)>.85) return false;
     let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
     for(const p of boxCorners(min,max)){p.project(camera);x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y);}
     return Math.max(x1-x0,y1-y0)>frac;
@@ -1985,7 +2097,7 @@ export async function createScene3D(element,options={}) {
     if(b.isEmpty()) return false;
     camera.updateMatrixWorld();
     const c=b.getCenter(new T.Vector3()).project(camera);
-    if(c.z>1 || Math.abs(c.x)>.85 || Math.abs(c.y)>.85) return false;
+    if(c.z>1 || Math.abs(freeX(c.x))>.85 || Math.abs(c.y)>.85) return false;
     let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
     for(let k=0;k<8;k++){
       const p=new T.Vector3(k&1?b.max.x:b.min.x,k&2?b.max.y:b.min.y,k&4?b.max.z:b.min.z).project(camera);
@@ -2029,14 +2141,16 @@ export async function createScene3D(element,options={}) {
       ledHeight=zMm; ledOffset=yMm;
       if(lightingMode==='raytraced' && (preset==='led'||preset==='labEnd'))reframe();
     }
-    for(const path of paths) path.setLedGeometry(zMm, yMm, isClose);
+    if(!b01Mode) for(const path of paths) path.setLedGeometry(zMm, yMm, isClose);   // the mounted heads have their own (setBarDesign)
     dirty=true;
   }
   function dispose() {
     if(disposed) return;
     disposed=true; stop(); observer.disconnect();
     controls.removeEventListener('change',invalidate);
-    controls.removeEventListener('start',manual);
+    controls.removeEventListener('change',moves);
+    controls.removeEventListener('start',drag);
+    wheel.dispose();
     canvas.removeEventListener('dblclick',resetView);
     controls.dispose();
     ledOverlay.dispose();
@@ -2065,13 +2179,17 @@ export async function createScene3D(element,options={}) {
     setBarDesign,resetView,setAnimated,swapLEDBar,setUvPackage,setLedOpticsOverlay,setHeatsinksVisible,setLedOpticalGeometry,
     setLightingMode,setSimpleHud,setTurntable,isTurning:()=>turning,setHighRes,isHighRes:()=>highRes,start,stop,resize,dispose,
     setDimensions(list){hud.setDims(list);dirty=true;},
+    setCornerReadout(box){hud.setCorner(box);dirty=true;},
     /** Fly to a box (mm, world), seen from dir (default 3/4 view). */
     frameBox(min,max,dir=[1,-.485,.575]){
       preset=null; options.onPreset?.('manual');
       if(cutaway){cutaway=false;applyLightingMode();}
-      goal=offsetPoseForSafeRect(fitPose(boxCorners(min,max),dir,safeFitAspect(),28,.8),camera.aspect,safeRect);
+      wheel.stop();
+      flight.to(offsetPoseForSafeRect(fitPose(boxCorners(min,max),dir,safeFitAspect(),28,.8),freeWidth()/height,safeRect));
       dirty=true;
     },
+    /** Width (px) at the left that is covered by the side panel: now, and when the panel has stopped. */
+    setInset,
     /** Set normalized overlay insets so framed presets center & fit inside the unobstructed viewport. */
     setSafeRect(rect,{animate=true}={}){
       const next={
@@ -2088,15 +2206,16 @@ export async function createScene3D(element,options={}) {
         dirty=true;
       }
     },
-    /** World box (mm) of the visible meshes under an object (flow lines excluded). */
+    /** World box (mm) of the visible meshes under an object. Flow lines, brackets, plugs and cables of a head do not count. */
     objectBoxMM(obj){
       if(typeof obj==='string') obj=scene.getObjectByName(obj);
       if(!obj) return null;
       obj.updateMatrixWorld(true);
       const b=new T.Box3(),t=new T.Box3();
-      const shown=o=>{for(let p=o;p;p=p.parent)if(!p.visible)return false;return true;};
+      // Parts that are switched off do not count. The head itself does, also while the line close-up takes it out of sight.
+      const shown=o=>{for(let p=o;p&&p!==obj.parent;p=p.parent)if(!p.visible)return false;return true;};
       obj.traverse(o=>{
-        if(!o.isMesh || !shown(o) || /Airflow|Coolant_Flow|Fan_Blur/.test(o.name)) return;
+        if(!o.isMesh || !shown(o) || o.userData.noBox || /Airflow|Coolant_Flow|Fan_Blur/.test(o.name)) return;
         if(!o.geometry.boundingBox) o.geometry.computeBoundingBox();
         t.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld); b.union(t);
       });
@@ -2107,14 +2226,21 @@ export async function createScene3D(element,options={}) {
     getLedRays:()=>ledOverlay.getDrawnRays(),
     /** JPEG snapshots of camera presets (3D + overlay), then the view is restored. */
     captureViews(names=['isometric'],{width=1600,hide=[]}={}){
+      // The pictures always show the complete machine, also when the screen shows the line close-up without the near head.
+      const wasCut=cutaway;
+      if(wasCut || headWipe.moving){cutaway=false;applyLightingMode(true);paths[0].setVeil(1);paths[0].update(state,state);}
       // Objects left out of the shots (for example the PC beside a station).
       const hidden=hide.map(n=>scene.getObjectByName(n)).filter(o=>o?.visible);
       for(const o of hidden) o.visible=false;
+      renderer.shadowMap.needsUpdate=true;
       // A fixed 16:9 drawing buffer for the shots (the CSS size never changes,
       // and everything is restored in the same task, before the next paint).
-      const saved={position:camera.position.clone(),target:controls.target.clone(),fov:camera.fov,aspect:camera.aspect,preset,goal,
-        ratio:renderer.getPixelRatio(),size:renderer.getSize(new T.Vector2())};
+      resting=false;
+      const saved={position:camera.position.clone(),target:controls.target.clone(),fov:camera.fov,
+        ratio:dpr,size:renderer.getSize(new T.Vector2())};
       const height=Math.round(width*9/16), out=[];
+      renderer.setScissorTest(false);
+      camera.clearViewOffset();
       renderer.setPixelRatio(1);
       renderer.setSize(width,height,false);
       camera.aspect=width/height;camera.updateProjectionMatrix();
@@ -2162,25 +2288,27 @@ export async function createScene3D(element,options={}) {
       }
       renderer.setPixelRatio(saved.ratio);
       renderer.setSize(saved.size.x,saved.size.y,false);
-      camera.aspect=saved.aspect;
-      camera.position.copy(saved.position);controls.target.copy(saved.target);camera.lookAt(saved.target);camera.fov=saved.fov;camera.updateProjectionMatrix();
-      preset=saved.preset;goal=saved.goal;
+      camera.position.copy(saved.position);controls.target.copy(saved.target);camera.lookAt(saved.target);camera.fov=saved.fov;
       for(const o of hidden) o.visible=true;
+      if(wasCut){cutaway=true;applyLightingMode(true);}
+      applyInset();
+      renderer.shadowMap.needsUpdate=true;
       dirty=true;render(0);
       return out;
     },
     setExcitationFilter,focusOptics,opticsInView,
-    /** Suggested aluminium mounting frame (off by default). */
-    setFrameVisible(on){frameOn=Boolean(on);applyFrame();},
+    /** Suggested aluminium mounting frame. instant: without the build-up, for pictures. */
+    setFrameVisible(on,{instant=false}={}){frameOn=Boolean(on);frameWipe.set(frameOn,instant||!sceneFrames);applyFrame();},
     isFrameVisible:()=>frameOn,
+    /** The parts of the mounting frame, without the cameras and heads that it carries. */
+    frameParts:()=>[...(gantryBase?.children.filter(c=>c.isMesh)??[]),zSlide,...supports].filter(Boolean),
     /** The VIS imaging line is visible inside the viewport FOV (including full-rig views). */
     lineInView(){const w=state.belt_width_mm||40;return boxInView([-w/2,-3,0],[w/2,3,2],.03);},
     /** Test card on the belt (targets.js tile) or null for the flour. */
     setBeltTarget(canvas,sizeMM=[50,100]){
       if(beltTexture){beltTexture.dispose();beltTexture=null;}
       if(canvas){
-        beltTexture=new T.CanvasTexture(canvas);
-        beltTexture.colorSpace=T.SRGBColorSpace;
+        beltTexture=new T.CanvasTexture(canvas);           // no sRGB texture: copying 4 million pixels into one takes 0.2 s
         beltTexture.anisotropy=renderer.capabilities.getMaxAnisotropy();
         beltTexture.wrapS=T.ClampToEdgeWrapping;beltTexture.wrapT=T.RepeatWrapping;
       }
@@ -2201,7 +2329,11 @@ export async function createScene3D(element,options={}) {
     renderFrame(seconds=0){render(seconds);return state;},
   };
   current=api;
+  // The graphics card builds its programs in the background. Doing it with the first picture would freeze the page.
+  await renderer.compileAsync(scene,camera).catch(()=>{});
+  ready=true;
   setPreset(options.preset||'isometric',true);
+  calibrate();
   arrive();
   if(options.autoStart!==false) start();
   return api;

@@ -64,7 +64,8 @@ function jpegSize(bytes) {
 }
 
 class PdfDoc {
-  constructor() {
+  constructor(title = 'KinoCam 3D roadmap - estimate report') {
+    this.title = title;
     this.W = 595.28; this.H = 841.89; this.M = 42;
     this.pages = []; this.images = [];
     this.newPage();
@@ -74,7 +75,7 @@ class PdfDoc {
     this.pages.push(this.ops);
     this.y = this.H - this.M;
     // Footer: the estimate notice on every page.
-    this.raw(`BT /F1 7 Tf 0.45 g ${this.M} 24 Td ${pdfStr('KinoCam 3D roadmap · design estimates, not final values · page ' + this.pages.length)} Tj ET`);
+    this.raw(`BT /F1 7 Tf 0.45 g ${this.M} 24 Td ${pdfStr('KinoCam · calculated values, not measured · page ' + this.pages.length)} Tj ET`);
   }
   raw(s) { this.ops.push(s); }
   need(h) { if (this.y - h < this.M + 12) this.newPage(); }
@@ -87,8 +88,9 @@ class PdfDoc {
     }
     this.y -= 4;      // clear the descenders before the next block
   }
-  heading(t, size = 13) {
-    this.need(size + 18);
+  /** keep: room for the first rows below, so that no heading stands alone at the end of a page. */
+  heading(t, size = 13, keep = 84) {
+    this.need(size + 18 + keep);
     this.y -= 8;
     this.text(t, {size, bold: true, color: '0.12 0.13 0.16 rg'});
     this.raw(`0.86 0.28 0.13 RG 1 w ${this.M} ${(this.y - 3).toFixed(2)} m ${this.W - this.M} ${(this.y - 3).toFixed(2)} l S`);
@@ -115,7 +117,7 @@ class PdfDoc {
         for (const l of lines) { this.raw(`BT /${bold ? 'F2' : 'F1'} ${size} Tf 0.1 g ${(x + 3).toFixed(2)} ${y.toFixed(2)} Td ${pdfStr(l)} Tj ET`); y -= size + 2; }
         x += ws[i];
       });
-      this.raw(`0.82 g 0.3 w ${this.M} ${(this.y - h).toFixed(2)} m ${this.W - this.M} ${(this.y - h).toFixed(2)} l S`);
+      this.raw(`0.82 G 0.3 w ${this.M} ${(this.y - h).toFixed(2)} m ${this.W - this.M} ${(this.y - h).toFixed(2)} l S`);
       this.y -= h;
     };
     drawRow(head, true, true);
@@ -154,7 +156,7 @@ class PdfDoc {
     }
     const pid = add(`<< /Type /Pages /Kids [${pageIds.map(i => i + ' 0 R').join(' ')}] /Count ${pageIds.length} >>`);
     const cat = add(`<< /Type /Catalog /Pages ${pid} 0 R >>`);
-    const info = add(`<< /Title ${pdfStr('KinoCam 3D roadmap - estimate report')} /Producer (KinoCam viewer) /CreationDate (D:${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}) >>`);
+    const info = add(`<< /Title ${pdfStr(this.title)} /Producer (KinoCam viewer) /CreationDate (D:${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}) >>`);
     if (pid !== pagesId) throw new Error('PDF object numbering');
     push('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n');
     objs.forEach((o, i) => {
@@ -240,6 +242,61 @@ function opticsRows(data, choice, beltMm, filterFor = null) {
   return rows;
 }
 
+/** What the acquisition PC has to do at the current settings: [item, value]. */
+const pcTable = (m, pc) => [
+  ['Cameras', '2 × KinoCam (VIS + NIR, USB 3.0)'],
+  ['Across-belt pitch', `${(m.dx_mm*1000).toFixed(2)} µm`],
+  ['Scan', `${m.speed_mm_s} mm/s, ${m.exp_ms} ms, pitch ${m.step_mm.toFixed(4)} mm`],
+  ['Capture rate', `${pc.fps.toFixed(1)} fps active`],
+  ['Per camera link', `${pc.perCam.toFixed(0)} MB/s now, ${pc.perCamDesign.toFixed(0)} MB/s peak`],
+  ['Both cameras', `${pc.total.toFixed(0)} MB/s (${(pc.total * 8 / 1000).toFixed(1)} Gb/s)`],
+  ['Camera interface', `${pc.link}, one dedicated controller per camera`],
+  ['Cube engine', `${pc.gflops.toFixed(1)} GFLOP/s sustained (GPU recommended)`],
+  ['Cube stream out', `${pc.cube.toFixed(0)} MB/s calibrated hypercube`],
+  ['VIS → NIR registration buffer', `${pc.delay.toFixed(1)} s (160 mm)`],
+  ['RAM', `${Math.max(32, 2 * pc.ramMinGB)} GB (${pc.ramMinGB} GB minimum)`],
+  ['Storage', `2 TB NVMe Gen4, raw ${pc.storageMBs.toFixed(0)} MB/s ≈ ${pc.recordMin.toFixed(0)} min`],
+  ['Uplink to the client', `${pc.cube > 290 * .85 ? '10' : '2.5'} GbE`],
+  ['Housing', 'fanless, sealed against flour dust, 0–50 °C, 24 VDC, encoder + trigger I/O'],
+];
+
+const MACHINE_NOTE = 'CALCULATED VALUES, nothing has been measured yet. Light: ray tracing of the mounted optics. Heat: 3D heat calculation in still air. ' +
+  'Sizes: 3D models. Check them on the built machine before you rely on them.';
+/**
+ * Report of the machine as it stands in the viewer. ctx: {heads (rows of headTable), scan (rows), dims (rows), pc, metrics,
+ * snapshots: [{url, caption, maxH}], notes}. Returns {pdf, xlsx}.
+ */
+export function buildMachineReport({heads, scan, dims, pc, metrics: m, snapshots = [], notes = []}) {
+  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  const d = new PdfDoc('KinoCam machine report');
+  d.text('KinoCam', {size: 20, bold: true});
+  d.text(`Machine report · ${stamp}`, {size: 9.5, color: '0.35 g'});
+  d.y -= 6;
+  d.box(MACHINE_NOTE);
+  const [first, ...others] = snapshots;
+  if (first) d.image(first.url, first.caption, first.maxH || 250);
+  d.heading('1. Light heads');
+  d.table(['', 'UV station', 'NIR station'], heads, [34, 36, 30], {size: 8});
+  for (const s of others) d.image(s.url, s.caption, s.maxH || 250);
+  d.heading('2. Scan');
+  d.table(['Setting', 'Value'], scan, [44, 56], {size: 8.2});
+  d.heading('3. Dimensions (mm)');
+  d.table(['Group', 'Dimension', 'Value', 'Unit'], dims, [30, 48, 13, 7]);
+  d.heading('4. Acquisition PC');
+  d.table(['Item', 'Value'], pcTable(m, pc), [30, 70]);
+  d.need(Math.min(420, 40 + 24 * notes.length));
+  d.heading('5. Notes');
+  for (const n of notes) d.text('• ' + n, {size: 8.6, indent: 4});
+  const number = v => typeof v === 'string' && /^-?[\d.]+$/.test(v) ? Number(v) : v;
+  return {pdf: d.build(), xlsx: xlsx([
+    {name: 'Read me', widths: [120], rows: [header(['KinoCam · machine report · ' + stamp]), note([MACHINE_NOTE]), [], ...notes.map(n => [n])]},
+    {name: 'Light heads', widths: [46, 52, 46], rows: [header(['Item', 'UV station', 'NIR station']), ...heads]},
+    {name: 'Scan', widths: [40, 40], rows: [header(['Setting', 'Value']), ...scan]},
+    {name: 'Dimensions', widths: [34, 56, 12, 8], rows: [note(['mm. X across the belt, Y downstream, Z up from the mean flour.']), header(['Group', 'Dimension', 'Value', 'Unit']), ...dims.map(r => [r[0], r[1], number(r[2]), r[3]])]},
+    {name: 'PC', widths: [34, 70], rows: [header(['Item', 'Value']), ...pcTable(m, pc)]},
+  ])};
+}
+
 /**
  * Build both files. ctx: {data (optics profiles), choice, beltMm, presetId,
  * filterT, dims (rows), thermal (getReportData()), pc (pcRequirements),
@@ -255,8 +312,8 @@ export function buildReport(ctx) {
     `belt ${ctx.beltMm} mm · camera height ${m.height_mm} mm · Lab view ${(fl?.band || 'uv').toUpperCase()}`;
   /* ---------- PDF ---------- */
   const d = new PdfDoc();
-  d.text('KinoCam 3D roadmap', {size: 20, bold: true});
-  d.text(`Estimate report · ${stamp}`, {size: 9.5, color: '0.35 g'});
+  d.text('KinoCam · earlier 24-LED study', {size: 20, bold: true});
+  d.text(`Kept for comparison. It does not describe the heads that are mounted now · ${stamp}`, {size: 9.5, color: '0.35 g'});
   d.text(caseLine, {size: 9, bold: true});
   d.y -= 6;
   d.box(DISCLAIMER);
@@ -287,22 +344,7 @@ export function buildReport(ctx) {
       [7, 22, 9, 8, 8, 9, 10, 8, 10, 9]);
   }
   d.heading('4. Acquisition PC (required)');
-  if (pc) d.table(['Item', 'Value'], [
-    ['Cameras', '2 × KinoCam (VIS + NIR, USB 3.0)'],
-    ['Across-belt pitch', `${(m.dx_mm*1000).toFixed(2)} µm`],
-    ['Scan', `${m.speed_mm_s} mm/s, ${m.exp_ms} ms, pitch ${m.step_mm.toFixed(4)} mm`],
-    ['Capture rate', `${pc.fps.toFixed(1)} fps active`],
-    ['Per camera link', `${pc.perCam.toFixed(0)} MB/s now, ${pc.perCamDesign.toFixed(0)} MB/s peak`],
-    ['Both cameras', `${pc.total.toFixed(0)} MB/s (${(pc.total * 8 / 1000).toFixed(1)} Gb/s)`],
-    ['Camera interface', `${pc.link}, one dedicated controller per camera`],
-    ['Cube engine', `${pc.gflops.toFixed(1)} GFLOP/s sustained (GPU recommended)`],
-    ['Cube stream out', `${pc.cube.toFixed(0)} MB/s calibrated hypercube`],
-    ['VIS → NIR registration buffer', `${pc.delay.toFixed(1)} s (160 mm)`],
-    ['RAM', `${Math.max(32, 2 * pc.ramMinGB)} GB (${pc.ramMinGB} GB minimum)`],
-    ['Storage', `2 TB NVMe Gen4, raw ${pc.storageMBs.toFixed(0)} MB/s ≈ ${pc.recordMin.toFixed(0)} min`],
-    ['Uplink to the client', `${pc.cube > 290 * .85 ? '10' : '2.5'} GbE`],
-    ['Housing', 'fanless, sealed against flour dust, 0–50 °C, 24 VDC, encoder + trigger I/O'],
-  ], [30, 70]);
+  if (pc) d.table(['Item', 'Value'], pcTable(m, pc), [30, 70]);
   // Keep the notes and the closing disclaimer together (no page holding the disclaimer alone).
   d.need(Math.min(560, 40 + 26 * (ctx.notes?.length || 0) + 90));
   d.heading('5. Notes');
@@ -311,7 +353,7 @@ export function buildReport(ctx) {
   const pdf = d.build();
   /* ---------- XLSX ---------- */
   const sheets = [
-    {name: 'Read me', widths: [110], rows: [header(['KinoCam 3D roadmap · estimate report · ' + stamp]), note([DISCLAIMER]),
+    {name: 'Read me', widths: [110], rows: [header(['KinoCam · earlier 24-LED study · ' + stamp]), note(['Kept for comparison. It does not describe the heads that are mounted now.']), note([DISCLAIMER]),
       [caseLine], ...(ctx.notes || []).map(n => [n])]},
     {name: 'Dimensions', widths: [14, 30, 52, 12, 8], rows: [note(['Estimates in mm, world frame (X across the belt, Y downstream, Z up from the mean flour).']), header(['Tab', 'Group', 'Dimension', 'Value', 'Unit']),
       ...ctx.dims.map(r => [r[0], r[1], r[2], Number.isFinite(parseFloat(r[3])) && !String(r[3]).includes('x') ? parseFloat(r[3]) : r[3], r[4]])]},
@@ -336,33 +378,31 @@ export function buildReport(ctx) {
   return {pdf, xlsx: xlsx(sheets)};
 }
 
-export const ROUGH_NOTE = 'ROUGH ESTIMATES for the enclosure layout - not final dimensions. Each value is the largest over every optical design ' +
-  'and every holder / cooling option modelled. Sizes and upper heights are rounded UP to the next 5 mm, lower heights DOWN to 5 mm, so the envelope only grows. Leave margin for cables, tolerances and the final CAD.';
+export const ROUGH_NOTE = 'LAYOUT DIMENSIONS of the machine as it stands in the viewer, measured on the 3D models of the mounted heads. Nothing has been built or ' +
+  'measured yet. Sizes and upper heights are rounded UP to the next 5 mm, lower heights DOWN, so the envelope only grows. Leave margin for cables, tolerances and service.';
 const up5 = v => Math.ceil(Math.round(v * 100) / 500 - 1e-9) * 5;   // ignores float noise (160.0000001 stays 160)
 const dn5 = v => Math.floor(Math.round(v * 100) / 500 + 1e-9) * 5;  // lower bounds go down: the envelope only grows
 
 /**
- * Dimensions-only report: rough envelopes of the camera, the LED head and
- * the heatsink / holder (largest of all designs), and the station head.
+ * Dimensions-only report: envelopes of the cameras, the mounted light heads, one station and both stations.
  * rows: [{part, x, y, z, zFrom, zTo, note}] in mm (exact; rounded here).
  */
 export function buildDimsReport({rows, snapshots = [], notes = [], heightMm}) {
   const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
   const fmtR = (v, r) => v == null ? '–' : String(r?.exact ? Math.round(v) : up5(v));
   const zr = r => r.zFrom == null ? '–' : `${dn5(r.zFrom)} → ${up5(r.zTo)}`;
-  const d = new PdfDoc();
-  d.text('KinoCam · rough dimensions', {size: 20, bold: true});
-  d.text(`Enclosure layout estimate · ${stamp} · camera height ${heightMm} mm (range 200–400 mm)`, {size: 9.5, color: '0.35 g'});
+  const d = new PdfDoc('KinoCam dimensions');
+  d.text('KinoCam · dimensions', {size: 20, bold: true});
+  d.text(`For the enclosure layout · ${stamp} · camera height ${heightMm} mm (range 200–400 mm)`, {size: 9.5, color: '0.35 g'});
   d.y -= 6;
   d.box(ROUGH_NOTE);
   d.text('Axes: X along the imaged line (across the belt), Y along the belt, Z up from the mean flour surface. Values in mm, rounded up to 5 mm.', {size: 8.6});
   d.table(['Part', 'X', 'Y', 'Z', 'Z above flour', 'Basis'], rows.map(r => [r.part, fmtR(r.x, r), fmtR(r.y, r), fmtR(r.z, r), zr(r), r.note || '']), [30, 7, 7, 7, 13, 36]);
   for (const sh of snapshots) d.image(sh.url, sh.caption, sh.maxH || 220);
   if (notes.length) { d.heading('Notes'); for (const n of notes) d.text('• ' + n, {size: 8.6, indent: 4}); }
-  d.box(ROUGH_NOTE);
   const pdf = d.build();
-  const sheet = {name: 'Rough dimensions', widths: [40, 10, 10, 10, 14, 14, 70], rows: [
-    header(['KinoCam · rough dimensions · ' + stamp]), note([ROUGH_NOTE]),
+  const sheet = {name: 'Dimensions', widths: [40, 10, 10, 10, 14, 14, 70], rows: [
+    header(['KinoCam · dimensions · ' + stamp]), note([ROUGH_NOTE]),
     ['Axes: X along the line, Y along the belt, Z up from the mean flour. mm, rounded up to 5 mm. Camera height ' + heightMm + ' mm.'], [],
     header(['Part', 'X (mm)', 'Y (mm)', 'Z (mm)', 'Z from (mm)', 'Z to (mm)', 'Basis']),
     ...rows.map(r => [r.part, ...['x', 'y', 'z'].map(k => r[k] == null ? '' : r.exact ? Math.round(r[k]) : up5(r[k])),

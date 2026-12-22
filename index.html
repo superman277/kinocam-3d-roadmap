@@ -6,7 +6,7 @@
   <link rel="icon" href="assets/kinocam_visualizer.ico">
   <title>KinoCam — Hyperspectral 3D Instrument Console</title>
   <meta name="description" content="KinoCam dual-station VIS + NIR inline inspection 3D studio and optical lighting lab.">
-  <link rel="stylesheet" href="css/style.css?v=uvh1">
+  <link rel="stylesheet" href="css/style.css?v=uvh2">
   <style>
     #head-panel{display:block;width:100%;height:100%;border:0;min-height:0;flex:1;background:#101116}
     #head-panel[hidden],.view-head #panel-optics,.view-head #panel-thermal,.view-head #menu-view,.view-head #btn-pause,.view-head .hires-toggle{display:none!important}
@@ -20,18 +20,62 @@
   "imports": {
     "three": "./vendor/cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
     "three/addons/": "./vendor/cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
-    "./js/scene3d.js": "./js/scene3d.js?v=uvh1",
-    "./js/head_panel.js": "./js/head_panel.js?v=uvh1",
-    "./js/dims.js": "./js/dims.js?v=uvh1",
-    "./js/shaders.js": "./js/shaders.js?v=uvh1",
-    "./bar/js/bar.js": "./bar/js/bar.js?v=uvh1",
-    "./bar/js/colormaps.js": "./bar/js/colormaps.js?v=uvh1",
-    "./bar/js/flow.js": "./bar/js/flow.js?v=uvh1",
-    "./bar/js/lens_config.js": "./bar/js/lens_config.js?v=uvh1",
-    "./bar/js/stack.js": "./bar/js/stack.js?v=uvh1",
-    "./bar/js/uvhead.js": "./bar/js/uvhead.js?v=uvh1",
-    "./bar/js/uvhead_heat.js": "./bar/js/uvhead_heat.js?v=uvh1",
-    "./bar/js/uvhead_optics.js": "./bar/js/uvhead_optics.js?v=uvh1"
+    "./js/band_solver.js": "./js/band_solver.js?v=uvh2",
+    "./js/dims.js": "./js/dims.js?v=uvh2",
+    "./js/drawer_follow.js": "./js/drawer_follow.js?v=uvh2",
+    "./js/effi_section.js": "./js/effi_section.js?v=uvh2",
+    "./js/filters.js": "./js/filters.js?v=uvh2",
+    "./js/flight.js": "./js/flight.js?v=uvh2",
+    "./js/floating_windows.js": "./js/floating_windows.js?v=uvh2",
+    "./js/head_panel.js": "./js/head_panel.js?v=uvh2",
+    "./js/heatsink3d.js": "./js/heatsink3d.js?v=uvh2",
+    "./js/holder.js": "./js/holder.js?v=uvh2",
+    "./js/ink.js": "./js/ink.js?v=uvh2",
+    "./js/led_optics_ui.js": "./js/led_optics_ui.js?v=uvh2",
+    "./js/led_sources.js": "./js/led_sources.js?v=uvh2",
+    "./js/machine_report.js": "./js/machine_report.js?v=uvh2",
+    "./js/morph.js": "./js/morph.js?v=uvh2",
+    "./js/num_field.js": "./js/num_field.js?v=uvh2",
+    "./js/pc_panel.js": "./js/pc_panel.js?v=uvh2",
+    "./js/pc_screen.js": "./js/pc_screen.js?v=uvh2",
+    "./js/physics_engine.js": "./js/physics_engine.js?v=uvh2",
+    "./js/report.js": "./js/report.js?v=uvh2",
+    "./js/rod_heat.js": "./js/rod_heat.js?v=uvh2",
+    "./js/rod_lab.js": "./js/rod_lab.js?v=uvh2",
+    "./js/rod_markup.js": "./js/rod_markup.js?v=uvh2",
+    "./js/rod_mesh.js": "./js/rod_mesh.js?v=uvh2",
+    "./js/rod_trace.js": "./js/rod_trace.js?v=uvh2",
+    "./js/rod_view.js": "./js/rod_view.js?v=uvh2",
+    "./js/scan_figure.js": "./js/scan_figure.js?v=uvh2",
+    "./js/scan_preview.js": "./js/scan_preview.js?v=uvh2",
+    "./js/scene3d.js": "./js/scene3d.js?v=uvh2",
+    "./js/shaders.js": "./js/shaders.js?v=uvh2",
+    "./js/targets.js": "./js/targets.js?v=uvh2",
+    "./js/thermal.js": "./js/thermal.js?v=uvh2",
+    "./js/thermal_ui.js": "./js/thermal_ui.js?v=uvh2",
+    "./js/thermal_view.js": "./js/thermal_view.js?v=uvh2",
+    "./js/wipe.js": "./js/wipe.js?v=uvh2",
+    "./bar/js/bar.js": "./bar/js/bar.js?v=uvh2",
+    "./bar/js/colormaps.js": "./bar/js/colormaps.js?v=uvh2",
+    "./bar/js/density.js": "./bar/js/density.js?v=uvh2",
+    "./bar/js/flour_spectrum.js": "./bar/js/flour_spectrum.js?v=uvh2",
+    "./bar/js/flow.js": "./bar/js/flow.js?v=uvh2",
+    "./bar/js/fluorescence.js": "./bar/js/fluorescence.js?v=uvh2",
+    "./bar/js/head_dims.js": "./bar/js/head_dims.js?v=uvh2",
+    "./bar/js/lens_config.js": "./bar/js/lens_config.js?v=uvh2",
+    "./bar/js/loads.js": "./bar/js/loads.js?v=uvh2",
+    "./bar/js/optics_core.js": "./bar/js/optics_core.js?v=uvh2",
+    "./bar/js/presets.js": "./bar/js/presets.js?v=uvh2",
+    "./bar/js/quick_heat.js": "./bar/js/quick_heat.js?v=uvh2",
+    "./bar/js/scene.js": "./bar/js/scene.js?v=uvh2",
+    "./bar/js/split.js": "./bar/js/split.js?v=uvh2",
+    "./bar/js/stack.js": "./bar/js/stack.js?v=uvh2",
+    "./bar/js/thermal_core.js": "./bar/js/thermal_core.js?v=uvh2",
+    "./bar/js/uvhead.js": "./bar/js/uvhead.js?v=uvh2",
+    "./bar/js/uvhead_heat.js": "./bar/js/uvhead_heat.js?v=uvh2",
+    "./bar/js/uvhead_optics.js": "./bar/js/uvhead_optics.js?v=uvh2",
+    "./bar/js/uvhead_scene.js": "./bar/js/uvhead_scene.js?v=uvh2",
+    "./bar/js/voxel_surface.js": "./bar/js/voxel_surface.js?v=uvh2"
   }
 }
 </script>
@@ -85,10 +129,10 @@
       </div>
 
       <div class="topbar__right">
-        <button id="btn-pause" class="tb-btn" type="button" aria-pressed="false" title="Pause or resume conveyor">
+        <button id="btn-pause" class="tb-btn" type="button" aria-pressed="false" title="Stop the belt (space bar)">
           <svg class="tb-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-            <line x1="5.5" y1="3.5" x2="5.5" y2="12.5"/>
-            <line x1="10.5" y1="3.5" x2="10.5" y2="12.5"/>
+            <path class="is-bars" d="M5.5 3.5v9M10.5 3.5v9"/>
+            <path class="is-play" d="M5 3.4l7.2 4.6L5 12.6z" fill="currentColor" stroke-linejoin="round"/>
           </svg>
           <span id="btn-pause-label">Pause</span>
         </button>
@@ -103,15 +147,15 @@
           </summary>
           <div class="tb-menu__pop" role="menu">
             <div class="tb-menu__group">Camera</div>
-            <button type="button" class="tb-menu__item is-active" data-cam-preset="isometric">Isometric Overview</button>
-            <button type="button" class="tb-menu__item" data-cam-preset="front">Front Optics</button>
-            <button type="button" class="tb-menu__item" data-cam-preset="camera">KinoCam Detail</button>
-            <button type="button" class="tb-menu__item" data-cam-preset="power">Drivers &amp; Sync</button>
-            <button type="button" class="tb-menu__item adv-only" data-cam-preset="belt">Belt Δy Cutaway</button>
-            <button type="button" class="tb-menu__item" data-cam-preset="led">Illuminator Close-Up</button>
-            <button type="button" class="tb-menu__item" data-cam-preset="top">Top Plan</button>
-            <button type="button" class="tb-menu__item" data-cam-preset="screen">PC Screen (live image)</button>
-            <button id="btn-turntable" type="button" class="tb-menu__item" aria-pressed="false">Slow Turn</button>
+            <button type="button" class="tb-menu__item is-active" data-cam-preset="isometric" data-cam-key="0">Isometric Overview<kbd>0</kbd></button>
+            <button type="button" class="tb-menu__item" data-cam-preset="front" data-cam-key="1">Front Optics<kbd>1</kbd></button>
+            <button type="button" class="tb-menu__item" data-cam-preset="camera" data-cam-key="2">KinoCam Detail<kbd>2</kbd></button>
+            <button type="button" class="tb-menu__item" data-cam-preset="power" data-cam-key="3">Drivers &amp; Sync<kbd>3</kbd></button>
+            <button type="button" class="tb-menu__item adv-only" data-cam-preset="belt" data-cam-key="4">Belt Δy Cutaway<kbd>4</kbd></button>
+            <button type="button" class="tb-menu__item" data-cam-preset="led" data-cam-key="5">Illuminator Close-Up<kbd>5</kbd></button>
+            <button type="button" class="tb-menu__item" data-cam-preset="top" data-cam-key="6">Top Plan<kbd>6</kbd></button>
+            <button type="button" class="tb-menu__item" data-cam-preset="screen" data-cam-key="7">PC Screen (live image)<kbd>7</kbd></button>
+            <button id="btn-turntable" type="button" class="tb-menu__item" aria-pressed="false" data-cam-key="8">Slow Turn<kbd>8</kbd></button>
             <button id="btn-reset-3d" type="button" class="tb-menu__item">Reset Camera</button>
             <div class="tb-menu__divider"></div>
             <div class="tb-menu__group">Links</div>
@@ -123,7 +167,7 @@
 
         <details id="menu-pc" class="tb-menu adv-only">
           <summary class="tb-btn" title="Industrial PC specification and live load">
-            <span>Computer</span>
+            <span class="tb-long">Computer</span><span class="tb-short">PC</span>
             <svg class="tb-caret" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
               <path d="M3 4.5L6 7.5L9 4.5"/>
             </svg>
@@ -141,6 +185,13 @@
             </svg>
           </summary>
           <div class="tb-menu__pop tb-menu__pop--report" role="menu">
+            <div class="tb-menu__group">This machine</div>
+            <button id="btn-machine-pdf" type="button" class="tb-menu__item">Machine report · PDF</button>
+            <button id="btn-machine-xlsx" type="button" class="tb-menu__item">Machine report · Excel</button>
+            <button id="btn-dims-pdf" type="button" class="tb-menu__item">Dimensions · PDF</button>
+            <button id="btn-dims-xlsx" type="button" class="tb-menu__item">Dimensions · Excel</button>
+            <p id="report-status" class="tb-menu__note" role="status"></p>
+            <div class="tb-menu__divider"></div>
             <div class="tb-menu__group">New UV head</div>
             <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/uv-head/UV_line_head_build_and_service_guide.pdf">Build and service guide · PDF</a>
             <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/uv-head/UV_line_head_drawings.pdf">Drawings · PDF</a>
@@ -148,14 +199,9 @@
             <div class="tb-menu__group">Earlier B01 bar (NIR station)</div>
             <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/B01.pdf?v=mount1">B01 · design and test results</a>
             <a class="tb-menu__item" download href="./docs/B01.step?v=mount1">B01 · assembly STEP</a>
-            <div class="tb-menu__group adv-only">Legacy report</div>
-            <button id="btn-report-pdf" type="button" class="tb-menu__item adv-only">Full report · PDF (dims, flux, heat, PC)</button>
-            <button id="btn-report-xlsx" type="button" class="tb-menu__item adv-only">Full report · Excel</button>
-            <div class="tb-menu__divider adv-only"></div>
-            <div class="tb-menu__group">Dimensions</div>
-            <button id="btn-dims-pdf" type="button" class="tb-menu__item">Dimensions · PDF</button>
-            <button id="btn-dims-xlsx" type="button" class="tb-menu__item">Dimensions · Excel</button>
-            <p id="report-status" class="tb-menu__note"></p>
+            <div class="tb-menu__group adv-only">Earlier 24-LED study, for comparison</div>
+            <button id="btn-report-pdf" type="button" class="tb-menu__item adv-only">Study report · PDF</button>
+            <button id="btn-report-xlsx" type="button" class="tb-menu__item adv-only">Study report · Excel</button>
           </div>
         </details>
 
@@ -422,6 +468,7 @@
               <details class="fold" open>
                 <summary class="fold__head"><span>Scan Summary</span></summary>
                 <div class="fold__body">
+                  <div id="scan-figure" class="scan-figure"></div>
                   <div class="kpi-line">
                     <span class="kpi-line__lbl">Belt Coverage</span>
                     <strong id="simple-coverage-val" class="kpi-line__val">86.3%</strong>
@@ -688,11 +735,20 @@
             </div>
           </aside>
 
+          <!-- Shown while the machine loads, fades away with the first picture -->
+          <div id="stage-loader" class="stage-loader" role="status">
+            <div class="stage-loader__box">
+              <span class="stage-loader__belt" aria-hidden="true"></span>
+              <span id="stage-loader-text">Loading the machine</span>
+              <div class="prog-bar"><div id="stage-loader-fill" class="prog-bar__fill" style="width:0"></div></div>
+            </div>
+          </div>
+
           <!-- Graceful 2D fallback when Three.js unavailable -->
-          <div id="viewport-fallback" class="viewport-fallback">
+          <div id="viewport-fallback" class="viewport-fallback" hidden>
             <canvas id="fallback-canvas" class="fallback-canvas"></canvas>
             <div class="fallback-banner">
-              <span id="fallback-msg">Loading 3D scene…</span>
+              <span id="fallback-msg"></span>
             </div>
           </div>
 
@@ -1235,6 +1291,6 @@
       </div>
     </form>
   </dialog>
-  <script type="module" src="js/ui.js?v=uvh1"></script>
+  <script type="module" src="js/ui.js?v=uvh2"></script>
 </body>
 </html>

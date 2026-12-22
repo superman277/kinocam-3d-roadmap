@@ -17,7 +17,7 @@ Serve this directory over HTTP on loopback. A static server is sufficient.
 
     py -m http.server 8100 --bind 127.0.0.1
 
-Open http://127.0.0.1:8100/ in a WebGL2 browser. The original viewer can probe /api/health for the optional local renderer. A 404 there is expected on a static server. The report menu labels the older 12-LED reports separately. They describe the original reference instrument.
+Open http://127.0.0.1:8100/ in a WebGL2 browser. The original viewer can probe /api/health for the optional local renderer. A 404 there is expected on a static server.
 
 **Do not run the old static-site generator (`build_standalone.py --site`) on this repository.** It would replace the light heads with the first version of the viewer.
 
@@ -25,7 +25,12 @@ File versions sit in one place per page: the import map at the top of `index.htm
 
 ## What the tabs show
 
-**Instrument.** Both stations 160 mm apart with cameras, frame, cables and drivers. The UV head has one T-Light per bar, the NIR station one driver box. View > Slow Turn rotates the machine.
+**Instrument.** Both stations 160 mm apart with cameras, frame, cables and drivers. The UV head has one T-Light per bar, the NIR station one driver box.
+
+- Rig: belt width, camera height, example mounting frame. Motion: belt speed, exposure and the line scan window. Data: what the line covers. Target: flour or a test card on the belt. Dims: every size of the machine, drawn in the 3D view.
+- Line close-up takes the near head out of sight and shows the scanned lines on the flour. The picture on the PC screen is made from the same lines.
+- Keys: space stops the belt, 0 to 8 choose a view (they are listed in the View menu), Escape closes what is open.
+- Report > This machine writes a report and a list of dimensions, as PDF or Excel. Both describe the heads that are mounted at that moment, with the numbers of the Lighting Lab. The earlier 24-LED study is only listed in Advanced and loaded when its report is asked for.
 
 **Lighting Lab.** Choose UV 365 or NIR 980. Each keeps its own settings while the page is open, and the Instrument tab follows.
 
@@ -45,6 +50,14 @@ The client view has LED count, optic and cooler choices. Advanced adds drive, fl
 **Heat, new UV head.** The fields come from the 3D heat calculation of the design at 8 LEDs, 1.1 A and 25 °C. The viewer scales them to LED count, current and room temperature: everything above the mean fin temperature grows with the heat, the fins follow still-air convection plus radiation. Warm-up uses seven masses per bar. The big heatsinks need about an hour.
 
 **Heat, B01 bar.** Thermal starts with a 1 mm cross section. Cells of each material at the same transverse position and depth share a row-average temperature. This smooths out single LEDs and filter hot spots. For local temperatures, enter Advanced, choose a mesh and click **Solve in 3D**.
+
+## How it stays smooth
+
+- The side panel slides over the 3D view and the picture glides aside (`js/drawer_follow.js`). Nothing is rebuilt while something moves.
+- Camera moves are damped springs that can change their goal on the way (`js/flight.js`). The mouse wheel sets a distance and the camera glides there.
+- The picture gets as sharp as the graphics chip can draw smoothly. A slow chip draws lighter pictures while something moves and sharp ones as soon as the view rests (`js/scene3d.js`).
+- The two camera images on the PC screen are ring buffers on the graphics card, one row per line (`js/pc_screen.js`). Painted textures use no sRGB format: browsers need some 50 ms to copy a big canvas into one, and 3 ms into a plain one.
+- Everything also works with the system setting for less movement.
 
 ## Flour fluorescence
 
@@ -84,6 +97,7 @@ Use Node 22 or newer. The tests cover both heads: light, energy balance, drive, 
     node bar/check_presets.mjs
     node tests/rod.mjs
     node tests/rod-controls.mjs
+    node tests/machine.mjs
 
 After a change of geometry or model, run `node bar/precompute.mjs` (all stations) or `node bar/precompute.mjs head` (new UV head only). How the 3D model and heat data of the new head are made is in [docs/uv-head](docs/uv-head/README.md). Studies of the B01 bar:
 

@@ -53,6 +53,7 @@ const raisedVertex = /* glsl */`
 
 const fanFragment = /* glsl */`
   varying vec2 vUV;
+  varying float vFacing;
   uniform vec3 tint;
   uniform float power;
   uniform float lighting;
@@ -64,6 +65,8 @@ const fanFragment = /* glsl */`
     // The sheet dissolves into the lit line instead of draping over the
     // flour relief (the footprint on the flour is drawn by the strips).
     alpha *= smoothstep(0., .28, vUV.y);
+    // Seen from its edge the sheet is thinner than a pixel and would only flicker. The cone of the aperture shows the beam then.
+    alpha *= smoothstep(.03, .17, vFacing);
     gl_FragColor = vec4(mix(tint,vec3(1.),.14*edge),alpha*power);
     #include <colorspace_fragment>
   }`;
@@ -83,14 +86,17 @@ const coneFragment = /* glsl */`
   }`;
 
 function fan(parent, name, uniforms, lighting) {
-  const geo = new T.PlaneGeometry(1,1,48,1);
-  const mesh = new T.Mesh(geo,effect(fanFragment,{...uniforms,lighting:uniform(+lighting)},
+  const geo = new T.PlaneGeometry(1,1,48,1), upright = uniform(new T.Vector3(0,1,0));
+  const mesh = new T.Mesh(geo,effect(fanFragment,{...uniforms,lighting:uniform(+lighting),upright},
     `${bedGLSL}
      varying vec2 vUV;
+     varying float vFacing;
+     uniform vec3 upright;
      void main(){
        vUV=uv;
-       vec3 p=position;
-       gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+       vec4 p=modelViewMatrix*vec4(position,1.);
+       vFacing=abs(dot(normalize(normalMatrix*upright),normalize(p.xyz)));
+       gl_Position=projectionMatrix*p;
      }`));
   mesh.name = name;
   mesh.frustumCulled = false;
@@ -98,6 +104,7 @@ function fan(parent, name, uniforms, lighting) {
   parent.add(mesh);
   return (z, y, topWidth, bottomWidth) => {
     const pos = geo.attributes.position, t = topWidth/2, b = bottomWidth/2;
+    upright.value.set(0,z-.2,-y).normalize();                // square to the sheet
     for(let i=0;i<=48;i++){
       const u=i/24-1;
       pos.setXYZ(i,t*u,y,z);
@@ -142,8 +149,9 @@ const stripFragment = /* glsl */`
   varying vec2 vUV;
   varying vec2 vStyle;
   void main() {
-    float edge = min(vUV.y,1.-vUV.y);
-    float line = 1.-smoothstep(.0,max(.016,.68*fwidth(vUV.y)),edge);
+    float edge = min(vUV.y,1.-vUV.y), px = fwidth(vUV.y);
+    // the bright edges of strips that are only a pixel or two wide would beat into a pattern
+    float line = (1.-smoothstep(.0,max(.016,.68*px),edge)) * (1.-smoothstep(.10,.30,px));
     float alpha = vStyle.x;
     if(vStyle.y > .5){
       float dash = step(.36,fract(vUV.x*17.));
@@ -187,9 +195,18 @@ function stripBatch(parent,surface) {
     limit = end;
     width.value = span;
     const cyan = '#05CBE8';
+    let far = 0;
+    // The camera reads out for a moment after each exposure, but the width of the slit covers that way: no gap on the flour, and
+    // none in the picture, where hundreds of hairlines would beat with the screen pixels.
+    const seam = s.unsampled_mm > 0 ? 0 : Math.max(0,s.step_mm-s.dy_mm);
+    for (const slice of s.slices) far = Math.max(far,slice.y1_mm);
     for (const slice of s.slices) {
-      const fade = Math.max(.23,1-.7*slice.y0_mm/(1.24*s.ruler_mm));
-      push(slice.y0_mm,slice.y1_mm,displayPhase2 ? slice.color : cyan,.67*fade,0);
+      let fade = Math.max(.23,1-.7*slice.y0_mm/(1.24*s.ruler_mm));
+      if (!displayPhase2) {                                  // the oldest strips leave softly instead of ending at an edge
+        const t = Math.min(1,Math.max(0,(slice.y0_mm/Math.max(far,1e-6)-.35)/.65));
+        fade *= 1-t*t*(3-2*t);
+      }
+      push(slice.y0_mm,slice.y1_mm+(displayPhase2 ? 0 : seam),displayPhase2 ? slice.color : cyan,.67*fade,0);
     }
     // The projected slit covers half its width on either side of the sweep.
     for (const gap of s.gaps)
@@ -220,8 +237,9 @@ export function createOpticalPath(key,y,end,led,bed=uniform(new T.Vector3(0,560,
   cone.rotation.x = -Math.PI / 2;
   cone.renderOrder = 3;
   const span=uniform(new T.Vector2());
+  const linePower=uniform(1);
   const line = new T.Mesh(new T.PlaneGeometry(1,1,48,12),effect(slitFragment,{
-    ...base, slit:uniform(0), extent:uniform(0),span,
+    ...base, power:linePower, slit:uniform(0), extent:uniform(0),span,
   },raisedVertex));
   line.frustumCulled=false;
   line.name = 'ProjectedSlit';
@@ -232,16 +250,19 @@ export function createOpticalPath(key,y,end,led,bed=uniform(new T.Vector3(0,560,
   let oldHeight, oldLedSig = '';
   let ledZ = led.led_window_height_mm ?? 20.53;
   let ledY = Math.abs(led.offset_y_mm ?? 14.63);
-  let beltClose = (led.mount_mode || 'belt_close') === 'belt_close';
+  let beltClose = (led.mount_mode || 'belt_close') === 'belt_close', veil = 1;
   return {
     root,
+    /** Strength of the light sheets, 0 to 1. The line on the flour stays. */
+    setVeil(v) { veil = v; },
     setLedGeometry(zMm, yMm, isClose = true) {
       if (Number.isFinite(zMm)) ledZ = zMm;
       if (Number.isFinite(yMm)) ledY = Math.abs(yMm);
       beltClose = Boolean(isClose);
       oldLedSig = '';
     },
-    update(s, projection) {
+    /** beltMm: width of the belt as drawn, while it changes. */
+    update(s, projection, beltMm = s.belt_width_mm) {
       const {height_mm:h, fov_x_mm:w, dy_slit_mm:dy, cone_half_angle_rad:theta} = projection;
       const ledSig = `${h}:${ledZ}:${ledY}:${beltClose}`;
       if (h !== oldHeight || ledSig !== oldLedSig) {
@@ -273,12 +294,13 @@ export function createOpticalPath(key,y,end,led,bed=uniform(new T.Vector3(0,560,
         base.tint.value.set(pulsed ? s.active_uv_color : '#8270FF');
         light.tint.value.set(s.active_uv_color);
       }
-      base.power.value = s.shutter_open ? 1 : .34;
-      light.power.value = !pulsed ? 1 : s.exposure_open ?
-        .66+.62*Math.exp(-4*s.sweep_mm/Math.max(.000001,s.dy_mm)) : .08;
+      linePower.value = s.shutter_open ? 1 : .34;
+      base.power.value = linePower.value * veil;
+      light.power.value = veil * (!pulsed ? 1 : s.exposure_open ?
+        .66+.62*Math.exp(-4*s.sweep_mm/Math.max(.000001,s.dy_mm)) : .08);
       // Only the projected slit can overhang the belt. The accumulated signal
       // and the unscanned sample intervals stop at the two flour edges.
-      strips(s,Math.min(w,s.belt_width_mm),end-y,pulsed);
+      strips(s,Math.min(w,beltMm),end-y,pulsed);
     },
   };
 }
@@ -1236,8 +1258,11 @@ export function createBeltDetail(center,length,thickness=16){
           if(targetOn > .5){
             vec2 fq = vFlourPos.xy - vec2(0., travel);
             if(side < .5){
-              vec2 tuv = vec2(vFlourPos.x / targetSize.x + .5, 1. - fract(fq.y / targetSize.y));
-              flourAlbedo = texture2D(targetMap, tuv).rgb * 0.92;
+              // Seen from above, the print reads the right way round. The texture repeats by itself: a fract() here would
+              // draw a dotted line across the card where the pattern starts again.
+              vec2 tuv = vec2(.5 - vFlourPos.x / targetSize.x, -fq.y / targetSize.y);
+              vec3 print = texture2D(targetMap, tuv).rgb;    // plain texture, see setBeltTarget()
+              flourAlbedo = mix(pow((print + .055) / 1.055, vec3(2.4)), print / 12.92, step(print, vec3(.04045))) * 0.92;
             } else {
               flourAlbedo = vec3(.76, .74, .70) * mix(1., .56 + .28 * smoothstep(-16., 3., vFlourPos.z), side);
             }
