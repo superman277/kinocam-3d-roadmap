@@ -1,0 +1,26 @@
+{
+ "case": "sink",
+ "rows": [
+  {
+   "what": "speed 102 mm in front of the opening, mm/s",
+   "calculated": 58.497,
+   "known": 59.506,
+   "error_percent": -1.7
+  },
+  {
+   "what": "speed 196 mm in front of the opening, mm/s",
+   "calculated": 16.4695,
+   "known": 16.126,
+   "error_percent": 2.13
+  },
+  {
+   "what": "speed 293 mm in front of the opening, mm/s",
+   "calculated": 7.5538,
+   "known": 7.195,
+   "error_percent": 4.99
+  }
+ ],
+ "seconds": 34.3,
+ "cells": 633864,
+ "steps": 6527
+}

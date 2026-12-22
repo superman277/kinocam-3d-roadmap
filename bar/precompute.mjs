@@ -1,6 +1,6 @@
 // Run node bar/precompute.mjs after changing the fixed head geometry, the optical model or the heat model.
 // Writes one ray trace per station, LED count and optic, plus the steady LED temperature at the standard setting.
-// Run node bar/precompute.mjs head for the new UV head only.
+// Run node bar/precompute.mjs head for the new UV head and the one with fans only.
 import {mkdirSync, readFileSync, writeFileSync, existsSync} from 'node:fs';
 import {baseFor, opticsFor, withOptic, isHead, traceConfig, thermalGeometry} from './js/lens_config.js';
 import {traceBar, lineMetrics} from './js/optics_core.js';
@@ -9,11 +9,11 @@ import {unpackHeat, headHeat} from './js/uvhead_heat.js';
 import {buildModel} from './js/thermal_core.js';
 import {quickHeat} from './js/quick_heat.js';
 import {makeLoads} from './js/loads.js';
-const out = new URL('./assets/presets/',import.meta.url), at=f=>new URL('./assets/uvhead/'+f,import.meta.url);
+const out = new URL('./assets/presets/',import.meta.url), at=(f,kind)=>new URL('./assets/'+(kind==='rodfan'?'uvhead-fan':'uvhead')+'/'+f,import.meta.url);
 mkdirSync(out,{recursive:true});
 const only=process.argv[2], file=new URL('index.json',out);
 const index = existsSync(file)?JSON.parse(readFileSync(file)):{};
-const b=readFileSync(at('heat.bin')), heat=unpackHeat(JSON.parse(readFileSync(at('heat.json'))),b.buffer.slice(b.byteOffset,b.byteOffset+b.length));
+const heat=Object.fromEntries(['rodlens','rodfan'].map(kind=>{const b=readFileSync(at('heat.bin',kind));return [kind,unpackHeat(JSON.parse(readFileSync(at('heat.json',kind))),b.buffer.slice(b.byteOffset,b.byteOffset+b.length))]}));
 for(const led of ['nichia','nir']) for(let nLed=4;nLed<=8;nLed++) for(const optic of opticsFor(led)){
   const d={...withOptic(baseFor(led,optic),optic), nLed}, key=[led,nLed,optic].join('-');
   if(only==='head'&&!isHead(d))continue;
@@ -29,7 +29,7 @@ for(const led of ['nichia','nir']) for(let nLed=4;nLed<=8;nLed++) for(const opti
   const buf=Buffer.concat([Buffer.from(Float32Array.from(map).buffer),
     Buffer.from(Float32Array.from(filtMap).buffer),Buffer.from(Int16Array.from(words).buffer)]);
   let tj;
-  if(isHead(d))tj=headHeat(heat,d).tj;
+  if(isHead(d))tj=headHeat(heat[optic],d).tj;
   else {const m=buildModel(thermalGeometry(d,1));tj=quickHeat(m,makeLoads(d,res,m),d.ambient).steady.tj}
   index[key]={...stats,eta:lineMetrics(res).etaBand,tj:+tj.toFixed(2),bytes:buf.length};
   writeFileSync(new URL(key+'.bin',out),buf);

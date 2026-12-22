@@ -235,6 +235,7 @@ body.embedded .lab-map-window, body.embedded .th-map-window {max-height:calc(100
 
 /* ------------------------------------------------------------------ new UV head */
 .new-head .not-new,body:not(.new-head) .only-new{display:none!important}
+.fan-head .only-still,body:not(.fan-head) .only-fan{display:none!important}
 #lab-kpis,#th-kpis,#loss-facts,.lab-map-window{transition:opacity .22s ease}
 .is-updating{opacity:.45}
 .channel-readout{font:10.5px/1.4 var(--font-mono);color:var(--ink-3)}

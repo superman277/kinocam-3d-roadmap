@@ -7,6 +7,7 @@ Interactive 3D viewer for the KinoCam flour inspection line, with the light head
 | Station | Light head | Files |
 |---|---|---|
 | UV 365 nm | New UV head: quartz rod, ZWB2 filter, cylinder lens | [Build guide](docs/uv-head/UV_line_head_build_and_service_guide.pdf) · [Drawings](docs/uv-head/UV_line_head_drawings.pdf) · [STEP](docs/uv-head/UV_line_head.step) · [Numbers and sources](docs/uv-head/README.md) |
+| UV 365 nm, option | UV head with fans: same light parts, two closed cooling tubes with fans, half as high | [Simulation report](docs/uv-head-fan/UV_head_with_fans_simulation_report.pdf) · [Build guide](docs/uv-head-fan/UV_line_head_build_and_service_guide.pdf) · [Drawings](docs/uv-head-fan/UV_line_head_drawings.pdf) · [STEP](docs/uv-head-fan/UV_line_head_with_fans.step) · [Numbers and sources](docs/uv-head-fan/README.md) |
 | NIR 980 nm | B01 bar | [Drawings and results](docs/B01.pdf) · [STEP](docs/B01.step) · [Numerical results](docs/B01-source/results.json) |
 
 The new UV head puts 26.9 % of the LED light on the 50 × 4 mm line, the B01 bar with its Ø8 rod 11 % in the same calculation. All values in the viewer are calculated. Neither head has been measured.
@@ -36,18 +37,21 @@ File versions sit in one place per page: the import map at the top of `index.htm
 
 - Close-Up opens the new head just past the glass, so the light can be followed from the LEDs through rod, filter and lens to the flour. Full Head shows it closed on its rail.
 - Explode bar takes one bar apart. Pull drawer slides out the drawer with rod, filter and lens. The light goes off, as it does with the drawer contact of the real head.
-- Optical design compares the new head with the four inserts of the B01 bar. Every row uses its own standard current and its own warm LEDs.
+- Optical design is the menu for the head: the new head (standard), the same head with fans, and the four inserts of the B01 bar. The Instrument and Thermal tabs follow the choice.
+- It also compares them. Every row uses its own standard current and its own warm LEDs.
 - Point at a part to read its name. Section cuts the model at any face you click.
 
-**Thermal.** Temperatures in the 3D view, in a section and over time. Heat colours match the scale beside the picture. Split moves the parts of a bar apart. Rail mount shows the bracket. The rising streaks explain the warm air between the fins. Their speed is not calculated.
+**Thermal.** Temperatures in the 3D view, in a section and over time. Heat colours match the scale beside the picture. Split moves the parts of a bar apart. Rail mount shows the bracket. The streaks explain the way of the air. Their speed is not to scale. For the head with fans, Sink sets the air per bar, switches between the simulated cooler and one that is only as good as its data sheet, and shows the results of the flour simulation.
 
 The client view has LED count, optic and cooler choices. Advanced adds drive, flour height, sample count and room temperature. The presentation PIN is a UI convenience. It provides no data security.
 
 ## How the numbers are made
 
-**Light.** The standard view loads one of 45 saved ray traces, each with one million rays and a separate 8,192-ray sample for display. The new head uses its own tracer (`bar/js/uvhead_optics.js`): chip and glow of the LED, quartz rod, 2 mm ZWB2 at 75 %, lens, true rail edges and the two end mirrors. It gives the same 26.9 % as the design calculation. Light power is given for warm LEDs at the temperature the heat model finds, in both tabs.
+**Light.** The standard view loads one of 50 saved ray traces, each with one million rays and a separate 8,192-ray sample for display. The new head uses its own tracer (`bar/js/uvhead_optics.js`): chip and glow of the LED, quartz rod, 2 mm ZWB2 at 75 %, lens, true rail edges and the two end mirrors. It gives the same 26.9 % as the design calculation. Light power is given for warm LEDs at the temperature the heat model finds, in both tabs.
 
 **Heat, new UV head.** The fields come from the 3D heat calculation of the design at 8 LEDs, 1.1 A and 25 °C. The viewer scales them to LED count, current and room temperature: everything above the mean fin temperature grows with the heat, the fins follow still-air convection plus radiation. Warm-up uses seven masses per bar. The big heatsinks need about an hour.
+
+**Heat, UV head with fans.** Same method. The tube follows the thermal resistance that was calculated for seven air flows, from 7 m³/h (filter mat full) to 25 (no mat); new mats give 16. "Data sheet" uses the poorer value of the tube's maker and poor contacts. The truth should lie between the two. The flow simulations behind it are in the [simulation report](docs/uv-head-fan/UV_head_with_fans_simulation_report.pdf).
 
 **Heat, B01 bar.** Thermal starts with a 1 mm cross section. Cells of each material at the same transverse position and depth share a row-average temperature. This smooths out single LEDs and filter hot spots. For local temperatures, enter Advanced, choose a mesh and click **Solve in 3D**.
 
@@ -80,6 +84,12 @@ New UV head:
 - Glass temperatures are estimates within about 15 °C. The contact between rail and carrier is the main unknown. Measure one filter: the 75 % come from the seller's curve.
 - The glass is open 13.5 mm above the flour. The guide describes an optional film under the lenses.
 
+UV head with fans:
+
+- The fans are sealed against dust (IP68) but have no approval for explosive dust zones. Whether the place is one has to be decided before anything is switched on.
+- Fine dust that floats close to the head is drawn in: about 30 % of the grains up to 10 µm. The filter mats have to stop it. They are not chosen yet, all numbers assume 50 Pa at 1 m/s.
+- Nothing has been built or measured.
+
 B01 bar, NIR station and comparison:
 
 - A 50 W driver budget applies to the pair. For a nominal cold demand over 50 W use the 80 W class. Use separate regulated channels or engineer a suitable series connection. The wattage rating alone does not establish compatibility.
@@ -91,7 +101,7 @@ B01 bar, NIR station and comparison:
 
 ## Check and rebuild
 
-Use Node 22 or newer. The tests cover both heads: light, energy balance, drive, heat and warm-up against the numbers of the design.
+Use Node 22 or newer. The tests cover all heads: light, energy balance, drive, heat and warm-up against the numbers of the design.
 
     node bar/test.mjs
     node bar/check_presets.mjs
@@ -99,7 +109,7 @@ Use Node 22 or newer. The tests cover both heads: light, energy balance, drive, 
     node tests/rod-controls.mjs
     node tests/machine.mjs
 
-After a change of geometry or model, run `node bar/precompute.mjs` (all stations) or `node bar/precompute.mjs head` (new UV head only). How the 3D model and heat data of the new head are made is in [docs/uv-head](docs/uv-head/README.md). Studies of the B01 bar:
+After a change of geometry or model, run `node bar/precompute.mjs` (all stations) or `node bar/precompute.mjs head` (new UV heads only). How the 3D models and heat data of the new heads are made is in [docs/uv-head](docs/uv-head/README.md) and [docs/uv-head-fan](docs/uv-head-fan/README.md). Studies of the B01 bar:
 
     node bar/optimize.mjs
     node bar/validate.mjs opt

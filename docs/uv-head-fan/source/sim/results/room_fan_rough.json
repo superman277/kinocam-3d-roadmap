@@ -1,0 +1,109 @@
+{
+ "case": "fan",
+ "flow_m3h": 16.0,
+ "cells": 916104,
+ "steps": 30584,
+ "seconds": 522.8,
+ "released_per_size": 30000,
+ "fate": {
+  "5": {
+   "still in the air": 2543,
+   "outside of the head": 4477,
+   "back on flour or belt": 1778,
+   "air intakes": 11412,
+   "air outlets": 0,
+   "camera": 1148,
+   "second station": 7,
+   "table": 0,
+   "drawers and glass": 1365,
+   "rail and bracket": 0,
+   "conveyor": 191,
+   "left the room model": 7079
+  },
+  "10": {
+   "still in the air": 1688,
+   "outside of the head": 2942,
+   "back on flour or belt": 6043,
+   "air intakes": 9859,
+   "air outlets": 0,
+   "camera": 746,
+   "second station": 8,
+   "table": 0,
+   "drawers and glass": 1151,
+   "rail and bracket": 0,
+   "conveyor": 981,
+   "left the room model": 6582
+  },
+  "20": {
+   "still in the air": 456,
+   "outside of the head": 1123,
+   "back on flour or belt": 17955,
+   "air intakes": 2805,
+   "air outlets": 0,
+   "camera": 136,
+   "second station": 7,
+   "table": 0,
+   "drawers and glass": 1025,
+   "rail and bracket": 0,
+   "conveyor": 3143,
+   "left the room model": 3350
+  },
+  "40": {
+   "still in the air": 121,
+   "outside of the head": 134,
+   "back on flour or belt": 26301,
+   "air intakes": 28,
+   "air outlets": 0,
+   "camera": 3,
+   "second station": 12,
+   "table": 194,
+   "drawers and glass": 1056,
+   "rail and bracket": 0,
+   "conveyor": 2038,
+   "left the room model": 113
+  },
+  "80": {
+   "still in the air": 0,
+   "outside of the head": 1,
+   "back on flour or belt": 28321,
+   "air intakes": 0,
+   "air outlets": 0,
+   "camera": 0,
+   "second station": 0,
+   "table": 0,
+   "drawers and glass": 924,
+   "rail and bracket": 0,
+   "conveyor": 754,
+   "left the room model": 0
+  },
+  "150": {
+   "still in the air": 0,
+   "outside of the head": 0,
+   "back on flour or belt": 28862,
+   "air intakes": 0,
+   "air outlets": 0,
+   "camera": 0,
+   "second station": 0,
+   "table": 0,
+   "drawers and glass": 882,
+   "rail and bracket": 0,
+   "conveyor": 256,
+   "left the room model": 0
+  }
+ },
+ "friction_speed_mean": 0.01448,
+ "friction_speed_highest_mean": 0.02799,
+ "friction_speed_highest_moment": 0.02824,
+ "air_speed_over_flour_mean": 0.0417,
+ "air_speed_over_flour_max": 0.1101,
+ "flour_air_share_at_intake": [
+  0.007443,
+  0.001728
+ ],
+ "camera_view": {
+  "speed": 0.1651,
+  "warm": 12.376,
+  "warm_fluctuation": 0.656
+ },
+ "averaged": 4915
+}

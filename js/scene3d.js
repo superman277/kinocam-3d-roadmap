@@ -17,7 +17,7 @@
  */
 import {getBar,disposeBar} from '../bar/js/bar.js';
 import {getUvHead,isMount} from '../bar/js/uvhead.js';
-import {isHead,UV_DESIGN,NIR_DESIGN} from '../bar/js/lens_config.js';
+import {isHead,isFan,UV_DESIGN,NIR_DESIGN} from '../bar/js/lens_config.js';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -1487,7 +1487,7 @@ export async function createScene3D(element,options={}) {
   let frameOn=options.showFrame ?? true;
   const barPairs=[null,null],barVersion=[0,0],barConfigs=[{...UV_DESIGN},{...NIR_DESIGN}];
   /** Height, width and middle (mm) of the head at a station, and from where to look at it. */
-  function headSpan(i){return isHead(barConfigs[i])?[272,330,86,1,-.62,.40]:[124,176,36,1,-.46,.48]}
+  function headSpan(i){return isFan(barConfigs[i])?[190,330,48,1,-.62,.40]:isHead(barConfigs[i])?[272,330,86,1,-.62,.40]:[124,176,36,1,-.46,.48]}
   const cable=(points,material,radius=.0022)=>{
     const m=new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p).multiplyScalar(mm)),false,'centripetal'),64,radius,14,false),material);
     m.userData.ownGeometry=m.userData.noBox=true;m.castShadow=m.receiveShadow=true;return m;
@@ -1497,7 +1497,7 @@ export async function createScene3D(element,options={}) {
    * The leads of the GLB end at the old bars, so their last stretch is left out and drawn here.
    */
   function fitWiring(i){
-    const pair=barPairs[i],band=LIGHTS[i],fresh=isHead(barConfigs[i]);
+    const pair=barPairs[i],band=LIGHTS[i],fresh=isHead(barConfigs[i]),fan=isFan(barConfigs[i]);
     if(!pair)return;
     // new head: one T-Light per bar. B01: one box for both bars.
     const box=scene.getObjectByName('Driver_'+band),a=scene.getObjectByName('TLight_'+(i+1)),b=scene.getObjectByName('TLight_'+(i+1)+'_Aux');
@@ -1526,32 +1526,39 @@ export async function createScene3D(element,options={}) {
         o.geometry=store[key];
       });
       if(!jacket)continue;
-      const path=fresh
+      const path=fan
+        ?[[-136.6,42*s,30],[-134.4,41*s,48],[-131,36*s,64],[-122,26*s,76],[-110,20.5*s,81],[-98,19.5*s,82]]
+        :fresh
         ?[[-136.6,42*s,30],[-134.4,42*s,54],[-131,38*s,80],[-122,28.5*s,100],[-110,25*s,107.4],[-98,24.5*s,108]]
         :[[-100,42*s,44],[-90,41*s,43.4],[-77,35*s,39],[-64,25*s,32.5],[-54,20.2*s,28.8],[-44,19.8*s,28.3]];
       const end=cable(path,jacket);end.name='Lead_end';pair.add(end);
     }
   }
-  /** M12 sockets on the cables of the new head. */
-  function plugs(){
+  /** M12 sockets on the cables of the new head. With fans: also the two fan leads, which leave over the air boxes. */
+  function plugs(fan){
+    const y=fan?19.5:24.5,z=fan?82:108;
     const g=new T.Group(),dark=new T.MeshStandardMaterial({color:0x2a2f38,roughness:.5,metalness:.15}),nut=new T.MeshStandardMaterial({color:0xb9b6ac,roughness:.3,metalness:.8});
     for(const s of [-1,1])for(const [r,len,x,mat] of [[7.2,11,-72,nut],[6.4,22,-88,dark],[4.2,7,-102,dark]]){
       const m=new T.Mesh(new T.CylinderGeometry(r*mm,r*mm,len*mm,r>7?18:24),mat);
-      m.rotation.z=Math.PI/2;m.position.set(x*mm,24.5*s*mm,108*mm);m.castShadow=true;m.userData.ownGeometry=m.userData.ownMaterial=m.userData.noBox=true;g.add(m);
+      m.rotation.z=Math.PI/2;m.position.set(x*mm,y*s*mm,z*mm);m.castShadow=true;m.userData.ownGeometry=m.userData.ownMaterial=m.userData.noBox=true;g.add(m);
+    }
+    if(fan)for(const s of [-1,1]){
+      const m=new T.Mesh(new T.CylinderGeometry(4.6*mm,4.6*mm,20*mm,20),dark);m.rotation.z=Math.PI/2;m.position.set(52*mm,57.2*s*mm,86.2*mm);m.castShadow=true;m.userData.ownGeometry=m.userData.noBox=true;
+      g.add(m,cable([[43,57.2*s,86.2],[30,57.2*s,88],[12,57*s,97],[-10,56*s,108],[-42,54*s,113],[-86,50*s,110],[-113,46*s,90],[-128,43.5*s,60],[-134,42.6*s,30]],dark,.0017));
     }
     return g;
   }
   async function setBarDesign(d){
     const idx=d.led==='nir'?1:0,token=++barVersion[idx],fresh=isHead(d);
     barConfigs[idx]={...d};
-    const [assemble,lib]=await Promise.all([getBar(),fresh?getUvHead():null]);
+    const [assemble,lib]=await Promise.all([getBar(),fresh?getUvHead(d.optic):null]);
     if(token!==barVersion[idx]||disposed)return;
     const pair=new T.Group();pair.name=idx?'NIR_Head':'UV_Head';
     if(fresh){
       const body=lib.buildMerged(d.nLed,u=>!isMount(u)),mount=lib.buildMerged(d.nLed,isMount);
       body.scale.setScalar(mm);mount.scale.setScalar(mm);
       mount.name='FixedRailMount';mount.visible=frameWipe?.shown??frameOn;mount.traverse(o=>{o.userData.noBox=true});
-      pair.add(body,mount,plugs());
+      pair.add(body,mount,plugs(isFan(d)));
       lib.onTexture.add(()=>{dirty=true});
     }else for(let sign of [-1,1]){
       const part=assemble(d),a=35*Math.PI/180;

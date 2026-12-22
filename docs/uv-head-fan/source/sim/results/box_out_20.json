@@ -1,0 +1,14 @@
+{
+ "kind": "out",
+ "mat_Pa_at_1ms": 20.0,
+ "flow_m3h": 15.0,
+ "face_speed": 2.067,
+ "spread_percent": 12.7,
+ "top_speed": 2.46,
+ "static_Pa": 32.1,
+ "dynamic_Pa": 16.99,
+ "mat_Pa": 41.34,
+ "box_Pa": -9.24,
+ "cells": 840840,
+ "seconds": 49.4
+}

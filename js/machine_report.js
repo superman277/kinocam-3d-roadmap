@@ -2,12 +2,13 @@
  * Data for the machine report and the dimension export: the two light heads as they are mounted now, with their calculated light
  * and heat, and the sizes measured on the 3D models. Nothing has been measured on a real part yet.
  */
-import {UV_DESIGN, NIR_DESIGN, CHANNEL_W, OPTICS, isHead, ledPoint, stringPower} from '../bar/js/lens_config.js';
+import {UV_DESIGN, NIR_DESIGN, CHANNEL_W, OPTICS, isHead, isFan, ledPoint, stringPower} from '../bar/js/lens_config.js';
 import {preset, presetTj} from '../bar/js/presets.js';
 import {loadHeat, headHeat} from '../bar/js/uvhead_heat.js';
 
 const LINE_CM2 = 5 * .4;                                     // the 50 x 4 mm line
-const HEAD_KG = 4.25, DRAWER_MM = 130;                      // of the new UV head, from its CAD
+const DRAWER_MM = 130;                                      // of the new UV heads, from their CAD
+const HEAD_NOTE = {rodlens: '4.25 kg. The two heatsinks are its long walls.', rodfan: '1.7 kg. Air goes in at +X and out at -X, beside the belt: leave about 100 mm free in front of the grilles.'};
 
 /**
  * Numbers of the head at a station. designs and results: what the Lighting Lab last sent (ui.js). Without them, or when the head was
@@ -16,11 +17,11 @@ const HEAD_KG = 4.25, DRAWER_MM = 130;                      // of the new UV hea
 export async function headNumbers(led, designs, results) {
   const d = designs.get(led) || (led === 'nir' ? NIR_DESIGN : UV_DESIGN), told = results.get(led), head = isHead(d);
   const shown = told && JSON.stringify(told.design) === JSON.stringify(d) ? told : null;
-  const stored = shown ? null : await preset({...d}), heat = head ? headHeat(await loadHeat(), d) : null;
+  const stored = shown ? null : await preset({...d}), heat = head ? headHeat(await loadHeat(d.optic), d) : null;
   const Tj = shown?.Tj ?? heat?.tj ?? presetTj(d) ?? 75, lamp = ledPoint(d, Tj), lm = shown || {eta: stored.lm.etaBand, fwhm: stored.lm.fwhm, U: stored.lm.U};
   const light = d.bars * d.nLed * lamp.pOpt, pLine = lm.eta * light, string = head ? stringPower(d) : null;
   return {led, d, head, Tj, light, pLine, E: pLine / LINE_CM2, eta: lm.eta, fwhm: lm.fwhm, U: lm.U, input: d.bars * d.nLed * ledPoint(d, 25).pEl, string, heat: heat?.steady ?? null, t95: heat?.t95 ?? null,
-    name: head ? 'UV line head' : 'B01 bar, ' + OPTICS[d.optic].short};
+    name: head ? isFan(d) ? 'UV line head with fans' : 'UV line head' : 'B01 bar, ' + OPTICS[d.optic].short};
 }
 
 /** One table for both heads: [item, UV station, NIR station]. */
@@ -41,7 +42,7 @@ export function headTable(uv, nir) {
     row('Evenness along the middle 46 mm, lowest / highest', h => n(100 * h.U, 0, '%')),
     row('LED chip, warm', h => n(h.Tj, 0, '°C')),
     row('Hottest point of the filter', h => n(h.heat?.filter, 0, '°C')),
-    row('Heatsink fins', h => n(h.heat?.fins, 0, '°C')),
+    row('Heatsink', h => n(h.heat?.fins, 0, '°C')),
     row('95 % warm after', h => h.t95 == null ? '–' : (h.t95 / 60).toFixed(0) + ' min'),
   ];
 }
@@ -65,7 +66,7 @@ export function mountedDimensions(view, m, heads) {
     const b = box[ch] = view.objectBoxMM(view.getLedHardware(ch).bar);
     if (!b) continue;
     rows.push({part: `${ch} head as mounted: ${h.name} (under ${station})`, ...size(b), note: h.head
-      ? `${HEAD_KG} kg. The two heatsinks are its long walls. Plugs and cables leave at the rear (-X), room for them is not included. The glass drawers slide out to +X: leave about ${DRAWER_MM} mm free on that side for service.`
+      ? `${HEAD_NOTE[h.d.optic]} Plugs and cables leave at the rear (-X), room for them is not included. The glass drawers slide out to +X: leave about ${DRAWER_MM} mm free on that side for service.`
       : `${h.d.bars} × ${h.d.nLed} LEDs with heatsinks and optic. Bracket and cables not included.`});
   }
   if (box.UV && box.NIR) {

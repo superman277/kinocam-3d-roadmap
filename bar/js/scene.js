@@ -11,7 +11,7 @@ import {createHeadView, OPEN_X} from './uvhead_scene.js';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {isHead} from './lens_config.js';
+import {isHead, isFan} from './lens_config.js';
 import {turbo, inferno} from './colormaps.js';
 import {densityMesh} from './density.js';
 import {voxelSurface} from './voxel_surface.js';
@@ -192,8 +192,10 @@ export function createScene(host) {
   const ko = new THREE.Group();
   const stencilGroup = new THREE.Group();
   scene.add(cad, rays, heat, ductGhost, ko, stencilGroup);
-  const head = createHeadView();                           // the new UV head
-  scene.add(head.root);
+  // the new UV head, and the same head with fans. Only the chosen one is loaded and shown
+  const headSet = {rodlens: createHeadView('rodlens'), rodfan: createHeadView('rodfan')};
+  let head = headSet.rodlens;
+  for (const h of Object.values(headSet)) scene.add(h.root);
   // a piece of the 18 x 16 mm gantry rail for the mounting view
   const railPiece = new THREE.Mesh(new THREE.BoxGeometry(18, 16, 176), new THREE.MeshStandardMaterial({color: 0x9fb0c6, metalness: .45, roughness: .36}));
   railPiece.position.set(-100, 20, 0); railPiece.castShadow = railPiece.receiveShadow = true; railPiece.visible = false; scene.add(railPiece);
@@ -672,7 +674,7 @@ export function createScene(host) {
     sec.depth = 0;
     sec.showGizmo = false;
     sec.panelOpen = false;
-    const cy = isHead(design) ? 60 : design ? design.L * Math.cos(design.tilt * Math.PI / 180) + 4 : 32;
+    const cy = isFan(design) ? 50 : isHead(design) ? 60 : design ? design.L * Math.cos(design.tilt * Math.PI / 180) + 4 : 32;
     sec.origin.set(0, cy, 0);
     if (axis === 'x') sec.normal.set(-1, 0, 0);
     else if (axis === 'y') sec.normal.set(0, -1, 0);
@@ -862,6 +864,13 @@ export function createScene(host) {
     service: {dir: [1, -.40, -.80]},                       // from below: LEDs, print and glass can be seen
     mount: {dir: [-1, .30, .62], box: [[-122, 0, -84], [104, 186, 84]]},
   };
+  const fanViews = {                                         // half as high, and the tubes reach further out in the open view
+    closeup: {dir: [1, .15, .34], box: [[-10, -2, -78], [30, 88, 78]]},
+    overview: {dir: [1, .34, .70], box: [[-100, 0, -80], [104, 97, 80]]},
+    drawer: {dir: [1, .36, -.52], box: [[-100, 0, -80], [198, 97, 80]]},
+    service: headViews.service,
+    mount: {dir: [-1, .30, .62], box: [[-122, 0, -84], [104, 97, 84]]},
+  };
   let lastPreset = 'closeup', manual = false, fly = null, shownOnce = false;
   function preset(name) {
     dirty = true;
@@ -930,13 +939,17 @@ export function createScene(host) {
   }
 
   let assemble, exploded = false, lit = true;
-  head.load().then(lib => {
-    lib.onTexture.add(() => { dirty = true; });
-    if (isHead(design)) buildCad(design);
-    readyListener?.();
-  }).catch(e => { host.insertAdjacentText('beforeend', 'UV head model could not be loaded'); console.error(e); });
+  function loadHead(kind) {
+    const h = headSet[kind]; if (h.asked) return; h.asked = true;
+    h.load().then(lib => {
+      lib.onTexture.add(() => { dirty = true; });
+      if (isHead(design) && head === h) buildCad(design);
+      readyListener?.();
+    }).catch(e => { h.asked = false; host.insertAdjacentText('beforeend', 'UV head model could not be loaded'); console.error(e); });
+  }
+  loadHead('rodlens');
   /** The drawer contact: the light is on only while both drawers are in. */
-  head.onLight(on => { lit = on; if (on) strike(); setMode(mode); lightListener?.(on); });
+  for (const h of Object.values(headSet)) h.onLight(on => { if (h !== head) return; lit = on; if (on) strike(); setMode(mode); lightListener?.(on); });
   let lightListener = null, readyListener = null;
   getBar().then(fn => {
     assemble = fn;
@@ -1011,11 +1024,12 @@ export function createScene(host) {
     for (const child of [...cad.children]) disposeBar(child);
     clear(ko);
     syncRigPosition(d);
+    if (isHead(d) && headSet[d.optic] !== head) { head.root.visible = false; head = headSet[d.optic]; headHeat = null; lit = head.lightOn(); }
     head.root.visible = isHead(d);
     if (isHead(d)) {
       for (const child of [...adapter.children]) disposeBar(child);
       rebuildDuctGhost(null);
-      head.build(d.nLed);
+      loadHead(d.optic); head.build(d.nLed);
       poseHead(); buildKeepout(); setMode(mode);
       return;
     }
@@ -1047,7 +1061,7 @@ export function createScene(host) {
 
   /** Camera keep-out wedge |Y| < 1.5 + 0.06 Z. */
   function buildKeepout() {
-    const kz = isHead(design) ? 186 : 90, kx = 34;
+    const kz = isFan(design) ? 99 : isHead(design) ? 186 : 90, kx = 34;
     const verts = new Float32Array([
       -kx, 0, -1.5, kx, 0, -1.5, kx, 0, 1.5, -kx, 0, 1.5,
       -kx, kz, -(1.5 + 0.06 * kz), kx, kz, -(1.5 + 0.06 * kz), kx, kz, 1.5 + 0.06 * kz, -kx, kz, 1.5 + 0.06 * kz]);
@@ -1268,9 +1282,9 @@ export function createScene(host) {
   const dockSpace = w => w > 560 ? Math.min(rightDockPx + 14, w * .5) : 0;
   /** Frames the new head: everything that belongs to the view fits beside the window on the right. */
   function fitView(w, ht, reset) {
-    const name = splitView === 'mount' ? 'mount' : splitView === 'bar' || exploded ? 'service' : drawerOut ? 'drawer' : lastPreset, v = headViews[name] || headViews.closeup;
+    const name = splitView === 'mount' ? 'mount' : splitView === 'bar' || exploded ? 'service' : drawerOut ? 'drawer' : lastPreset, views = isFan(design) ? fanViews : headViews, v = views[name] || views.closeup;
     let box;
-    if (v.box) { const b = name === 'overview' && !showSink ? [[-70, 0, -46], [70, 136, 46]] : v.box; box = new THREE.Box3(new THREE.Vector3(...b[0]), new THREE.Vector3(...b[1])); }
+    if (v.box) { const b = name === 'overview' && !showSink ? [[-70, 0, -46], [70, isFan(design) ? 97 : 136, 46]] : v.box; box = new THREE.Box3(new THREE.Vector3(...b[0]), new THREE.Vector3(...b[1])); }
     else {                                                   // the bar at full spread
       box = new THREE.Box3(); const t = new THREE.Box3(), k = splitView ? splitGap / 8 : 1;
       for (const {u} of head.parts) if (u.explode && u.bar === 'P') { const e = u.explode, g = u.geo.boundingBox; t.min.set(g.min.x + e.x * k, g.min.z + e.z * k, -(g.max.y + e.y * k)); t.max.set(g.max.x + e.x * k, g.max.z + e.z * k, -(g.min.y + e.y * k)); box.union(t); }
@@ -1452,10 +1466,11 @@ export function createScene(host) {
     },
     drawerOut: () => drawerOut,
     onLight(fn) { lightListener = fn; },
-    onReady(fn) { if (head.ready) fn(); else readyListener = fn; },
+    onReady(fn) { readyListener = fn; if (head.ready) fn(); },
+    headReady: () => head.ready,
     setTurn, turning: () => controls.autoRotate, onTurn(fn) { turnListener = fn; },
     setFlow(on) { flowOn.value = on ? 1 : 0; dirty = true; },
-    setAir(on) { head.air.wanted = on; head.setHeat(mode === 'thermal' && (!splitView || heatOn)); dirty = true; },
+    setAir(on) { for (const h of Object.values(headSet)) h.air.wanted = on; head.setHeat(mode === 'thermal' && (!splitView || heatOn)); dirty = true; },
     setHeadHeat(H) { head.setHeatModel(H); },
     colorHead(s, lo, hi) {
       headHeat = [s, lo, hi];

@@ -1,0 +1,16 @@
+{
+ "case": "cavity",
+ "rows": [
+  {
+   "what": "Nusselt number, warm wall",
+   "calculated": 8.7649,
+   "known": 8.8,
+   "error_percent": -0.4
+  }
+ ],
+ "seconds": 55.4,
+ "drift": -0.0489,
+ "cells": 26136,
+ "steps": 16089,
+ "time_s": 20.0
+}

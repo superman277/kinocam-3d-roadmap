@@ -1,0 +1,32 @@
+{
+ "case": "duct",
+ "rows": [
+  {
+   "what": "friction factor times Reynolds number",
+   "calculated": 57.1571,
+   "known": 56.91,
+   "error_percent": 0.43
+  },
+  {
+   "what": "peak speed / mean speed",
+   "calculated": 2.082,
+   "known": 2.096,
+   "error_percent": -0.67
+  },
+  {
+   "what": "Nusselt number, constant wall temperature",
+   "calculated": 2.9828,
+   "known": 2.976,
+   "error_percent": 0.23
+  },
+  {
+   "what": "mass balance, outflow / inflow",
+   "calculated": 1.0,
+   "known": 1.0,
+   "error_percent": 0.0
+  }
+ ],
+ "seconds": 55.7,
+ "cells": 113288,
+ "steps": 12545
+}

@@ -1,0 +1,199 @@
+{
+ "lift_off_min": 0.208,
+ "lift_off_size_um": 145,
+ "cases": {
+  "off": {
+   "name": "Fans off",
+   "flow": 0.0,
+   "friction_mean": 0.01294,
+   "friction_top_mean": 0.02583,
+   "friction_top": 0.02588,
+   "force_percent": 1.54,
+   "air_mean": 0.0346,
+   "air_top": 0.0866,
+   "touched_air_share": [
+    0.0,
+    0.0
+   ],
+   "intake_percent": {
+    "5": 0.0,
+    "10": 0.0,
+    "20": 0.0,
+    "40": 0.0,
+    "80": 0.0,
+    "150": 0.0
+   },
+   "glass_percent": {
+    "5": 3.397,
+    "10": 2.533,
+    "20": 2.867,
+    "40": 3.3,
+    "80": 2.767,
+    "150": 2.567
+   },
+   "head_percent": {
+    "5": 3.98,
+    "10": 4.733,
+    "20": 1.55,
+    "40": 0.737,
+    "80": 0.097,
+    "150": 0.117
+   },
+   "intake_all": 0.0,
+   "camera": {
+    "speed": 0.1696,
+    "warm": 10.655,
+    "warm_fluctuation": 0.368
+   },
+   "cells": 1452360,
+   "minutes": 5.1
+  },
+  "fan": {
+   "name": "Rev B, fans on",
+   "flow": 16.0,
+   "friction_mean": 0.01491,
+   "friction_top_mean": 0.0304,
+   "friction_top": 0.03066,
+   "force_percent": 2.16,
+   "air_mean": 0.0418,
+   "air_top": 0.1184,
+   "touched_air_share": [
+    0.00801,
+    0.00128
+   ],
+   "intake_percent": {
+    "5": 27.47,
+    "10": 24.063,
+    "20": 7.133,
+    "40": 0.287,
+    "80": 0.0,
+    "150": 0.0
+   },
+   "glass_percent": {
+    "5": 3.417,
+    "10": 3.033,
+    "20": 3.25,
+    "40": 3.393,
+    "80": 2.767,
+    "150": 2.567
+   },
+   "head_percent": {
+    "5": 25.61,
+    "10": 18.127,
+    "20": 4.423,
+    "40": 0.527,
+    "80": 0.097,
+    "150": 0.117
+   },
+   "intake_all": 9.826,
+   "camera": {
+    "speed": 0.1657,
+    "warm": 10.447,
+    "warm_fluctuation": 0.614
+   },
+   "cells": 1452360,
+   "minutes": 13.4
+  }
+ },
+ "grids": [
+  {
+   "cells": 916104,
+   "friction_top": 0.02824,
+   "force_percent": 1.84,
+   "air_mean": 0.0417,
+   "touched_air_share": [
+    0.007443,
+    0.001728
+   ],
+   "intake_percent": {
+    "5": 38.04,
+    "10": 32.863,
+    "20": 9.35,
+    "40": 0.093,
+    "80": 0.0,
+    "150": 0.0
+   },
+   "head_percent": {
+    "5": 14.923,
+    "10": 9.807,
+    "20": 3.743,
+    "40": 0.447,
+    "80": 0.003,
+    "150": 0.0
+   },
+   "settled_flow": false,
+   "camera": {
+    "speed": 0.1651,
+    "warm": 12.376,
+    "warm_fluctuation": 0.656
+   },
+   "minutes": 8.7
+  },
+  {
+   "cells": 1452360,
+   "friction_top": 0.03066,
+   "force_percent": 2.16,
+   "air_mean": 0.0418,
+   "touched_air_share": [
+    0.008008,
+    0.001283
+   ],
+   "intake_percent": {
+    "5": 27.47,
+    "10": 24.063,
+    "20": 7.133,
+    "40": 0.287,
+    "80": 0.0,
+    "150": 0.0
+   },
+   "head_percent": {
+    "5": 25.61,
+    "10": 18.127,
+    "20": 4.423,
+    "40": 0.527,
+    "80": 0.097,
+    "150": 0.117
+   },
+   "settled_flow": false,
+   "camera": {
+    "speed": 0.1657,
+    "warm": 10.447,
+    "warm_fluctuation": 0.614
+   },
+   "minutes": 13.4
+  },
+  {
+   "cells": 2400840,
+   "friction_top": 0.03041,
+   "force_percent": 2.13,
+   "air_mean": 0.0401,
+   "touched_air_share": [
+    0.007926,
+    0.000913
+   ],
+   "intake_percent": {
+    "5": 30.97,
+    "10": 26.08,
+    "20": 10.34,
+    "40": 0.2,
+    "80": 0.0,
+    "150": 0.0
+   },
+   "head_percent": {
+    "5": 24.09,
+    "10": 17.35,
+    "20": 5.1,
+    "40": 0.62,
+    "80": 0.09,
+    "150": 0.11
+   },
+   "settled_flow": true,
+   "camera": {
+    "speed": 0.1717,
+    "warm": 11.698,
+    "warm_fluctuation": 0.426
+   },
+   "minutes": 9.5
+  }
+ ]
+}

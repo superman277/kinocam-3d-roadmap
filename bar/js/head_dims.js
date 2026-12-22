@@ -1,15 +1,14 @@
 import * as T from 'three';
 import {createDimsController} from '../../js/dims.js';
-import {OPTICS,lensLayout,toWorld,isHead} from './lens_config.js';
-import {HEAD} from './uvhead_optics.js';
+import {OPTICS,lensLayout,toWorld,isHead,isFan,headOf} from './lens_config.js';
 
 /** Dimensions of the new UV head. Bar on the near side (+z of the view). */
 function headGroups(d,tab){
-  const f=d.hFlour,p=(x,u,w)=>{const [y,z]=toWorld(d,u,w);return [x,z,y]},along=[1,0,0],up=[0,1,0],across=[0,0,1];
+  const HEAD=headOf(d),fan=isFan(d),f=d.hFlour,p=(x,u,w)=>{const [y,z]=toWorld(d,u,w);return [x,z,y]},along=[1,0,0],up=[0,1,0],across=[0,0,1];
   const m=(name,tag,a,b,dir,off=5)=>({name,tag,a,b,dir,off,value:Math.hypot(...a.map((v,i)=>v-b[i]))}),only=(name,value)=>({name,value,noDraw:true});
   const led=p(0,0,0),[offset,z]=toWorld(d,0,0),L=HEAD.lens,F=HEAD.filter,R=HEAD.rod,end=L.w0+L.ct;
   const list=[
-    {id:'led',name:'Rows & aim (new UV head)',view:[1,.11,.08],color:'#7dd3fc',dims:[
+    {id:'led',name:fan?'Rows & aim (UV head with fans)':'Rows & aim (new UV head)',view:[1,.11,.08],color:'#7dd3fc',dims:[
       m('LED height above flour','Height',led,[0,f,offset],across,30),
       m('Row offset from the line','Offset',led,[0,z,0],up,8),
       m('LED to line centre','Aim',[0,z,-offset],[0,f,0],across,-10),
@@ -26,15 +25,22 @@ function headGroups(d,tab){
     ]},
     {id:'clear',name:'Free space',color:'#7ce0b8',view:[1,.06,.12],dims:[
       m('Lowest metal above flour','Metal',[27,HEAD.clear.metal,3.2],[27,f,3.2],along,8),
-      m('Lowest glass above flour','Glass',[25,HEAD.clear.glass,13.4],[25,f,13.4],along,14),
+      m('Lowest glass above flour','Glass',[25,HEAD.clear.glass,fan?14.3:13.4],[25,f,fan?14.3:13.4],along,14),
       only('Camera opening, extra margin per side',HEAD.clear.camera)
     ]},
-    {id:'head',name:'Whole head',view:[1,.3,.8],color:'#ffc573',dims:[
+    fan?{id:'head',name:'Whole head',view:[1,.3,.8],color:'#ffc573',dims:[
+      m('Length along the line','X',[-97.5,97,77.2],[101.5,97,77.2],up,8),
+      m('Depth along the belt','Y',[101.5,97,-77.2],[101.5,97,77.2],up,8),
+      m('Top above flour','Z',[101.5,95,77.2],[101.5,f,77.2],along,10),only('Weight (kg)',1.72)
+    ]}:{id:'head',name:'Whole head',view:[1,.3,.8],color:'#ffc573',dims:[
       m('Length along the line','X',[-100,184,77.2],[100,184,77.2],up,8),
       m('Depth along the belt','Y',[100,184,-77.2],[100,184,77.2],up,8),
       m('Top above flour','Z',[100,182,77.2],[100,f,77.2],along,10),only('Weight (kg)',4.25)
     ]},
-    {id:'sink',name:'Heatsink SK 47',view:[.6,.3,1],color:'#69edc1',dims:[
+    fan?{id:'sink',name:'Closed tube LAM 4 with fan',view:[.6,.3,1],color:'#69edc1',dims:[
+      m('Tube length','Tube',[-62,40,77.2],[38,40,77.2],across,8),m('Tube height','Height',[-62,40,77.2],[-62,80,77.2],across,6),only('Tube depth',40),
+      m('Fan','Fan',[38,40,77.2],[66,40,77.2],across,8),m('Air box at each end','Box',[66,35,77.2],[101.5,35,77.2],across,8),m('Air box height','Box height',[101.5,35,77.2],[101.5,95,77.2],along,8)
+    ]}:{id:'sink',name:'Heatsink SK 47',view:[.6,.3,1],color:'#69edc1',dims:[
       m('Length','Length',[-100,32,77.2],[100,32,77.2],across,8),m('Height','Height',[-100,32,77.2],[-100,182,77.2],along,-8),
       m('Depth with fins','Depth',[100,32,37.2],[100,32,77.2],along,8),only('Fins per heatsink',18),only('Fin pitch',10)
     ]}

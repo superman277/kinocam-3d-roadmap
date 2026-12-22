@@ -1,0 +1,102 @@
+{
+ "size": [
+  {
+   "source": "100 x 38 mm",
+   "K_per_W": 0.526
+  },
+  {
+   "source": "40 x 30 mm",
+   "K_per_W": 0.59
+  },
+  {
+   "source": "20 x 20 mm",
+   "K_per_W": 0.692
+  },
+  {
+   "source": "15 x 10 mm",
+   "K_per_W": 0.792
+  }
+ ],
+ "sheet": [
+  {
+   "fan": "414 JHH",
+   "length": 50,
+   "flow": 17.6,
+   "spot20": 0.833,
+   "spot15": 0.942,
+   "sheet": 1.11
+  },
+  {
+   "fan": "405",
+   "length": 50,
+   "flow": 7.8,
+   "spot20": 1.191,
+   "spot15": 1.3,
+   "sheet": 1.55
+  },
+  {
+   "fan": "414 JHH",
+   "length": 75,
+   "flow": 17.0,
+   "spot20": 0.729,
+   "spot15": 0.843,
+   "sheet": 0.9
+  },
+  {
+   "fan": "405",
+   "length": 75,
+   "flow": 7.3,
+   "spot20": 1.097,
+   "spot15": 1.211,
+   "sheet": 1.34
+  },
+  {
+   "fan": "414 JHH",
+   "length": 100,
+   "flow": 16.4,
+   "spot20": 0.692,
+   "spot15": 0.792,
+   "sheet": 0.76
+  },
+  {
+   "fan": "405",
+   "length": 100,
+   "flow": 6.9,
+   "spot20": 1.087,
+   "spot15": 1.187,
+   "sheet": 1.19
+  },
+  {
+   "fan": "414 JHH",
+   "length": 125,
+   "flow": 15.9,
+   "spot20": 0.689,
+   "spot15": 0.804,
+   "sheet": 0.68
+  },
+  {
+   "fan": "405",
+   "length": 125,
+   "flow": 6.5,
+   "spot20": 1.122,
+   "spot15": 1.236,
+   "sheet": 1.11
+  },
+  {
+   "fan": "414 JHH",
+   "length": 150,
+   "flow": 14.8,
+   "spot20": 0.711,
+   "spot15": 0.82,
+   "sheet": 0.62
+  },
+  {
+   "fan": "405",
+   "length": 150,
+   "flow": 6.2,
+   "spot20": 1.145,
+   "spot15": 1.253,
+   "sheet": 1.06
+  }
+ ]
+}

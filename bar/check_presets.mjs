@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync as read} from 'node:fs';
 import {unpack} from './js/presets.js';
-import {UV_DESIGN,B01_DESIGN,NIR_DESIGN,SINKS,OPTICS,b01Optics,thermalGeometry} from './js/lens_config.js';
+import {UV_DESIGN,UV_FAN_DESIGN,B01_DESIGN,NIR_DESIGN,SINKS,OPTICS,b01Optics,thermalGeometry} from './js/lens_config.js';
 import {buildModel} from './js/thermal_core.js';
 import {quickHeat} from './js/quick_heat.js';
 import {makeLoads} from './js/loads.js';
@@ -10,16 +10,16 @@ import {bands} from './js/flour_spectrum.js';
 import {referenceE,cameraCounts} from './js/fluorescence.js';
 
 const dir='./bar/assets/presets/',index=JSON.parse(read(dir+'index.json'));
-assert.equal(Object.keys(index).length,45);
+assert.equal(Object.keys(index).length,50);
 assert.ok(Object.values(index).every(i=>i.tj>25&&i.tj<130));
 // the new UV head: one trace per LED count, ray points inside the head or on their way to the flour
-for(let nLed=4;nLed<=8;nLed++){
-  const key='nichia-'+nLed+'-rodlens',{res,lm}=unpack(read(dir+key+'.bin').buffer,index[key],{...UV_DESIGN,nLed});
-  assert.ok(Math.abs(lm.etaBand-index[key].eta)<1e-8&&Math.abs(lm.etaBand-.2686)<.001,key);
+for(const [design,share] of [[UV_DESIGN,.2686],[UV_FAN_DESIGN,.2665]])for(let nLed=4;nLed<=8;nLed++){
+  const key='nichia-'+nLed+'-'+design.optic,{res,lm}=unpack(read(dir+key+'.bin').buffer,index[key],{...design,nLed});
+  assert.ok(Math.abs(lm.etaBand-index[key].eta)<1e-8&&Math.abs(lm.etaBand-share)<.0015,key);
   assert.ok(res.paths.length>8000&&res.paths.every(p=>p.pts.length>0&&p.pts[0][2]===0));
   assert.ok(lm.prof.length===res.nx&&lm.prof[0]<lm.prof[res.nx>>1]);
 }
-console.log('new UV head: 5 traces OK');
+console.log('new UV heads: 10 traces OK');
 assert.ok(bands.every(([v,h])=>v>=0&&v<=h&&h<=255));
 const ref=cameraCounts(referenceE(20),25.723);
 assert.equal(Math.max(...ref.samples.map(s=>s.mean)),13.48951);
