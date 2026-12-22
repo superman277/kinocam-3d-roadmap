@@ -255,7 +255,7 @@ export function lineMetrics(res, {bars = 2, band = 4, halfLen = 25, yCenter = 0}
     for (let ix = 0; ix < nx; ix++) {
       const x = -xHalf + (ix + 0.5) * xBin, v = head[iy * nx + ix];
       if (Math.abs(x) <= halfLen) across[iy] += v;
-      if (Math.abs(x) <= halfLen && Math.abs(y - yCenter) <= band / 2) { pBand += v; prof[ix] += v; }
+      if (Math.abs(y - yCenter) <= band / 2) { prof[ix] += v; if (Math.abs(x) <= halfLen) pBand += v; }
     }
   }
   // FWHM across the line

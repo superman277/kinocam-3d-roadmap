@@ -6,7 +6,7 @@
   <link rel="icon" href="assets/kinocam_visualizer.ico">
   <title>KinoCam — Hyperspectral 3D Instrument Console</title>
   <meta name="description" content="KinoCam dual-station VIS + NIR inline inspection 3D studio and optical lighting lab.">
-  <link rel="stylesheet" href="css/style.css?v=20261221c">
+  <link rel="stylesheet" href="css/style.css?v=uvh1">
   <style>
     #head-panel{display:block;width:100%;height:100%;border:0;min-height:0;flex:1;background:#101116}
     #head-panel[hidden],.view-head #panel-optics,.view-head #panel-thermal,.view-head #menu-view,.view-head #btn-pause,.view-head .hires-toggle{display:none!important}
@@ -19,7 +19,19 @@
 {
   "imports": {
     "three": "./vendor/cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
-    "three/addons/": "./vendor/cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+    "three/addons/": "./vendor/cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+    "./js/scene3d.js": "./js/scene3d.js?v=uvh1",
+    "./js/head_panel.js": "./js/head_panel.js?v=uvh1",
+    "./js/dims.js": "./js/dims.js?v=uvh1",
+    "./js/shaders.js": "./js/shaders.js?v=uvh1",
+    "./bar/js/bar.js": "./bar/js/bar.js?v=uvh1",
+    "./bar/js/colormaps.js": "./bar/js/colormaps.js?v=uvh1",
+    "./bar/js/flow.js": "./bar/js/flow.js?v=uvh1",
+    "./bar/js/lens_config.js": "./bar/js/lens_config.js?v=uvh1",
+    "./bar/js/stack.js": "./bar/js/stack.js?v=uvh1",
+    "./bar/js/uvhead.js": "./bar/js/uvhead.js?v=uvh1",
+    "./bar/js/uvhead_heat.js": "./bar/js/uvhead_heat.js?v=uvh1",
+    "./bar/js/uvhead_optics.js": "./bar/js/uvhead_optics.js?v=uvh1"
   }
 }
 </script>
@@ -50,7 +62,6 @@
           <button id="tab-btn-thermal" class="win-tab" type="button" role="tab"
                   aria-selected="false" aria-controls="panel-thermal" data-tab="thermal">
             Thermal
-            <span class="win-tab__tag">Holder</span>
           </button>
           <button id="tab-btn-matrix" class="win-tab" type="button" role="tab"
                   aria-selected="false" aria-controls="panel-matrix" data-tab="matrix">
@@ -100,6 +111,7 @@
             <button type="button" class="tb-menu__item" data-cam-preset="led">Illuminator Close-Up</button>
             <button type="button" class="tb-menu__item" data-cam-preset="top">Top Plan</button>
             <button type="button" class="tb-menu__item" data-cam-preset="screen">PC Screen (live image)</button>
+            <button id="btn-turntable" type="button" class="tb-menu__item" aria-pressed="false">Slow Turn</button>
             <button id="btn-reset-3d" type="button" class="tb-menu__item">Reset Camera</button>
             <div class="tb-menu__divider"></div>
             <div class="tb-menu__group">Links</div>
@@ -129,6 +141,11 @@
             </svg>
           </summary>
           <div class="tb-menu__pop tb-menu__pop--report" role="menu">
+            <div class="tb-menu__group">New UV head</div>
+            <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/uv-head/UV_line_head_build_and_service_guide.pdf">Build and service guide · PDF</a>
+            <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/uv-head/UV_line_head_drawings.pdf">Drawings · PDF</a>
+            <a class="tb-menu__item" download href="./docs/uv-head/UV_line_head.step">3D model · STEP</a>
+            <div class="tb-menu__group">Earlier B01 bar (NIR station)</div>
             <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/B01.pdf?v=mount1">B01 · design and test results</a>
             <a class="tb-menu__item" download href="./docs/B01.step?v=mount1">B01 · assembly STEP</a>
             <div class="tb-menu__group">Legacy report</div>
@@ -315,15 +332,16 @@
                 <summary class="fold__head"><span>Illumination</span></summary>
                 <div class="fold__body">
                   <div class="kv-row">
-                    <span>Drivers</span>
-                    <strong class="mono-val">2 (1 / head)</strong>
+                    <span>UV drivers</span>
+                    <strong id="head-drivers" class="mono-val">2 T-Lights, 1 per bar</strong>
                   </div>
                   <div class="kv-row">
-                    <span>UV station</span><strong id="head-count" class="mono-val">2 × 6 LEDs</strong>
+                    <span>UV station</span><strong id="head-count" class="mono-val">2 × 8 LEDs</strong>
                   </div>
                   <div class="kv-row">
-                    <span>UV power</span><strong id="head-watts" class="mono-val">36.0 W</strong>
+                    <span>UV power</span><strong id="head-watts" class="mono-val">68.3 W</strong>
                   </div>
+                  <div class="kv-row"><span>NIR driver</span><strong class="mono-val">1 for both bars</strong></div>
                   <div class="kv-row"><span>NIR station</span><strong id="nir-count" class="mono-val">2 × 6 LEDs</strong></div>
                   <div class="kv-row"><span>NIR power</span><strong id="nir-watts" class="mono-val">13.0 W</strong>
                   </div>
@@ -1217,6 +1235,6 @@
       </div>
     </form>
   </dialog>
-  <script type="module" src="js/ui.js?v=mount1"></script>
+  <script type="module" src="js/ui.js?v=uvh1"></script>
 </body>
 </html>

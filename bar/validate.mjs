@@ -1,12 +1,13 @@
-import {DEFAULT_DESIGN,NIR_DESIGN, SINKS,OPTICS,thermalGeometry,traceConfig,checkClearances} from './js/lens_config.js';
+// The earlier B01 bar only. The new UV head is checked in test.mjs.
+import {B01_DESIGN,NIR_DESIGN, SINKS,b01Optics,thermalGeometry,traceConfig,checkClearances} from './js/lens_config.js';
 import {duct} from './js/flow.js';import {traceBar,lineMetrics} from './js/optics_core.js';
 import {makeLoads} from './js/loads.js';import {buildModel,steady,transient} from './js/thermal_core.js';
 import assert from 'node:assert/strict';
-const d=process.env.BAND==='nir'?NIR_DESIGN:DEFAULT_DESIGN;
+const d=process.env.BAND==='nir'?NIR_DESIGN:B01_DESIGN;
 const sweep=process.argv[2]==='drive';
 for(let n of [10,20,40]){let {q,Re,v,pressure,hose,fins,effective,C}=duct({N:n});console.log(JSON.stringify({n,q,Re,v,pressure,hose,fins,effective,C}))}
 if(process.argv[2]==='opt'){
-for(let nLed=4;nLed<=8;nLed++)for(let optic of Object.keys(OPTICS))for(let L of [32,34,40]){
+for(let nLed=4;nLed<=8;nLed++)for(let optic of b01Optics)for(let L of [32,34,40]){
  const a={...d,nLed,optic,L},g=traceBar(traceConfig(a),{nRays:L===34?1000000:200000,keepPaths:0}),m=lineMetrics(g);
  const total=[g.flour,...Object.values(g.loss),...Object.values(g.absorbed)].reduce((a,b)=>a+b,0);
  assert(Math.abs(total-1)<1e-8 && m.etaBand>0 && m.etaBand<g.flour);

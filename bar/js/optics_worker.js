@@ -1,10 +1,11 @@
 // Ray trace of one bar off the main thread.
-import {traceBar, lineMetrics} from './optics_core.js';
+import {traceBar, lineMetrics} from './optics_core.js?v=uvh1';
+import {traceHead} from './uvhead_optics.js?v=uvh1';
 self.onmessage = (e) => {
   const {id, cfg, nRays, seed, keepPaths, bars} = e.data;
   try {
     let last = 0;
-    const res = traceBar(cfg, {nRays, seed, keepPaths, onProgress: (p) => {
+    const res = (cfg.kind === 'head' ? traceHead : traceBar)(cfg, {nRays, seed, keepPaths, onProgress: (p) => {
       if (p - last > 0.05) { last = p; self.postMessage({id, progress: p}); }
     }});
     const lm = lineMetrics(res, {bars});

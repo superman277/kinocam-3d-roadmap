@@ -1,0 +1,199 @@
+/**
+ * Heat of the UV line head. The temperature fields come from the 3D heat calculation of the design (8 LEDs, 1.1 A, 25 °C room,
+ * assets/uvhead/heat.*). They are scaled here: everything above the mean fin temperature grows with the heat, the fin temperature
+ * follows still-air convection between the fins plus radiation. Warm-up: seven masses per bar. Nothing has been measured yet.
+ */
+import {turbo} from './colormaps.js';
+
+const at = file => new URL('../assets/uvhead/' + file + '?v=uvh1', import.meta.url).href;
+export const HEAD_T_END = 7200;                         // the big heatsinks need more than an hour
+const R_JS = 3.9, R_JS_WORST = 5.7, R_BOARD = 1.7;      // K/W: LED typical / worst, board layer under one LED
+const PAD_DROP = .4, LOST = .576;                       // K over the graphite pad at the reference heat; share of the UV that stays in the head
+
+let data;
+export function loadHeat() {
+  return data ??= Promise.all([fetch(at('heat.json')).then(r => r.json()), fetch(at('heat.bin')).then(r => r.arrayBuffer())]).then(([m, b]) => unpackHeat(m, b)).catch(e => { data = null; throw e; });
+}
+export function unpackHeat(meta, buffer) {
+  const nb = meta.body.shape.reduce((a, v) => a * v), ng = meta.glass.shape.reduce((a, v) => a * v);
+  if (buffer.byteLength !== nb + ng) throw Error('Heat data incomplete');
+  return {...meta, bodyData: new Uint8Array(buffer, 0, nb), glassData: new Uint8Array(buffer, nb, ng)};
+}
+
+/** LED at current a (A) with the chip at Tj (°C). Nichia NVSU233B U365, fitted to its data sheet: 3.85 V and 1.45 W at 1 A, 25 °C. */
+export const ledAt = (a, Tj) => ({pEl: a * (3.85 + .33 * (a - 1)), pOpt: 1.45 * a * Math.max(.2, 1 - .00282 * (Tj - 25))});
+
+/** Heat (W) that one heatsink, SK 47 200 x 40 mm with upright fins of length H (m), gives to still air at a mean rise dT. */
+export function finHeat(dT, room, H = .15) {
+  if (dT <= 0) return 0;
+  const Tk = room + dT / 2 + 273.15, k = .0241 * (Tk / 273.15) ** .9, mu = 1.716e-5 * (Tk / 273.15) ** 1.5 * (273.15 + 111) / (Tk + 111);
+  const nu = mu / (1.1839 * 298.15 / Tk), Pr = .71, beta = 1 / Tk, s = 7.25e-3, hf = .03;
+  const El = 9.81 * beta * dT * s ** 3 / nu ** 2 * Pr * s / H, h = (576 / El ** 2 + 2.873 / Math.sqrt(El)) ** -.5 * k / s;
+  const m = Math.sqrt(2 * h / (200 * 2.7e-3)) * hf, eta = Math.tanh(m) / m, Ra = 9.81 * beta * dT * H ** 3 / nu ** 2 * Pr;
+  const rad = .85 * 5.67e-8 * .1 * H * ((room + dT + 273.15) ** 4 - (room + 273.15) ** 4);
+  return 2 * (h * 9 * (2 * hf + 6e-3) * H * eta * dT + .59 * Ra ** .25 * k / H * (8 * 1.5e-3 + 2 * 5e-3) * H * dT + rad);
+}
+function finRise(P, room) {
+  let lo = 0, hi = 150;
+  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (finHeat(m, room) < P) lo = m; else hi = m; }
+  return (lo + hi) / 2;
+}
+
+/** Steady state and warm-up of one bar. d: {nLed, current, ambient}. */
+export function headHeat(D, d) {
+  const a = d.current, n = d.nLed, room = d.ambient, ref = D.heat;
+  let chip = room + 50, e, led, lost, P, S, f;
+  for (let i = 0; i < 12; i++) {
+    e = ledAt(a, chip); led = n * (e.pEl - e.pOpt); lost = n * e.pOpt * LOST; P = led + lost; S = finRise(P, room); f = P / (ref.led + ref.lost);
+    chip = room + S + D.board * f + PAD_DROP * led / ref.led + (led / n) * (R_JS + R_BOARD);
+  }
+  const g = lost / ref.lost, q = led / n, seat = room + S + D.board * f, board = seat + PAD_DROP * led / ref.led, leg = room + S + D.leg * f;
+  const st = {room, a, n, S, f, g, q, led, lost, P, seat, board, leg, fins: room + S, chip, worst: board + q * (R_JS_WORST + R_BOARD), carrier: room + S + D.carrier * f,
+    rails: leg + D.rails * g, rod: leg + D.rod * g, filter: leg + D.filter * g, filterEdge: leg + D.filterEdge * g, lens: leg + D.lens * g, pEl: n * e.pEl, pOpt: n * e.pOpt};
+  // ---- warm-up: heatsink, carrier, board, rails, rod, filter, lens
+  const J = D.J, Pf = ref.filter * g, Pl = .45 * Pf, Tc = st.carrier - room;
+  const G = {cs: P / Math.max(Tc - S, .01), bc: led / Math.max(board - room - Tc, .01), rc: lost / Math.max(st.rails - room - Tc, .01), fr: Pf / Math.max(st.filter - st.rails, .01), lr: Pl / Math.max(st.lens - st.rails, .01), or: J.rod / 160};
+  const T = {s: 0, c: 0, b: 0, r: 0, o: 0, f: 0, l: 0}, hist = [], dt = .25, Q = Float64Array.from({length: 151}, (_, i) => finHeat(i, room));
+  const lose = x => { const i = Math.min(149, Math.max(0, x | 0)); return Q[i] + (x - i) * (Q[i + 1] - Q[i]); };
+  let next = 0;
+  for (let k = 0, t = 0; t <= HEAD_T_END + .01; k++, t = k * dt) {
+    if (t >= next - 1e-6) {
+      hist.push({t, S: T.s, c: T.c, b: T.b, r: T.r, o: T.o, f: T.f, l: T.l, tj: room + T.b + (t > .5 ? q * (R_JS + R_BOARD) : t > 0 ? q * R_JS : 0)});
+      next += t < 60 ? 2 : t < 900 ? 15 : 60;
+    }
+    const qc = G.cs * (T.c - T.s), qb = G.bc * (T.b - T.c), qr = G.rc * (T.r - T.c), qf = G.fr * (T.f - T.r), ql = G.lr * (T.l - T.r);
+    T.s += dt * (qc - lose(T.s)) / J.sink; T.c += dt * (qb + qr - qc) / J.carrier; T.b += dt * (led - qb) / J.board;
+    T.r += dt * (lost - Pf - Pl + qf + ql - qr) / J.rails; T.f += dt * (Pf - qf) / J.filter; T.l += dt * (Pl - ql) / J.lens; T.o += dt * G.or * (T.r - T.o) / J.rod;
+  }
+  const end = hist.at(-1), share = (x, y) => y > .01 ? Math.min(1, Math.max(0, x / y)) : 1;
+  // the factors that turn the steady fields into the fields at a time t (Infinity = steady)
+  function at(t) {
+    if (!(t < Infinity)) return {t: Infinity, S, body: 1, rails: 1, rod: 1, filter: 1, lens: 1, chip, board, fins: st.fins, carrier: st.carrier, filterMax: st.filter, lensMax: st.lens, worst: st.worst};
+    let i = 0; while (i + 1 < hist.length && hist[i + 1].t <= t) i++;
+    const p = hist[i], w = hist[Math.min(i + 1, hist.length - 1)], x = w.t > p.t ? (t - p.t) / (w.t - p.t) : 0, h = {}; for (const key in p) h[key] = p[key] + x * (w[key] - p[key]);
+    const body = share(h.c - h.S, st.carrier - room - S), legNow = room + h.S + D.leg * f * body, k = (v, full) => share(room + v - legNow, full);
+    const rails = k(h.r, st.rails - leg), filter = k(h.f, st.filter - leg), lens = k(h.l, st.lens - leg);
+    return {t, S: h.S, body, rails, rod: k(h.o, st.rod - leg), filter, lens, chip: h.tj, board: room + h.b, fins: room + h.S, carrier: room + h.c, filterMax: legNow + D.filter * g * filter, lensMax: legNow + D.lens * g * lens, worst: h.tj + (st.worst - chip) * (t > .5 ? 1 : 0)};
+  }
+  const target = room + .95 * (chip - room), t95 = hist.find(h => h.tj >= target)?.t ?? null;
+  const snaps = hist.map(h => { const s = at(h.t); return {t: h.t, hist: {t: h.t, tj: s.chip, filterMax: s.filterMax, boardMax: s.board, heatsinkMean: s.fins, pOpt: e.pOpt}}; });
+  return {data: D, steady: st, at, snaps, t95, tj: chip, end, field: s => fieldAt(D, st, s)};
+}
+
+/** Temperature (°C) at a point of the assembled head, by part. Y, Z: head frame (mirror image for the other bar); u, w: bar frame. */
+function fieldAt(D, st, s) {
+  const B = D.body, [nz, ny, nx, nc] = B.shape, G = D.glass, [nw, nu, ng] = G.shape, base = st.room + s.S, legNow = base + D.leg * st.f * s.body;
+  const lerp = (a, i, j, t) => a[i] + (a[j] - a[i]) * t, clamp = (v, n) => Math.max(0, Math.min(n - 1, v));
+  function body(ch, x, y, z) {
+    const X = clamp((Math.abs(x) - B.x0) / B.dx - .5, nx), Y = clamp((Math.abs(y) - B.y0) / B.dy - .5, ny), Z = clamp((z - B.z0) / B.dz - .5, nz);
+    const i = X | 0, j = Y | 0, k = Z | 0, i1 = Math.min(nx - 1, i + 1), j1 = Math.min(ny - 1, j + 1), k1 = Math.min(nz - 1, k + 1), a = D.bodyData, id = (p, q, r) => ((r * ny + q) * nx + p) * nc + ch;
+    const v00 = lerp(a, id(i, j, k), id(i1, j, k), X - i), v10 = lerp(a, id(i, j1, k), id(i1, j1, k), X - i), v01 = lerp(a, id(i, j, k1), id(i1, j, k1), X - i), v11 = lerp(a, id(i, j1, k1), id(i1, j1, k1), X - i);
+    const v0 = v00 + (v10 - v00) * (Y - j), v1 = v01 + (v11 - v01) * (Y - j), [lo, hi] = B.range[ch];
+    return base + (lo + (v0 + (v1 - v0) * (Z - k)) / 255 * (hi - lo)) * st.f * s.body;
+  }
+  function glass(ch, u, w) {
+    const U = clamp((Math.abs(u) - G.u0) / G.d - .5, nu), W = clamp((w - G.w0) / G.d - .5, nw), i = U | 0, j = W | 0, i1 = Math.min(nu - 1, i + 1), j1 = Math.min(nw - 1, j + 1), a = D.glassData, id = (p, q) => (q * nu + p) * ng + ch;
+    const v0 = lerp(a, id(i, j), id(i1, j), U - i), v1 = lerp(a, id(i, j1), id(i1, j1), U - i), [lo, hi] = G.range[ch], k = [s.rails, s.rod, s.filter, s.lens][ch];
+    return legNow + (lo + (v0 + (v1 - v0) * (W - j)) / 255 * (hi - lo)) * st.g * k;
+  }
+  return {carrier: (x, y, z) => body(0, x, y, z), sink: (x, y, z) => body(1, x, Math.min(Math.abs(y), 46.5), z), rail: (u, w) => glass(0, u, w), rod: (u, w) => glass(1, u, w), filter: (u, w) => glass(2, u, w), lens: (u, w) => glass(3, u, w), board: s.board, chip: s.chip};
+}
+
+/* ------------------------------------------------------------------ drawings of the solved sections */
+const RAD = Math.PI / 180, SI = Math.sin(31 * RAD), CO = Math.cos(31 * RAD), LL = 45.25;
+export const headYZ = (u, w) => [(LL - w) * SI + u * CO, (LL - w) * CO - u * SI];
+const headUW = (y, z) => [y * CO - z * SI, LL - (y * SI + z * CO)];
+
+/** One picture per part, clipped to the true outline: sharp edges at any size. */
+function paintPart(ctx, path, box, value, lo, hi, res) {
+  const [x0, y0, x1, y1] = box, w = Math.max(1, Math.ceil((x1 - x0) / res)), h = Math.max(1, Math.ceil((y1 - y0) / res)), img = new ImageData(w, h), k = 1 / Math.max(1e-6, hi - lo);
+  let hot = -Infinity, at = null;
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const x = x0 + (i + .5) * res, y = y0 + (j + .5) * res, v = value(x, y), c = turbo(Math.max(0, Math.min(1, (v - lo) * k))), o = (j * w + i) * 4;
+    img.data[o] = 255 * c[0]; img.data[o + 1] = 255 * c[1]; img.data[o + 2] = 255 * c[2]; img.data[o + 3] = 255;
+    if (v > hot + 1e-6 || v > hot - 1e-6 && Math.abs(x) < Math.abs(at[0])) { hot = v; at = [x, y]; }      // of equal ones the most central
+  }
+  const off = new OffscreenCanvas(w, h); off.getContext('2d').putImageData(img, 0, 0);
+  ctx.save(); ctx.clip(path, 'evenodd'); ctx.imageSmoothingEnabled = true; ctx.drawImage(off, x0, y0, w * res, h * res); ctx.restore();
+  return {hot, at};
+}
+const poly = pts => { const p = new Path2D(); pts.forEach(([x, y], i) => i ? p.lineTo(x, y) : p.moveTo(x, y)); p.closePath(); return p; };
+const boxOf = pts => [Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))];
+const arc = (cu, cw, r, a0, a1, n) => Array.from({length: n + 1}, (_, i) => { const a = a0 + (a1 - a0) * i / n; return [cu + r * Math.cos(a), cw + r * Math.sin(a)]; });
+
+/**
+ * Section across the line at an LED. The context has to be scaled to mm with x = Y and y = -Z.
+ * bars: [1, -1] for both. Returns the hottest point.
+ */
+export function sectionAcross(ctx, H, s, lo, hi, {bars = [1, -1], x = 3.16, res = .5, line = .18, fins = true, glass = true, edge = 'rgba(6,8,12,.55)', neutral = '#343a46'} = {}) {
+  const g = H.geo, T = H.field(s); let best = {hot: -Infinity};
+  for (const b of bars) {
+    const P = (u, w) => { const [y, z] = headYZ(u, w); return [b * y, -z]; }, out = [], uw = pts => pts.map(p => P(...p));
+    const add = (pts, value, r = res) => out.push([pts, value, r]);
+    const k = g.sink, y0 = k.y, z0 = k.z0, z1 = k.z0 + k.len, rect = (ya, yb, za, zb) => [[b * ya, -za], [b * yb, -za], [b * yb, -zb], [b * ya, -zb]], inBar = f => (X, Y) => { const [u, w] = headUW(b * X, -Y); return f(u, w); };
+    if (fins) add(rect(y0 + k.base, y0 + k.h, z0, z1), (X, Y) => T.sink(x, X, -Y) - .3, 1);
+    add(rect(y0, y0 + k.base, z0, z1), (X, Y) => T.sink(x, X, -Y), 1);
+    add(g.carrier.map(([y, z]) => [b * y, -z]), (X, Y) => T.carrier(x, X, -Y), 1);
+    if (glass) {
+    add(uw([[-12.3, -2.33], [12.3, -2.33], [12.3, -.73], [-12.3, -.73]]), () => T.board, 1);
+    add(uw([[-1.75, -.68], [1.75, -.68], [1.75, .55], [-1.75, .55]]), () => T.chip, 1);
+    for (const m of [1, -1]) {
+      add(uw(g.rail.map(([u, w]) => [m * u, w])), inBar(T.rail));
+      add(uw(arc(m * g.cord[0], g.cord[1], g.cord[2] / 2, 0, 2 * Math.PI, 20)), inBar(T.rail), .3);
+    }
+    add(uw(arc(0, g.rodW, g.rodD / 2, 0, 2 * Math.PI, 56)), inBar(T.rod), .4);
+    const f = g.filtWidth / 2; add(uw([[-f, g.filtW0], [f, g.filtW0], [f, g.filtW0 + g.filtT], [-f, g.filtW0 + g.filtT]]), inBar(T.filter), .25);
+    add(uw(lensOutline(g)), inBar(T.lens), .3);
+    }
+    // housing: no heat calculated, only its outline
+    ctx.fillStyle = neutral;
+    for (const r of [rect(12.6, 14.1, 57, 130.3), rect(38.7, 40.2, 8, 30.9), rect(12.4, 36.6, 131.9, 133.4)]) ctx.fill(poly(r));
+    for (const [pts, value, r] of out) {
+      const path = poly(pts), h = paintPart(ctx, path, boxOf(pts), value, lo, hi, r); if (h.hot > best.hot) best = h;
+      ctx.strokeStyle = edge; ctx.lineWidth = line; ctx.stroke(path);
+    }
+    if (fins) { ctx.strokeStyle = 'rgba(6,8,12,.35)'; ctx.lineWidth = line; ctx.beginPath(); ctx.moveTo(b * (y0 + k.base), -z0); ctx.lineTo(b * (y0 + k.base), -z1); ctx.stroke(); }
+  }
+  return best;
+}
+export const lensOutline = g => { const c = g.lensW0 + g.lensCT - g.lensR, h = g.lensWidth / 2, a = Math.asin(h / g.lensR); return [[-h, g.lensW0], [h, g.lensW0], ...arc(0, c, g.lensR, Math.PI / 2 - a, Math.PI / 2 + a, 24)]; };
+
+/** Section along the line through the light axis. Context in mm, x along the line, y = -(distance above the flour along the axis). */
+export function sectionAlong(ctx, H, s, lo, hi, {top = 112, line = .18, res = .5} = {}) {
+  const g = H.geo, T = H.field(s), Yw = w => -(LL - w), k = g.sink; let best = {hot: -Infinity};
+  const yz = w => headYZ(0, w), wOf = y => LL - y / SI;                       // the axis leaves the carrier and enters the heatsink here
+  const wBack = wOf(37), w0 = wOf(k.y), w1 = wOf(k.y + k.base), wt = LL - top, add = (x0, x1, wa, wb, value, r = res) => {
+    const pts = [[x0, Yw(wa)], [x1, Yw(wa)], [x1, Yw(wb)], [x0, Yw(wb)]], path = poly(pts), h = paintPart(ctx, path, boxOf(pts), value, lo, hi, r); if (h.hot > best.hot) best = h;
+    ctx.strokeStyle = 'rgba(6,8,12,.5)'; ctx.lineWidth = line; ctx.stroke(path);
+  }, W = Y => LL + Y;
+  for (let i = 0; i < 18; i++) { const c = -85 + 10 * i; add(c - 1.35, c + 1.35, wt, w1, (X, Y) => { const [y, z] = yz(W(Y)); return T.sink(X, y, z) - .3; }, 1); }
+  for (const m of [-1, 1]) add(m > 0 ? 92.6 : -100, m > 0 ? 100 : -92.6, wt, w1, (X, Y) => { const [y, z] = yz(W(Y)); return T.sink(X, y, z) - .3; }, 1);
+  add(-100, 100, w1, w0, (X, Y) => { const [y, z] = yz(W(Y)); return T.sink(X, y, z); }, 1);
+  add(-g.carLen / 2, g.carLen / 2, wBack, -2.5, (X, Y) => { const [y, z] = yz(W(Y)); return T.carrier(X, y, z); }, 1);
+  ctx.fillStyle = '#343a46'; for (const m of [-1, 1]) ctx.fillRect(m > 0 ? 25.25 : -27.25, Yw(1), 2, 39);
+  add(g.pcb[0], g.pcb[1], -2.33, -.73, () => T.board, 1);
+  const pitch = 50.5 / H.steady.n;
+  for (let i = 0; i < H.steady.n; i++) { const c = (i - (H.steady.n - 1) / 2) * pitch; add(c - 1.75, c + 1.75, -.68, .55, () => T.chip, 1); }
+  add(-25, 25, 1.15, 11.15, (X, Y) => T.rod(0, W(Y)), .5);
+  add(-25, 25, g.filtW0, g.filtW0 + g.filtT, (X, Y) => T.filter(0, W(Y)), .5);
+  add(-25, 25, g.lensW0, g.lensW0 + g.lensCT, (X, Y) => T.lens(0, W(Y)), .5);
+  return best;
+}
+
+/** The ZWB2 filter seen along the light. along: relative absorbed light per mm of x (from the ray trace). Context in mm, y = -u. */
+export function sectionFilter(ctx, H, s, lo, hi, along, {line = .1} = {}) {
+  const T = H.field(s), mid = H.data.glass; let best = {hot: -Infinity};
+  const edge = T.filter(6, 23.05), pts = [[-25, -6], [25, -6], [25, 6], [-25, 6]], path = poly(pts);
+  for (const m of [1, -1]) { const q = [[-25.25, -m * 6], [25.25, -m * 6], [25.25, -m * 8.4], [-25.25, -m * 8.4]], h = paintPart(ctx, poly(q), boxOf(q), (X, Y) => T.rail(Math.abs(Y), 23), lo, hi, .5); if (h.hot > best.hot) best = h; }
+  const h = paintPart(ctx, path, boxOf(pts), (X, Y) => edge + (T.filter(Y, 23.05) - edge) * along(X), lo, hi, .25); if (h.hot > best.hot) best = h;
+  ctx.strokeStyle = 'rgba(6,8,12,.6)'; ctx.lineWidth = line; ctx.stroke(path);
+  return best;
+}
+/** Absorbed light along the filter, smoothed over the reach of heat in the glass (about 4 mm), 1 in the middle. */
+export function filterProfile(trace) {
+  const {filtMap, nfx, nfu, fx} = trace, half = nfx * fx / 2, row = new Float64Array(nfx);
+  for (let j = 0; j < nfu; j++) for (let i = 0; i < nfx; i++) row[i] += filtMap[j * nfx + i];
+  const sm = row.map((_, i) => { let s = 0, w = 0; for (let k = -16; k <= 16; k++) { let j = i + k; if (j < 0) j = -1 - j; if (j >= nfx) j = 2 * nfx - 1 - j; const g = Math.exp(-((k * fx / 4) ** 2)); s += g * row[j]; w += g; } return s / w; });
+  let mid = 0, c = 0; for (let i = 0; i < nfx; i++) if (Math.abs((i + .5) * fx - half) < 10) { mid += sm[i]; c++; } mid /= c || 1;
+  return x => { const p = Math.max(0, Math.min(nfx - 1.001, (x + half) / fx - .5)), i = p | 0; return (sm[i] + (sm[Math.min(nfx - 1, i + 1)] - sm[i]) * (p - i)) / (mid || 1); };
+}

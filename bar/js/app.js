@@ -1,17 +1,18 @@
 /**
- * KinoCam rod-lens UV line: Lighting Lab (Monte Carlo ray trace, both bars) and Thermal (0.5 mm 3D
- * voxel model, steady state + 60 min warm-up). Same console layout as the KinoCam repo.
- * All numbers are simulation estimates; see the design document for assumptions.
+ * KinoCam light heads: Lighting Lab (Monte Carlo ray trace, both bars) and Thermal (temperatures and warm-up).
+ * UV station: the new UV line head. NIR station, and comparison at the UV station: the earlier B01 bar.
+ * All numbers are simulation estimates; see the design documents for assumptions.
  */
-import {preset} from './presets.js';
+import {preset, presetTj} from './presets.js';
 import {smoothField} from '../../js/shaders.js';
 import {fluorescence} from './fluorescence.js';
-import {headDimensions} from './head_dims.js?v=mount1';
+import {headDimensions} from './head_dims.js';
 import {SINKS} from './lens_config.js';
 import {duct} from './flow.js';
-import {DEFAULT_DESIGN,NIR_DESIGN, LEDS, OPTICS, traceConfig, checkClearances, lensLayout, ledPoint, toWorld,
-  SLOT_HALF, WALL_IN, WALL_OUT, BOARD_T} from './lens_config.js';
-import {createScene} from './scene.js?v=mount1';
+import {UV_DESIGN,B01_DESIGN,NIR_DESIGN, LEDS, OPTICS, HEAD_SINK, traceConfig, checkClearances, lensLayout, ledPoint, toWorld,
+  isHead, opticsFor, baseFor, withOptic, stringPower, CHANNEL_W, thermalGeometry} from './lens_config.js';
+import {createScene} from './scene.js';
+import {loadHeat, headHeat, HEAD_T_END, sectionAcross, sectionAlong, sectionFilter, filterProfile, headYZ} from './uvhead_heat.js';
 import {makeFloatingWindow} from './floating_windows.js';
 import {turbo, turboCss, heatGradient, inferno, infernoGradient} from './colormaps.js';
 
@@ -25,12 +26,20 @@ function paintSlider(el) {
   const pct = mx > mn ? Math.max(0, Math.min(100, (100 * (v - mn)) / (mx - mn))) : 0;
   el.style.setProperty('--fill', pct.toFixed(2) + '%');
 }
-// Best distances per optic at 35° with the filter on the LEDs (tools/presets.mjs, 1 M rays).
-const PRESETS=OPTICS;
+/** A number that glides to its new value. */
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+function roll(el, value, digits = 2, unit = '') {
+  if (!el) return;
+  const write = v => { el.textContent = v.toFixed(digits) + unit; }, from = el._to;
+  cancelAnimationFrame(el._raf); el._to = value;
+  if (from === undefined || !Number.isFinite(from) || calm.matches || document.hidden || Math.abs(from - value) < .5 * 10 ** -digits) { write(value); return; }
+  const start = performance.now(), step = now => { const k = Math.min(1, Math.max(0, (now - start) / 420)), e = 1 - (1 - k) ** 3; write(from + (value - from) * e); if (k < 1) el._raf = requestAnimationFrame(step); };
+  el._raf = requestAnimationFrame(step);
+}
 const BAND_AREA_CM2 = 5.0 * 0.4, BIN_CM2 = 0.05 * 0.025;
 
 const state = {
-  d: clone(DEFAULT_DESIGN), tab: 'optics', nRays: 1000000, showRays: true, advanced:false, smooth:true, showSpill: true, nShow: 128,
+  d: clone(UV_DESIGN), tab: 'optics', nRays: 1000000, showRays: true, advanced:false, smooth:true, showSpill: true, nShow: 128,
   trace: null, lm: null, traceKey: '', optId: 0, list: {}, listKey: '',
   th: {id: 0, worker: null, info: null, nodeOf: null, mat: null, steady: null, snaps: [], key: '', stale: true, busy: false,
     t: 3600, steadyView: true, playing: false, speed: 60, plane: 'uw', scale: 'absolute', mesh: 0.5, last: 0},
@@ -43,6 +52,25 @@ let opticsWorker,listWorker;
 const scene = createScene($('lab-viewport-stage'));
 scene.setDesign(state.d);
 scene.setMode('optics');
+for(const id of ['lab-status','th-status'])$(id).textContent='Loading the 3D head…';
+scene.onReady(()=>{for(const id of ['lab-status','th-status'])if($(id).textContent.startsWith('Loading the 3D'))$(id).textContent=''});
+// the drawer contact of the new head: light only while both drawers are in
+scene.onLight(on=>{
+  const out=!on&&scene.drawerOut();
+  $('lab-status').textContent=out?'Light off: a drawer is out':'';
+  $('ray-key').classList.toggle('is-off',!on);$('lab-map-window').classList.toggle('is-dark',out);
+});
+/** Temperatures of the new head: loaded once, then every setting is worked out at once. */
+let heatData=null;
+loadHeat().then(D=>{heatData=D;if(isHead(state.d)){if(state.lm){renderLabKpis();renderList();drawMap()}if(state.tab==='thermal')runThermal()}})
+  .catch(e=>{console.error(e);$('th-status').textContent='Heat data could not be loaded'});
+let headMemo={};
+function headState(d){
+  const key=[d.nLed,d.current,d.ambient].join();
+  if(headMemo.key!==key){const H=headHeat(heatData,d);H.geo=headGeo;headMemo={key,H}}
+  return headMemo.H;
+}
+let headGeo=null;fetch(new URL('../assets/uvhead/uvhead.json?v=uvh1',import.meta.url)).then(r=>r.json()).then(j=>{headGeo=j.geo;headMemo={};if(isHead(state.d)&&state.tab==='thermal')runThermal()});
 const dimensions=headDimensions(scene,()=>state.d);
 const flour=fluorescence(fitCanvas,{onVisibilityChange:()=>syncRightWindows()});
 dimensions.onTab('optics');
@@ -60,6 +88,14 @@ for(const b of document.querySelectorAll('[data-head]'))b.onclick=()=>{
 };
 function ledPower(Tj) { return ledPoint(state.d, Tj); }
 function hotTj() { const s = state.th.steady; return s && state.th.key === designKey(state.d) ? s.tj : null; }
+/** LED temperature at which the light is given: the solved one, else the stored one of the standard setting, scaled with the power. */
+function warmTj(d = state.d) {
+  if (isHead(d)) return heatData ? headState(d).tj : presetTj(d) ?? 77;
+  const hot = d === state.d ? hotTj() : null; if (hot !== null) return hot;
+  const ref = presetTj(d), base = baseFor(d.led, d.optic), W = x => x.current * LEDS[x.led].vf(x.current, 60);
+  return d.ambient + ((ref ?? 75) - 25) * W(d) / W(base);
+}
+const tEnd = () => isHead(state.d) ? HEAD_T_END : 3600;
 function setSeg(groupEl, attr, value) {
   for (const b of groupEl.querySelectorAll(`[${attr}]`)) {
     const on = String(b.getAttribute(attr)) === String(value);
@@ -78,7 +114,7 @@ function fitCanvas(c, Hcss) {
 /* ---------------- tabs, rails, drawers ---------------- */
 for (const btn of document.querySelectorAll('.win-tab')) btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 function switchTab(tab){
-  if(tab==='thermal'&&exploded)toggleExplode();
+  if(tab==='thermal'){if(exploded)toggleExplode();if(scene.drawerOut())toggleDrawer()}
   if(state.tab!==tab && secState.active)scene.setSectionActive(false);
   if(scene.inspecting())showSplit('');
   state.tab=tab;clearTimeout(tThermal);dimensions.onTab(tab);
@@ -89,6 +125,7 @@ function switchTab(tab){
   $('panel-optics').hidden = tab !== 'optics';
   $('panel-thermal').hidden = tab !== 'thermal';
   const stageEl = $(tab === 'optics' ? 'lab-viewport-stage' : 'thermal-viewport-stage');
+  if(scene.turning())scene.setTurn(false);
   scene.attach(stageEl);
   if ($('section-panel') && $('section-panel').parentElement !== stageEl) stageEl.appendChild($('section-panel'));
   scene.preset('closeup');
@@ -109,21 +146,23 @@ function syncRightWindows() {
     }
   }
   const activeWin = state.tab === 'thermal' ? thWin : mapWin;
-  const dockW = activeWin && !activeWin.hidden && !activeWin.classList.contains('is-min')
+  const dockW = exploded && state.tab !== 'thermal' ? 0 : activeWin && !activeWin.hidden && !activeWin.classList.contains('is-min')
     ? (activeWin.offsetWidth || 350)
     : (state.tab === 'optics' && flOpen ? (fl.offsetWidth || 350) : 0);
   scene.setRightDockWidth(dockW);
 }
 function wireRail(attr, prefix, titleEl, titles) {
   for (const b of document.querySelectorAll(`[${attr}]`)) b.addEventListener('click', () => {
-    const name = b.getAttribute(attr);
-    b.closest('.studio-layout').classList.remove('is-collapsed');
+    const name = b.getAttribute(attr), layout = b.closest('.studio-layout');
+    // a second tap on the open panel's own button closes it, as in the Instrument tab
+    if (!layout.classList.contains('is-collapsed') && b.classList.contains('is-active')) { layout.classList.add('is-collapsed'); setTimeout(() => scene.resize(), 50); return; }
+    layout.classList.remove('is-collapsed'); setTimeout(() => scene.resize(), 50);
     for (const o of document.querySelectorAll(`[${attr}]`)) { const on = o === b; o.classList.toggle('is-active', on); o.setAttribute('aria-pressed', String(on)); }
     for (const p of document.querySelectorAll(`.drawer-pane[id^="${prefix}"]`)) { const on = p.id === prefix + name; p.hidden = !on; p.classList.toggle('is-active', on); }
     $(titleEl).textContent = titles[name] || name;
     if(attr==='data-th-drawer'){
       if(name==='split')showSplit(splitChoice);
-      if(name==='dims'&&scene.inspecting())showSplit('');
+      else if(scene.inspecting())showSplit('');            // the split view belongs to its own panel
     }
     if (prefix === 'th-drawer-' && name === 'sink') requestAnimationFrame(() => renderSinkFacts());
   });
@@ -135,8 +174,10 @@ $('btn-th-rail-collapse').addEventListener('click', () => { $('thermal-layout').
 for(const key of ['lab','th'])$('btn-'+key+'-drawer-close').onclick=()=>$('btn-'+key+'-rail-collapse').click();
 for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => {
   if(exploded)toggleExplode();
+  if(scene.drawerOut())toggleDrawer();
   if(scene.inspecting())showSplit('');
   scene.preset(b.dataset.view);
+  if(state.tab==='thermal'&&isHead(state.d))paintThermal(true);
   for (const o of b.parentElement.querySelectorAll('[data-view]')) o.classList.toggle('is-active', o === b);
 });
 /* ---------------- SolidWorks-style Section View UI ---------------- */
@@ -170,10 +211,11 @@ function syncSectionUi(s) {
   if ($('sec-flip')) $('sec-flip').classList.toggle('is-active', s.flipped);
   if ($('sec-gizmo')) $('sec-gizmo').checked = s.showGizmo;
 }
-scene.onSectionChange(syncSectionUi);
+scene.onSectionChange(s=>{syncSectionUi(s);if(state.tab==='thermal'&&isHead(state.d))paintThermal(true)});
 for (const b of document.querySelectorAll('[data-section-btn]')) {
   b.addEventListener('click', () => {
     if (exploded) toggleExplode();
+    if(scene.drawerOut())toggleDrawer();
     if(scene.inspecting())showSplit('');
     scene.toggleSectionButton();
   });
@@ -211,20 +253,40 @@ $('th-bar').style.background = heatGradient;
 
 /* ---------------- controls ---------------- */
 let exploded=false;
+function markViews(name){for(const b of $('lab-viewport-stage').querySelectorAll('[data-view]'))b.classList.toggle('is-active',b.dataset.view===name)}
 function toggleExplode(){
- exploded=!exploded;scene.explode(exploded);
+  if(!exploded&&scene.drawerOut())toggleDrawer();
+  exploded=!exploded;
   if(exploded)flour.close();
   $('fl-action').hidden=exploded||isNir();
- $('lab-map-window').style.visibility=exploded?'hidden':'';
+  $('lab-map-window').style.visibility=exploded?'hidden':'';
+  $('ray-key').style.visibility=exploded?'hidden':'';
+  $('exploded').classList.toggle('is-active',exploded);$('exploded').textContent=exploded?'Assemble':'Explode bar';
+  markViews(exploded?'':'closeup');syncRightWindows();
+  scene.explode(exploded);
   if(!exploded&&state.lm)renderLabKpis();
- $('exploded').classList.toggle('is-active',exploded);$('exploded').textContent=exploded?'Assemble':'Explode bar';
 }
 $('exploded').onclick=toggleExplode;
-{
-  const el = $('sink-choice');
-  el.innerHTML = Object.entries(SINKS).map(([k, s]) => '<option value="' + k + '">' + s.label + '</option>').join('');
-  el.onchange = () => { state.d.sink = el.value; state.d.hs = clone(SINKS[el.value]); changed('sink'); };
+/** Service view of the new head: one thumb screw, then the drawer with rod, filter and lens slides out. */
+function toggleDrawer(){
+  const on=!scene.drawerOut();
+  if(on&&exploded)toggleExplode();
+  $('btn-drawer').classList.toggle('is-active',on);$('btn-drawer').textContent=on?'Push drawer in':'Pull drawer';
+  $('btn-drawer').setAttribute('aria-pressed',String(on));
+  markViews(on?'':'closeup');
+  scene.setDrawer(on);
 }
+$('btn-drawer').onclick=toggleDrawer;
+for(const b of document.querySelectorAll('[data-turn]'))b.onclick=()=>scene.setTurn(!scene.turning());
+scene.onTurn(on=>{for(const b of document.querySelectorAll('[data-turn]')){b.classList.toggle('is-active',on);b.setAttribute('aria-pressed',String(on))}});
+function fillSinks(){
+  const el=$('sink-choice'),head=isHead(state.d),want=head?'head':'b01';
+  if(el.dataset.kind===want)return;
+  el.dataset.kind=want;
+  el.innerHTML=head?'<option value="sk47">'+HEAD_SINK.label+'</option>':Object.entries(SINKS).map(([k,s])=>'<option value="'+k+'">'+s.label+'</option>').join('');
+  el.disabled=head;
+}
+$('sink-choice').onchange=e=>{state.d.sink=e.target.value;state.d.hs=clone(SINKS[e.target.value]);changed('sink')};
 const cosine=Math.cos(35*Math.PI/180);
 
 $('seg-nled').addEventListener('click', e => { const b = e.target.closest('[data-nled]'); if (!b) return; if(+b.dataset.nled===state.d.nLed)return;
@@ -242,7 +304,9 @@ for (const [id, set, kind, advOnly] of sliders) $(id)?.addEventListener('input',
   set(+e.target.value);
   changed(kind);
 });
-$('btn-preset').onclick=()=>{state.d.L=34;state.d.hFlour=0;changed()};
+$('btn-preset').onclick=()=>{state.d.L=baseFor(state.d.led,state.d.optic).L;state.d.hFlour=0;changed()};
+$('chk-flow').onchange=e=>scene.setFlow(e.target.checked);
+$('chk-air').onchange=e=>scene.setAir(e.target.checked);
 $('chk-rays').addEventListener('change', e => { state.showRays = e.target.checked; drawRays(); if (!state.smooth) drawMap(); });
 $('chk-spill').addEventListener('change', e => { state.showSpill = e.target.checked; drawRays(); if (!state.smooth) drawMap(); });
 $('chk-ko').addEventListener('change', e => scene.setKeepout(e.target.checked));
@@ -280,7 +344,7 @@ $('th-ambient').addEventListener('input', updateAmbient);
 $('seg-mesh').addEventListener('click', e => { const b = e.target.closest('[data-mesh]'); if (!b) return; state.th.mesh = +b.dataset.mesh; setSeg($('seg-mesh'), 'data-mesh', state.th.mesh);  });
 $('seg-plane').addEventListener('click', e => { const b = e.target.closest('[data-plane]'); if (!b) return; state.th.plane = b.dataset.plane; setSeg($('seg-plane'), 'data-plane', state.th.plane); paintThermal(true); });
 $('seg-scale').addEventListener('click', e => { const b = e.target.closest('[data-scale]'); if (!b) return; state.th.scale = b.dataset.scale; setSeg($('seg-scale'), 'data-scale', state.th.scale); paintThermal(true); });
-$('chk-cut').addEventListener('change', e => { if(scene.inspecting())showSplit(''); if (state.th.info) scene.setCut(e.target.checked, cutX()); });
+$('chk-cut').addEventListener('change', e => { if(scene.inspecting())showSplit(''); if (state.th.info||isHead(state.d)) scene.setCut(e.target.checked, cutX()); if(isHead(state.d))paintThermal(true); });
 $('btn-th-solve').onclick=()=>{if(state.advanced&&state.tab==='thermal')runThermal(true)};
 
 let splitChoice='bar';
@@ -290,7 +354,9 @@ function showSplit(kind){
   if(kind)splitChoice=kind;
   scene.inspect(kind,gap,heat);
   $('split-gap-row').hidden=kind==='mount';
-  $('split-value').textContent=gap+' mm';
+  // the parts of the new head move different ways: a share of the drawn spread instead of one distance
+  $('split-value').textContent=isHead(state.d)?Math.round(gap*12.5)+' %':gap+' mm';
+  $('split-end').textContent=isHead(state.d)?'Wide apart':'18 mm';
   $('split-gap').style.setProperty('--fill',100*gap/+$('split-gap').max+'%');
   $('split-heat').textContent=heat?'Heat on':'Heat off';
   $('split-heat').classList.toggle('is-active',heat);
@@ -309,25 +375,39 @@ $('split-heat').onclick=e=>{
   b.setAttribute('aria-pressed',String(b.getAttribute('aria-pressed')!=='true'));
   showSplit(splitChoice);
 };
-function applyPreset(k){state.d.gap=OPTICS[k].gap}
-
 function syncControls() {
-  const d = state.d;
+  const d = state.d, head = isHead(d);
+  document.body.classList.toggle('new-head', head);
+  if(!head&&scene.drawerOut())toggleDrawer();
+  fillSinks();
   setSeg($('seg-nled'),'data-nled',d.nLed);
   const el=ledPower(25);
   $('drive-w').textContent=(d.nLed*el.pEl).toFixed(2)+' W';
   $('cur-note').textContent=el.pEl.toFixed(2)+' W / LED';
-  const nir=isNir(), maxCurrent=nir ? .70 : 1, input=d.nLed*2*el.pEl;
+  const nir=isNir(), maxCurrent=nir ? .70 : head ? 1.2 : 1, input=d.nLed*2*el.pEl, string=head?stringPower(d):null;
   for(let b of document.querySelectorAll('[data-head]')){
     const active=b.dataset.head===d.led;
     b.classList.toggle('is-active',active);b.setAttribute('aria-pressed',String(active));
   }
-  for(const label of document.querySelectorAll('.driver-readout'))label.textContent=input.toFixed(1)+' W / head · 1 driver';
-  document.querySelector('.rl-title').textContent=nir?'B01 · NIR 980':'B01 · UV 365';
-  $('split-seal').textContent=nir?'Open NIR seat · no dust barrier':'ZWB2 between two pads · seal untested';
+  for(const label of document.querySelectorAll('.driver-readout'))label.textContent=input.toFixed(1)+' W / head · '+(head?'2 T-Lights, one per bar':'1 driver');
+  for(const label of document.querySelectorAll('.channel-readout')){
+    label.hidden=!head;if(!head)continue;
+    const over=string.watts>CHANNEL_W+.05;
+    label.classList.toggle('is-bad',over);
+    label.textContent=string.watts.toFixed(1)+' of '+CHANNEL_W+' W per T-Light channel'+(over?' · too much':'');
+  }
+  document.querySelector('.rl-title').textContent=head?'New UV head · 365 nm':nir?'B01 · NIR 980':'B01 · UV 365';
+  $('split-seal').textContent=head?'Rod, filter and lens sit in one drawer. One thumb screw opens it.':nir?'Open NIR seat · no dust barrier':'ZWB2 between two pads · seal untested';
   $('split-components').textContent=(nir?'980 nm':'365 nm')+'  ·  '+d.nLed+' LEDs  ·  '+OPTICS[d.optic].short;
   $('split-rod').hidden=d.optic!=='rod8';
-  $('mount-note').textContent='Nominal mount · 34 mm aim'+(Math.abs(d.L-34)>.001?' · adjusted aim needs a new yoke':'');
+  $('split-drawing').textContent=head?'Build and service guide ↗':'Mount and seals · Drawing ↗';
+  $('split-drawing').href=head?'../docs/uv-head/UV_line_head_build_and_service_guide.pdf':'../docs/B01.pdf?v=mount1#page=8';
+  $('mount-line-1').textContent=head?'2 × M5 up, 2 × M5 low into the side plate':'4 × M2 into the spreaders';
+  $('mount-line-2').textContent=head?'4 × M5 around the 18 × 16 mm rail':'2 × M4 around the 18 × 16 mm rail';
+  $('mount-note').textContent=head?'Example bracket · two set screws hold the height':'Nominal mount · 34 mm aim'+(Math.abs(d.L-34)>.001?' · adjusted aim needs a new yoke':'');
+  $('btn-drawer').hidden=!head;
+  $('th-time').max=tEnd();
+  $('th-scale-mid').textContent=tEnd()/120+' min';$('th-scale-end').textContent=tEnd()/60+' min';
   flour.sync(!nir&&!exploded,null,state.advanced);
   $('ray-band').style.setProperty('--ray-color',nir?'#ff7850':'#9e7aff');
   document.querySelector('[data-plane="xu"]').style.display=nir?'none':'';
@@ -350,28 +430,31 @@ function changed(kind) {
   state.th.id++;state.th.worker?.terminate();state.th.busy=false;state.th.info=null;$('btn-th-solve').disabled=true;
   state.th.steady=null;state.th.snaps=[];state.th.playing=false;
   clearTimeout(tThermal);
-  $('th-kpis').textContent='Updating model…';
-  for(let id of ['th-tj','th-steady','th-note','th-power-facts','th-holder','th-filter'])if($(id))$(id).textContent='–';
-  for(let id of ['th-section','th-chart'])if($(id))$(id).getContext('2d').clearRect(0,0,$(id).width,$(id).height);
-  setState('Waiting for current design',0);scene.setMode(state.tab==='thermal'?'building':'optics');
+  // the old numbers stay, dimmed, until the new ones are there: nothing jumps
+  busyLook('th',true);
+  if(!isHead(d)){setState('Waiting for current design',0);scene.setMode(state.tab==='thermal'?'building':'optics')}
   if(kind!=='sink'){
-    $('loss-facts').textContent='';$('lab-map-window').style.opacity='.4';
+    busyLook('lab',true);
     state.optId++;state.traceKey='';state.trace=null;state.lm=null;scene.setRays(null,d);opticsWorker?.terminate();
-    $('lab-kpis').textContent='Updating beam…';
   }
   syncControls();renderList();
   scene.setDesign(d);
   renderClearance(); renderDims(); renderSinkFacts();
   state.th.stale = true;
   if(kind!=='sink'){clearTimeout(tOptics);if(fixed(d))runOptics();else tOptics=setTimeout(runOptics,130)}
-  else if(state.trace&&state.lm){renderLabKpis();renderList();drawMap();$('btn-th-solve').disabled=false;}
-  if(state.tab==='thermal' && kind==='sink')tThermal=setTimeout(runThermal,state.advanced?110:0);
+  else if(state.trace&&state.lm){renderLabKpis();renderList();drawMap();$('btn-th-solve').disabled=isHead(d);}
+  if(isHead(d)){if(state.tab==='thermal')runThermal();else scene.setMode('optics')}
+  else if(state.trace && kind==='sink')tThermal=setTimeout(runThermal,state.advanced?110:0);
   else { scene.setMode(state.tab==='thermal'?'building':'optics'); }
+}
+/** Dims numbers and drawings while a new result is on its way. */
+function busyLook(which,on){
+  for(const id of which==='lab'?['lab-kpis','loss-facts','lab-map-window']:['th-kpis','th-map-window'])$(id).classList.toggle('is-updating',on);
 }
 
 /* ---------------- optics ---------------- */
 function fixed(d) {
-  return d.L===DEFAULT_DESIGN.L && d.hFlour===0 && state.nRays===1000000;
+  return d.L===baseFor(d.led,d.optic).L && d.hFlour===0 && state.nRays===1000000;
 }
 async function runOptics() {
   const d = state.d, key = opticsKey(d) + state.nRays;
@@ -408,14 +491,15 @@ async function runOptics() {
   runList();
 }
 function afterTrace() {
-  $('btn-th-solve').disabled=false;
-  $('lab-map-window').style.opacity='1';renderLabKpis(); renderLosses(); drawMap(); drawRays(); renderList();
-  if (state.tab === 'thermal' && state.th.stale && !state.th.busy) runThermal();
+  $('btn-th-solve').disabled=isHead(state.d);
+  busyLook('lab',false);renderLabKpis(); renderLosses(); drawMap(); drawRays(); renderList();
+  // solved in the background too, so the Lighting Lab always gives the light of warm LEDs
+  if (state.th.stale && !state.th.busy && (state.tab === 'thermal' || !isHead(state.d))) runThermal();
 }
 function drawRays() {
   const {smooth,showRays,showSpill,nShow}=state;
   $('led-draw-label').textContent=smooth?'Light':'Rays';
-  $('ray-key').hidden=!showRays;
+  $('ray-key').hidden=!showRays;$('chk-flow').disabled=!showRays;
   $('ray-band').textContent=(isNir()?'NIR':'UV')+(smooth?' · Ray density':' · Target');
   for(const el of $('ray-key').querySelectorAll('span:not(#ray-band)'))el.hidden=smooth||!showSpill;
   for(const el of document.querySelectorAll('[data-ray-count],#ray-count,#ray-value,#ray-uniform')){
@@ -429,19 +513,17 @@ function drawRays() {
 /** W per ray-weight for the head: each bar emits nLed × P_opt. */
 function wattsPerRay(Tj) { return state.d.nLed * ledPower(Tj).pOpt / state.trace.nRays; }
 function lineNumbers() {
-  const hot = hotTj(), Tj = hot ?? 25;
+  const Tj = warmTj();
   const pLine = state.lm.etaBand * state.d.bars * state.d.nLed * ledPower(Tj).pOpt;
-  return {Tj, hot: hot !== null, pLine, E: pLine / BAND_AREA_CM2};
+  return {Tj, pLine, E: pLine / BAND_AREA_CM2};
 }
 function renderLabKpis() {
   if (!state.lm) return;
   const n = lineNumbers();
   flour.sync(!isNir()&&!exploded,n.E,state.advanced);
-  $('lab-kpis').innerHTML = `
-    <div class="lab-kpi"><span class="lab-kpi__lbl">Line power</span><strong class="lab-kpi__val">${n.pLine.toFixed(2)} W</strong></div>
-    <div class="lab-kpi"><span class="lab-kpi__lbl">Irradiance</span><strong class="lab-kpi__val">${n.E.toFixed(2)} W/cm²</strong></div>
-`;
-
+  roll($('kpi-line'), n.pLine, 2, ' W');
+  roll($('kpi-irr'), n.E, 2, ' W/cm²');
+  $('kpi-warm').textContent = `Warm, LED chips at ${n.Tj.toFixed(0)} °C. On 50 × 4 mm, both bars.`;
 }
 function renderLosses() {
   const t = state.trace, lm = state.lm, L = t.loss, A = t.absorbed;
@@ -450,9 +532,10 @@ function renderLosses() {
     row('On the 4 mm line', lm.etaBand, 'is-ok'),
     row('On the belt outside it', Math.max(0, t.flour - lm.etaBand)),
     isNir()?'':row('Absorbed in the ZWB2', A.filter || 0),
-    row('Blocked by holder, rod mount', L.apertures + L.walls + L.edges),
-    row('Reflected back (Fresnel)', L.fresnel + L.tir),
-    row('Absorbed in front optic',(A.rod||0)+(A.lens||0)),
+    row(isHead(state.d)?'Blocked by the drawer rails':'Blocked by holder, rod mount', L.apertures + L.walls + L.edges),
+    row('Reflected at glass surfaces', L.fresnel + L.tir),
+    ...(L.endMirrors>0?[row('Lost at the end mirrors',L.endMirrors)]:[]),
+    row(isHead(state.d)?'Absorbed in rod and lens':'Absorbed in front optic',(A.rod||0)+(A.lens||0)),
     row('Escaped, other', L.escaped + L.board),
 
   ].join('');
@@ -472,6 +555,14 @@ function renderDims(){
 
 }
 function renderSinkFacts(){
+ if(isHead(state.d)){
+  $('duct-settings').hidden=true;$('duct-facts').innerHTML='';
+  const st=heatData?headState(state.d).steady:null,row=(k,v)=>`<span>${k}</span><strong>${v}</strong>`;
+  $('sink-facts').innerHTML=row('Size, one per bar','200 × 40 × 150 mm')+row('Fins','18 × 30 mm, upright')+row('Weight','1.58 kg each')+row('Fan','none')+
+   (st?row('Heat per bar',st.P.toFixed(1)+' W')+row('Fins, warm',st.fins.toFixed(0)+' °C'):'')+
+   '<p>The two heatsinks are the long walls of the housing. No fan, so nothing blows at the flour.</p>';
+  return;
+ }
  const d=state.d,s=d.hs,flow=d.sink==='duct'?duct({speed:d.fanSpeed,length:d.hoseLength}):null;
  $('duct-settings').hidden=!flow;
  $('blower-val').textContent=($('blower-speed').value=Math.round(100*d.fanSpeed))+'%';
@@ -570,15 +661,14 @@ function runList() {
   if (key === state.listKey) return;
   state.listKey = key; state.list = {};renderList();
   listWorker?.terminate();listWorker=new Worker(new URL('./optics_worker.js', import.meta.url),{type:'module'});
-  listQueue=Object.keys(PRESETS);
+  listQueue=opticsFor(d.led);
   renderList();
   nextList(key);
 }
 function nextList(key) {
   if (key !== state.listKey || !listQueue.length) return;
   const optic = listQueue.shift();
-  const d = {...clone(state.d), optic};
-  d.gap=PRESETS[optic].gap;
+  const d = clone(withOptic(state.d, optic));
   listWorker.onmessage = e => {
     const m = e.data; if (m.progress !== undefined) return;
     if (key !== state.listKey) return;
@@ -587,22 +677,33 @@ function nextList(key) {
   };
   listWorker.postMessage({id: 1, cfg: traceConfig(d), nRays: 200000, seed: 2, keepPaths: 0, bars: d.bars});
 }
+/** The rows stay in place, so their bars and numbers can move to the new values. */
 function renderList() {
-  const d = state.d, P = ledPower(hotTj()??25).pOpt;
-  if(state.lm&&state.traceKey===opticsKey(d)+state.nRays)state.list[d.optic]={eta:state.lm.etaBand,clear:checkClearances(d),d};
-  const vals = Object.keys(PRESETS).map(k => state.list[k] ? state.list[k].eta * d.bars * d.nLed * P : 0);
+  const d = state.d, keys = opticsFor(d.led), box = $('optic-list');
+  if(state.lm&&state.traceKey===opticsKey(d)+state.nRays)state.list[d.optic]={...state.list[d.optic],eta:state.lm.etaBand,clear:checkClearances(d),d};
+  if (box.dataset.led !== d.led) {
+    box.dataset.led = d.led;
+    box.innerHTML = keys.map(k => `${k === 'ellipse' && d.led !== 'nir' ? '<div class="list-head" role="presentation">Earlier B01 bar, for comparison</div>' : ''}<button type="button" role="option" class="study-bar-row" data-optic="${k}" title="${esc(OPTICS[k].label)}">
+      <span class="study-bar-top"><span class="study-bar-title"><span class="study-bar-name">${esc(OPTICS[k].short)}</span>${k === (d.led === 'nir' ? 'rod8' : 'rodlens') ? '<span class="study-tag study-tag--win">Standard</span>' : ''}</span>
+      <span class="study-bar-val"><b>…</b> <small></small></span></span>
+      <span class="study-bar-track"><span class="study-bar-fill"></span></span></button>`).join('');
+    for (const b of box.querySelectorAll('[data-optic]')) b.onclick = () => {
+      if (b.dataset.optic === state.d.optic) return;
+      heads[state.d.led] = state.d = clone(withOptic(state.d, b.dataset.optic)); changed();
+    };
+  }
+  // every candidate with its own standard current and its own warm LEDs
+  const vals = keys.map(k => { const r = state.list[k]; if (!r) return 0; const c = k === d.optic ? d : r.d; return r.eta * c.bars * c.nLed * ledPoint(c, warmTj(c)).pOpt; });
   const mx = Math.max(...vals, 1e-9);
-  $('optic-list').innerHTML = Object.keys(PRESETS).map((k, i) => {
-    const o = OPTICS[k], r = state.list[k], active = k === d.optic, v = vals[i];
-    const blocked = r && !r.clear.ok;
-    return `<button type="button" role="option" aria-selected="${active}" class="study-bar-row ${active ? 'is-active' : ''} ${blocked ? 'is-blocked' : ''}" data-optic="${k}" title="${esc(o.label)}">
-      <span class="study-bar-top"><span class="study-bar-title"><span class="study-bar-name">${esc(o.short)}</span>${k === 'rod8' ? '<span class="study-tag study-tag--win">Default</span>' : ''}</span>
-      <span class="study-bar-val">${r ? `${v.toFixed(2)} W <small>(${(100 * r.eta).toFixed(0)}%)</small>` : '…'}</span></span>
-      <span class="study-bar-track"><span class="study-bar-fill" style="width:${(100 * v / mx).toFixed(1)}%"></span></span></button>`;
-  }).join('');
-  for (const b of $('optic-list').querySelectorAll('[data-optic]')) b.addEventListener('click', () => {
-    state.d.optic = b.dataset.optic; applyPreset(state.d.optic); changed();
+  keys.forEach((k, i) => {
+    const b = box.querySelector(`[data-optic="${k}"]`), r = state.list[k], active = k === d.optic;
+    b.setAttribute('aria-selected', String(active)); b.classList.toggle('is-active', active); b.classList.toggle('is-blocked', Boolean(r && !r.clear.ok));
+    if (!r) return;
+    roll(b.querySelector('b'), vals[i], 2, ' W'); b.querySelector('small').textContent = `(${(100 * r.eta).toFixed(0)}%)`;
+    b.querySelector('.study-bar-fill').style.width = (100 * vals[i] / mx).toFixed(1) + '%';
   });
+  const best = keys.includes('rodlens') && state.list.rodlens && state.list.rod8 ? vals[0] / vals[keys.indexOf('rod8')] : 0;
+  $('list-note').textContent = d.led === 'nir' ? '' : `New head at ${(isHead(d) ? d.current : UV_DESIGN.current).toFixed(1)} A, B01 at ${(isHead(d) ? B01_DESIGN.current : d.current).toFixed(1)} A per LED` + (best ? `: ${best.toFixed(1)} × the light.` : '.');
 }
 
 /* irradiance map + profiles */
@@ -750,10 +851,12 @@ function drawProfiles(k, override = null) {
     ctx.fill();
   };
   const plot = (x0, w, xs, ys, xmin, xmax, title, unit, mark, extentLabel) => {
-    const pl = 30, pr = 4, pt = 16, pb = 16, ymax = Math.max(...ys) * 1.1 || 1;
+    const pl = 30, pr = 4, pt = 16, pb = 16, peak = Math.max(...ys) || 1;
+    // even steps with labels that are exactly what they say
+    const raw = peak / 3, p10 = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].find(m => m * p10 >= raw) * p10, digits = Math.max(0, -Math.floor(Math.log10(step) + 1e-9) + (Math.abs(step / p10 - 2.5) < 1e-9 ? 1 : 0)), ymax = Math.max(peak * 1.08, 2 * step);
     const sx = x => x0 + pl + (w - pl - pr) * (x - xmin) / (xmax - xmin), sy = y => pt + (H - pt - pb) * (1 - y / ymax);
     ctx.strokeStyle = 'rgba(255,255,255,.08)'; ctx.fillStyle = '#8b8f9c'; ctx.font = '9.5px "JetBrains Mono", monospace';
-    for (let f = 0; f <= 1.001; f += 0.5) { const y = f * ymax / 1.1; ctx.beginPath(); ctx.moveTo(sx(xmin), sy(y)); ctx.lineTo(sx(xmax), sy(y)); ctx.stroke(); ctx.textAlign = 'right'; ctx.fillText(y.toFixed(1), x0 + pl - 3, sy(y) + 3); }
+    for (let y = 0; y <= ymax + 1e-9; y += step) { ctx.beginPath(); ctx.moveTo(sx(xmin), sy(y)); ctx.lineTo(sx(xmax), sy(y)); ctx.stroke(); ctx.textAlign = 'right'; ctx.fillText(y.toFixed(digits), x0 + pl - 3, sy(y) + 3); }
     ctx.textAlign = 'center';
     for (const xv of [xmin, 0, xmax]) ctx.fillText(String(xv), sx(xv), H - 4);
     if (mark) {
@@ -809,9 +912,22 @@ function drawProfiles(k, override = null) {
 }
 
 /* ---------------- thermal ---------------- */
+/** New head: the solved fields of the design, scaled to this setting. Ready at once. */
+function runHeadHeat(){
+  const th=state.th,d=state.d;
+  th.worker?.terminate();clearTimeout(tThermal);
+  if(!heatData||!headGeo){setState('Loading heat data…',.2);return}
+  const H=headState(d),s=H.steady;
+  th.id++;th.busy=false;th.stale=false;th.quick=true;th.info=null;th.key=designKey(d);th.head=H;th.snaps=H.snaps;
+  th.steady={tj:H.tj,stats:{filter:{max:s.filter},heatsink:{mean:s.fins},board:{max:s.board}},heat:{pEl:s.pEl/d.nLed,pOpt:s.pOpt/d.nLed}};
+  setState('',1);busyLook('th',false);renderSinkFacts();
+  scene.setHeadHeat(H);
+  if(state.tab==='thermal'){scene.setMode('thermal');paintThermal(true)}
+}
 function runThermal(detailed=false) {
+  if(isHead(state.d)){runHeadHeat();return}
   const quick=!(detailed===true&&state.advanced);
-  const th = state.th, d = state.d;
+  const th = state.th, d = state.d;th.head=null;
   if (!state.trace || state.traceKey !== opticsKey(d) + state.nRays) { clearTimeout(tOptics);setState('Tracing LED loads…',0);runOptics(); th.stale = true; return; }
   clearTimeout(tThermal);if(th.worker)th.worker.terminate();
   th.worker = new Worker(new URL('./thermal_worker.js', import.meta.url), {type: 'module'});
@@ -819,11 +935,9 @@ function runThermal(detailed=false) {
   const mesh=quick?1:th.mesh;
   $('btn-th-solve').disabled=!quick;
   $('th-filter-label').textContent='Filter';
-  scene.setMode('building');th.info=null;
+  if(state.tab==='thermal')scene.setMode('building');th.info=null;
   $('th-clock').textContent='Steady';
-  $('th-kpis').textContent='Updating model…';
-  for(let id of ['th-tj','th-steady','th-note','th-power-facts','th-filter'])$(id).textContent='–';
-  for(let id of ['th-section','th-chart'])$(id).getContext('2d').clearRect(0,0,$(id).width,$(id).height);
+  busyLook('th',true);
   th.busy = true; th.stale = false; th.snaps = []; th.steady = null; th.key = key;th.quick=quick; th.playing = false;
   $('btn-th-play').textContent = '▶ Play';
   setState(quick?'Solving cross section…':`Building ${mesh} mm model…`, 0);
@@ -838,7 +952,7 @@ function runThermal(detailed=false) {
     if (m.stage === 'quick') {
       th.busy=false; th.steady=m.steady;th.snaps=m.snaps;
       th.worker.terminate();
-      setState('2D cross section · row average',1);
+      setState('2D cross section · row average',1);busyLook('th',false);
       renderLabKpis();renderList();
       if(state.tab==='thermal')scene.setMode('thermal');else drawMap();
       paintThermal(true);
@@ -855,7 +969,7 @@ function runThermal(detailed=false) {
       const p = m.phase === 'steady' ? 0.02 + 0.18 * m.p : 0.2 + 0.8 * m.p;
       setState(m.phase === 'steady' ? `Steady state ${Math.round(100 * m.p)} %` : `Warm-up ${fmtClock(3600 * m.p)} of 60:00 solved`, p);
     } else if (m.stage === 'steady') {
-      th.steady = {T: m.T, tj: m.tj, tSolder: m.tSolder, stats: m.stats, heat: m.heat};
+      th.steady = {T: m.T, tj: m.tj, tSolder: m.tSolder, stats: m.stats, heat: m.heat};busyLook('th',false);
       renderLabKpis();renderList();if(state.tab==='optics')drawMap();else scene.setMode('thermal');
       paintThermal(true);
     } else if (m.stage === 'snap') {
@@ -876,6 +990,7 @@ function setState(text, p) {
   $('th-progress').style.width = (100 * Math.max(0, Math.min(1, p))) + '%';
 }
 function cutX() { const info = state.th.info; return info ? (info.ledX[0] || 0) + info.h / 2 : 0; }
+const ledX = d => d.nLed % 2 ? 0 : 50.5 / d.nLed / 2;       // the LED nearest the middle
 
 // time controls
 const timeEl = $('th-time');
@@ -885,16 +1000,16 @@ $('btn-th-steady').addEventListener('click', () => { state.th.steadyView = !stat
 for (const b of document.querySelectorAll('[data-th-speed]')) b.addEventListener('click', () => { state.th.speed = +b.dataset.thSpeed; setSeg(b.parentElement, 'data-th-speed', state.th.speed); });
 $('btn-th-play').addEventListener('click', () => {
   const th = state.th; th.playing = !th.playing;
-  if (th.playing) { th.steadyView = false; if (th.t >= 3599) th.t = 0; th.last = performance.now(); requestAnimationFrame(play); }
+  if (th.playing) { th.steadyView = false; if (th.t >= tEnd() - 1) th.t = 0; th.last = performance.now(); requestAnimationFrame(play); }
   $('btn-th-play').textContent = th.playing ? '❚❚ Pause' : '▶ Play';
 });
 function play(now) {
   const th = state.th; if (!th.playing) return;
   const dt = (now - th.last) / 1000; th.last = now;
   const solved = th.snaps.length ? th.snaps[th.snaps.length - 1].t : 0;
-  th.t = Math.min(3600, Math.min(solved, th.t + dt * th.speed));
+  th.t = Math.min(tEnd(), Math.min(solved, th.t + dt * th.speed));
   paintThermal(true);
-  if (th.t >= 3600) { th.playing = false; $('btn-th-play').textContent = '▶ Play'; return; }
+  if (th.t >= tEnd()) { th.playing = false; $('btn-th-play').textContent = '▶ Play'; return; }
   requestAnimationFrame(play);
 }
 function sampleAt(t) {
@@ -902,28 +1017,29 @@ function sampleAt(t) {
   let i = 0; while (i + 1 < s.length && s[i + 1] && s[i + 1].t <= t) i++;
   const a = s[i], b = s[i + 1];
   if (!b || b.t <= a.t) return {T: a.T, hist: a.hist, t: a.t};
-  const f = (t - a.t) / (b.t - a.t), T = new Float32Array(a.T.length);
-  for (let n = 0; n < T.length; n++) T[n] = a.T[n] + f * (b.T[n] - a.T[n]);
+  const f = (t - a.t) / (b.t - a.t), T = a.T ? new Float32Array(a.T.length) : null;
+  if (T) for (let n = 0; n < T.length; n++) T[n] = a.T[n] + f * (b.T[n] - a.T[n]);
   const hist = {}; for (const k in a.hist) hist[k] = a.hist[k] === null ? null : a.hist[k] + f * (b.hist[k] - a.hist[k]);
   return {T, hist, t};
 }
 function paintThermal(force) {
-  const th = state.th; if (!th.info) return;
+  const th = state.th, head = isHead(state.d) ? th.head : null; if (!th.info && !head) return;
   if (!force && th.steadyView) return;
   const solved = th.snaps.length ? th.snaps[th.snaps.length - 1].t : -1;
   const useSteady = th.steadyView || solved < 0;
   const smp = useSteady ? null : sampleAt(Math.min(th.t, solved));
-  const field = useSteady ? th.steady?.T : smp?.T;
+  const field = head ? head.at(useSteady ? Infinity : Math.min(th.t, solved)) : useSteady ? th.steady?.T : smp?.T;
   if (!field) return;
   const st = th.steady, Ta = state.d.ambient, led = LEDS[state.d.led];
   const tj = useSteady ? st.tj : smp.hist.tj, fmax = useSteady ? st.stats.filter?.max : smp.hist.filterMax;
   let lo = Ta, hi = Math.max(led.tjMax, Ta + 10);
   if (th.scale === 'gradient') {
-    lo = Infinity; hi = -Infinity; for (let n = 0; n < field.length; n++) { lo = Math.min(lo, field[n]); hi = Math.max(hi, field[n]); }
+    if (head) { lo = Math.min(field.fins - 2, field.carrier); hi = Math.max(field.filterMax, field.chip); }
+    else { lo = Infinity; hi = -Infinity; for (let n = 0; n < field.length; n++) { lo = Math.min(lo, field[n]); hi = Math.max(hi, field[n]); } }
     if (hi - lo < 1) hi = lo + 1;
   }
-  scene.colorHeat(field, lo, hi, tj);
-  timeEl.value = String(Math.round(useSteady ? 3600 : th.t)); timeEl.style.setProperty('--fill', (100 * (useSteady ? 3600 : th.t) / 3600) + '%');
+  if (head) scene.colorHead(field, lo, hi); else scene.colorHeat(field, lo, hi, tj);
+  timeEl.value = String(Math.round(useSteady ? tEnd() : th.t)); timeEl.style.setProperty('--fill', (100 * (useSteady ? tEnd() : th.t) / tEnd()) + '%');
   $('btn-th-steady').setAttribute('aria-pressed', String(useSteady));
   $('th-clock').textContent = useSteady ? 'Steady' : 't = ' + fmtClock(th.t) + (th.t > solved + 1 ? ' (solving)' : '');
   const cls = v => v >= led.tjMax ? 'is-bad' : v >= 85 ? 'is-warn' : '';
@@ -936,13 +1052,13 @@ function paintThermal(force) {
   $('th-steady').className = !useSteady && st ? cls(st.tj) : '';
   const dec = th.scale === 'gradient' ? 1 : 0;
   $('th-bar-lo').textContent = lo.toFixed(dec) + ' °C'; $('th-bar-hi').textContent = (th.scale === 'absolute' ? '≥' : '') + hi.toFixed(dec) + ' °C';
-  drawSection(field, lo, hi, tj);
+  if (head) drawHeadSection(head, field, lo, hi, tj); else drawSection(field, lo, hi, tj);
   drawChart(useSteady ? null : th.t);
   renderThKpis(useSteady, smp);
   if (st) {
     const bad = st.tj >= led.tjMax, warn = !bad && st.tj >= 85;
     $('th-note').className = 'heat-note' + (bad ? ' is-bad' : '');
-    $('th-note').textContent=bad?'Junction limit exceeded.':warn?'Above 85 °C junction target.':'';
+    $('th-note').textContent=bad?'Junction limit exceeded.':head?`Hottest LED about ${head.steady.worst.toFixed(0)} °C, limit ${led.tjMax} °C. Calculated, not measured yet.`:warn?'Above 85 °C junction target.':'';
   }
 }
 function renderThKpis(useSteady, smp) {
@@ -950,19 +1066,19 @@ function renderThKpis(useSteady, smp) {
   const h = useSteady ? null : smp?.hist;
   const tjNow = h ? h.tj : st.tj, sink = h ? h.heatsinkMean : st.stats.heatsink.mean;
   // 95 % warm-up time of the junction
-  let t95 = null;
+  let t95 = th.head && isHead(state.d) ? th.head.t95 : null;
   const s = th.snaps.filter(Boolean);
-  if (s.length) { const T0 = s[0].hist.tj, target = T0 + 0.95 * (st.tj - T0); for (const q of s) if (q.hist.tj >= target) { t95 = q.t; break; } }
+  if (s.length && t95 === null) { const T0 = s[0].hist.tj, target = T0 + 0.95 * (st.tj - T0); for (const q of s) if (q.hist.tj >= target) { t95 = q.t; break; } }
   const pEl = st.heat.pEl * state.d.nLed, pOpt = st.heat.pOpt * state.d.nLed;
-  $('th-kpis').innerHTML = `
-    <div class="lab-kpi"><span class="lab-kpi__lbl">${useSteady ? 'Steady LED' : 'LED now'}</span><strong class="lab-kpi__val ${tjNow >= LEDS[state.d.led].tjMax ? 'is-bad' : tjNow < 85 ? 'is-ok' : ''}">${tjNow.toFixed(1)} °C</strong></div>
-    <div class="lab-kpi"><span class="lab-kpi__lbl">95 % warm-up</span><strong class="lab-kpi__val">${t95 !== null ? fmtClock(t95) + ' min' : th.busy ? 'solving…' : '> 60 min'}</strong></div>
-    <div class="lab-kpi"><span class="lab-kpi__lbl">Heatsink</span><strong class="lab-kpi__val">${sink.toFixed(1)} °C</strong></div>
-    <div class="lab-kpi"><span class="lab-kpi__lbl">Board</span><strong class="lab-kpi__val">${(h ? h.boardMax : st.stats.board.max).toFixed(1)} °C</strong></div>`;
+  $('kpi-led-lbl').textContent = useSteady ? 'Steady LED' : 'LED now';
+  $('kpi-led').className = 'lab-kpi__val ' + (tjNow >= LEDS[state.d.led].tjMax ? 'is-bad' : tjNow < 85 ? 'is-ok' : '');
+  const glide = useSteady && !th.playing;
+  for (const [id, v] of [['kpi-led', tjNow], ['kpi-sink', sink], ['kpi-board', h ? h.boardMax : st.stats.board.max]]) { if (!glide) $(id)._to = undefined; roll($(id), v, 1, ' °C'); }
+  $('kpi-warmup').textContent = t95 !== null ? fmtClock(t95) + ' min' : th.busy ? 'solving…' : '> ' + tEnd() / 60 + ' min';
   $('th-power-facts').innerHTML = `
     <span>Electrical / bar</span><strong>${pEl.toFixed(1)} W</strong>
     <span>${isNir()?'NIR':'UV'} emitted / bar</span><strong>${pOpt.toFixed(2)} W</strong>
-    <span>Heat / bar</span><strong>${(pEl - pOpt * (state.lm ? (state.trace.flour+state.trace.loss.escaped) : 0)).toFixed(1)} W</strong>`;
+    <span>Heat / bar</span><strong>${(th.head && isHead(state.d) ? th.head.steady.P : pEl - pOpt * (state.lm ? (state.trace.flour+state.trace.loss.escaped) : 0)).toFixed(1)} W</strong>`;
 }
 /** Slice of a node field: 'uw' at x index i, 'xw' at u index j, 'xu' at w index k. */
 function slice(field, plane, idx) {
@@ -971,12 +1087,96 @@ function slice(field, plane, idx) {
   if (plane === 'xw') { const o = new Float32Array(nx * nw).fill(NaN); for (let k = 0; k < nw; k++) for (let i = 0; i < nx; i++) { const n = nodeOf[id(i, idx, k)]; if (n >= 0) o[k * nx + i] = field[n]; } return o; }
   const o = new Float32Array(nx * nu).fill(NaN); for (let j = 0; j < nu; j++) for (let i = 0; i < nx; i++) { const n = nodeOf[id(i, j, idx)]; if (n >= 0) o[j * nx + i] = field[n]; } return o;
 }
+let absorbedMemo = {};
+/** Solved sections of the new head, drawn from its true outlines. */
+function drawHeadSection(H, s, lo, hi, tj) {
+  const d = state.d, plane = state.th.plane, c = $('th-section'), W0 = Math.max(200, Math.round(c.getBoundingClientRect().width || 340));
+  const big = $('th-map-window').classList.contains('is-resized'), maxH = big ? Math.max(120, Math.round(($('th-map-window').clientHeight - 150) * .62)) : 250;
+  const b = plane === 'uw' ? [-82, big ? -188 : -104, 82, 5] : plane === 'xw' ? [-102, -99, 102, 4] : [-28, -12.5, 28, 9], bw = b[2] - b[0], bh = b[3] - b[1];
+  const HH = Math.max(92, Math.min(maxH, Math.round((W0 - 8) * bh / bw) + 20)), {ctx, W} = fitCanvas(c, HH), k = Math.min((W - 8) / bw, (HH - 20) / bh), ox = W / 2 - (b[0] + b[2]) / 2 * k, oy = 2 - b[1] * k;
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, HH - 17); ctx.clip(); ctx.translate(ox, oy); ctx.scale(k, k);
+  let best;
+  if (plane === 'uw') {
+    const P = (u, w, m) => { const [y, z] = headYZ(u, w); return [m * y, -z]; };
+    for (const m of [1, -1]) {                               // the light on its last way to the flour
+      const g = ctx.createLinearGradient(0, -16, 0, 0); g.addColorStop(0, 'rgba(150,112,255,.20)'); g.addColorStop(1, 'rgba(176,146,255,.62)'); ctx.fillStyle = g;
+      ctx.beginPath(); ctx.moveTo(...P(-5.6, 27.2, m)); ctx.lineTo(...P(5.6, 27.2, m)); ctx.lineTo(1.9 * m, 0); ctx.lineTo(-1.9 * m, 0); ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(214,203,176,.95)'; ctx.fillRect(b[0], 0, bw, 1.1);
+    ctx.strokeStyle = 'rgba(125,211,252,.65)'; ctx.lineWidth = 1 / k; ctx.setLineDash([3 / k, 3 / k]);
+    for (const m of [1, -1]) { ctx.beginPath(); ctx.moveTo(1.5 * m, 0); ctx.lineTo((1.5 + .06 * 190) * m, -190); ctx.stroke(); }
+    ctx.setLineDash([]);
+    best = sectionAcross(ctx, H, s, lo, hi, {x: ledX(d) + .01, line: .8 / k});
+    ctx.strokeStyle = 'rgba(214,196,255,.5)'; ctx.lineWidth = 1 / k;
+    for (const m of [1, -1]) { ctx.beginPath(); ctx.moveTo(...P(0, .6, m)); ctx.lineTo(0, 0); ctx.stroke(); }
+  } else if (plane === 'xw') {
+    ctx.fillStyle = 'rgba(150,112,255,.22)'; ctx.fillRect(-25, -17.5, 50, 17.5);
+    ctx.fillStyle = 'rgba(214,203,176,.95)'; ctx.fillRect(b[0], 0, bw, 1.1);
+    best = sectionAlong(ctx, H, s, lo, hi, {top: 99, line: .8 / k});
+  } else {
+    if (absorbedMemo.trace !== state.trace) absorbedMemo = {trace: state.trace, f: state.trace?.filtMap ? filterProfile(state.trace) : () => 1};
+    best = sectionFilter(ctx, H, s, lo, hi, absorbedMemo.f, {line: 1 / k});
+  }
+  ctx.restore();
+  if (plane === 'uw' && !big || plane === 'xw') {            // the heatsinks go on above the picture
+    const g = ctx.createLinearGradient(0, 0, 0, 16); g.addColorStop(0, '#0c0c0f'); g.addColorStop(1, 'rgba(12,12,15,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, 16);
+  }
+  if (plane !== 'uw') { ctx.fillStyle = 'rgba(244,244,246,.8)'; ctx.font = '10px "JetBrains Mono", monospace'; ctx.textAlign = 'left'; ctx.fillText(plane === 'xw' ? 'along the line' : 'ZWB2 filter between its two rails', 6, plane === 'xw' ? HH - 30 : 11); }
+  sectionFooter(ctx, W, HH, k, best.at ? [ox + best.at[0] * k, oy + best.at[1] * k] : null, best.hot, tj);
+}
+function sectionFooter(ctx, W, H, mmPx, hotXY, hot, tj) {
+  if (hotXY) { ctx.strokeStyle = 'rgba(8,10,14,.8)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(...hotXY, 4.5, 0, 2 * Math.PI); ctx.stroke(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.arc(...hotXY, 4.5, 0, 2 * Math.PI); ctx.stroke(); }
+  const by = H - 7, sb = 10 * mmPx;
+  ctx.font = '10px "JetBrains Mono", monospace'; ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(244,244,246,.85)'; ctx.fillText(`hot spot ${hot.toFixed(0)} °C`, 4, by);
+  ctx.textAlign = 'center'; ctx.fillStyle = '#f4f4f6'; ctx.fillText(`Tj ${tj.toFixed(0)} °C`, W / 2, by);
+  ctx.strokeStyle = 'rgba(244,244,246,.8)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(W - 6 - sb, by); ctx.lineTo(W - 6, by); ctx.stroke();
+  ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(244,244,246,.85)'; ctx.fillText('10 mm', W - 10 - sb, by); ctx.textBaseline = 'alphabetic';
+}
+/** True outline of the cut B01 bar as a mask, so round glass looks round although the heat was solved on square cells. */
+function b01Mask(w, h, k, d, x, toPx) {
+  const c = new OffscreenCanvas(w, h), m = c.getContext('2d');
+  const shape = (p, sg) => {
+    let pts;
+    if (p.type === 'section') pts = p.outline;
+    else if (p.type === 'cyl') {
+      const lo = p.w0 ?? p.wc - p.R, hi = p.w1 ?? p.wc + p.R, half = Math.min(p.half ?? p.R, p.R), n = 40, top = [], bottom = [];
+      for (let i = 0; i <= n; i++) { const u = half * Math.sin(Math.PI * (i / n - .5)), r = Math.sqrt(Math.max(0, p.R * p.R - u * u)); top.push([p.uc + u, Math.min(hi, p.wc + r)]); bottom.push([p.uc + u, Math.max(lo, p.wc - r)]); }
+      pts = [...top, ...bottom.reverse()];
+    } else pts = [[p.u0, p.w0], [p.u1, p.w0], [p.u1, p.w1], [p.u0, p.w1]];
+    m.beginPath(); pts.forEach(([u, v], i) => { const [Y, Z] = toWorld(d, u, v), q = toPx(sg * Y, Z); i ? m.lineTo(q[0] * k, q[1] * k) : m.moveTo(q[0] * k, q[1] * k); }); m.closePath(); m.fill();
+  };
+  for (const sg of d.bars === 2 ? [1, -1] : [1]) {
+    const one = sg === 1 ? m : m;
+    for (const p of thermalGeometry(d, .1).parts) {
+      if (x < (p.x0 ?? -1e9) || x > (p.x1 ?? 1e9)) continue;
+      one.globalCompositeOperation = p.mat ? 'source-over' : 'destination-out'; shape(p, sg);
+    }
+  }
+  m.globalCompositeOperation = 'source-in';
+  return [c, m];
+}
+/** Gives empty cells beside the solid the value of their nearest neighbour. */
+function grow(a, w, h, rounds = 2) {
+  let s = a;
+  for (let r = 0; r < rounds; r++) {
+    const o = Float32Array.from(s);
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      if (!Number.isNaN(s[j * w + i])) continue;
+      let sum = 0, n = 0;
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const p = i + di, q = j + dj; if (p < 0 || q < 0 || p >= w || q >= h) continue; const v = s[q * w + p]; if (!Number.isNaN(v)) { sum += v; n++; } }
+      if (n) o[j * w + i] = sum / n;
+    }
+    s = o;
+  }
+  return s;
+}
 function drawSection(field, lo, hi, tj) {
   const th = state.th, info = th.info, d = state.d, c = $('th-section');
   const {nx, nu, nw, h, uMin, wMin} = info;
   const W0 = Math.max(200, Math.round(c.getBoundingClientRect().width || 340));
   const lut = i => turbo(i);
-  let img, cw, ch, scale, drawExtra;
+  let img, cw, ch, scale, drawExtra, masked = null;
   let hot = -Infinity, hotXY = null;
   if (th.plane === 'uw') {
     // world view of the cut through the LED nearest the middle: both bars, belt at the bottom
@@ -992,6 +1192,8 @@ function drawSection(field, lo, hi, tj) {
     }
     const res = 0.25; cw = Math.ceil(2 * Ymax / res); ch = Math.ceil((Zmax + 2) / res);
     img = new ImageData(cw, ch);
+    const wide = grow(s, nu, nw);
+    masked = (w, h, k) => b01Mask(w, h, k, d, info.ledX[0] + .01, (Y, Z) => [(Y + Ymax) / res, (Zmax - Z) / res]);
     for (let py = 0; py < ch; py++) for (let px = 0; px < cw; px++) {
       const Yw = -Ymax + (px + .5) * res, Z = Zmax - (py + .5) * res;
       if (d.bars === 1 && Yw < 0) continue;
@@ -999,8 +1201,8 @@ function drawSection(field, lo, hi, tj) {
       const u = Y * ct - Z * st, a = Y * st + Z * ct, w = d.L - a;
       const j = Math.floor((u - uMin) / h), k = Math.floor((w - wMin) / h);
       if (j < 0 || j >= nu || k < 0 || k >= nw) continue;
-      const v = s[k * nu + j]; if (Number.isNaN(v)) continue;
-      if (v > hot) { hot = v; hotXY = [px, py]; }
+      const solid = s[k * nu + j], v = wide[k * nu + j]; if (Number.isNaN(v)) continue;
+      if (solid > hot) { hot = solid; hotXY = [px, py]; }
       const [r, g, b] = lut((v - lo) / (hi - lo)), o = (py * cw + px) * 4;
       img.data[o] = 255 * r; img.data[o + 1] = 255 * g; img.data[o + 2] = 255 * b; img.data[o + 3] = 255;
     }
@@ -1065,16 +1267,13 @@ function drawSection(field, lo, hi, tj) {
   scale = Math.min((W - 8) / cw, (H - 18) / ch);
   const ox = (W - cw * scale) / 2, oy = 2;
   const off = new OffscreenCanvas(cw, ch); off.getContext('2d').putImageData(img, 0, 0);
-  ctx.imageSmoothingEnabled = th.plane === 'uw'; ctx.drawImage(off, ox, oy, cw * scale, ch * scale);
+  ctx.imageSmoothingEnabled = th.plane === 'uw';
+  if (masked) {
+    const px = ctx.getTransform().a * scale, w = Math.max(1, Math.round(cw * px)), hh = Math.max(1, Math.round(ch * px)), [mc, m] = masked(w, hh, px);
+    m.imageSmoothingEnabled = true; m.drawImage(off, 0, 0, w, hh); ctx.drawImage(mc, ox, oy, cw * scale, ch * scale);
+  } else ctx.drawImage(off, ox, oy, cw * scale, ch * scale);
   drawExtra(ctx, scale, ox, oy);
-  if (hotXY) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(ox + (hotXY[0] + .5) * scale, oy + (hotXY[1] + .5) * scale, 4.5, 0, 2 * Math.PI); ctx.stroke(); }
-  const by = H - 7, mmPx = th.plane === 'uw' ? scale / 0.25 : scale / h;
-  ctx.font = '10px "JetBrains Mono", monospace'; ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(244,244,246,.85)'; ctx.fillText(`hot spot ${hot.toFixed(0)} °C`, 4, by);
-  ctx.textAlign = 'center'; ctx.fillStyle = '#f4f4f6'; ctx.fillText(`Tj ${tj.toFixed(0)} °C`, W / 2, by);
-  const sb = 10 * mmPx;
-  ctx.strokeStyle = 'rgba(244,244,246,.8)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(W - 6 - sb, by); ctx.lineTo(W - 6, by); ctx.stroke();
-  ctx.textAlign = 'right'; ctx.fillText('10 mm', W - 10 - sb, by); ctx.textBaseline = 'alphabetic';
+  sectionFooter(ctx, W, H, th.plane === 'uw' ? scale / 0.25 : scale / h, hotXY ? [ox + (hotXY[0] + .5) * scale, oy + (hotXY[1] + .5) * scale] : null, hot, tj);
 }
 let chartHoverT = null, chartDrag = false;
 {
@@ -1082,7 +1281,7 @@ let chartHoverT = null, chartDrag = false;
   const tFromEvent = e => {
     const r = c.getBoundingClientRect();
     const padL = 30, padR = 36, span = Math.max(1, r.width - padL - padR);
-    return Math.max(0, Math.min(3600, Math.round(((e.clientX - r.left - padL) / span) * 3600)));
+    return Math.max(0, Math.min(tEnd(), Math.round(((e.clientX - r.left - padL) / span) * tEnd())));
   };
   c.style.cursor = 'crosshair';
   c.addEventListener('pointerdown', e => {
@@ -1128,7 +1327,7 @@ function drawChart(t) {
   const top = Math.max(peak * 1.08, led.tjMax * 1.04);
   const padL = 30, padR = 36, padT = 20, padB = 16;
   const plotR = W - padR;
-  const sx = x => padL + (plotR - padL) * x / 3600, sy = y => padT + (H - padT - padB) * (1 - (y - lo) / (top - lo));
+  const sx = x => padL + (plotR - padL) * x / tEnd(), sy = y => padT + (H - padT - padB) * (1 - (y - lo) / (top - lo));
   ctx.font = '9.5px "JetBrains Mono", monospace'; ctx.fillStyle = '#8b8f9c'; ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = 1;
   const step = top - lo > 120 ? 40 : 20;
   for (let v = Math.ceil(lo / step) * step; v <= top; v += step) {
@@ -1136,11 +1335,14 @@ function drawChart(t) {
     ctx.textAlign = 'right'; ctx.fillText(v + '°', padL - 4, sy(v) + 3);
   }
   ctx.textAlign = 'center';
-  for (const mnt of [0, 15, 30, 45, 60]) ctx.fillText(mnt + (mnt ? '' : ' min'), Math.min(plotR - 6, Math.max(padL + 12, sx(mnt * 60))), H - 4);
+  for (const mnt of [0, 1, 2, 3, 4].map(q => q * tEnd() / 240)) ctx.fillText(mnt + (mnt ? '' : ' min'), Math.min(plotR - 6, Math.max(padL + 12, sx(mnt * 60))), H - 4);
   for (const [lim, col] of [[led.tjMax, '#ef4444'], [85, '#f59e0b']]) {
     ctx.setLineDash([4, 3]); ctx.strokeStyle = col; ctx.globalAlpha = .65;
     ctx.beginPath(); ctx.moveTo(padL, sy(lim)); ctx.lineTo(plotR, sy(lim)); ctx.stroke();
-    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    ctx.setLineDash([]); ctx.globalAlpha = .9; ctx.fillStyle = col;
+    const [name, x] = lim === 85 ? ['LED target', padL + 22] : ['LED limit', plotR - 2];
+    ctx.textAlign = lim === 85 ? 'left' : 'right'; ctx.lineWidth = 3; ctx.strokeStyle = '#0c0c0f'; ctx.strokeText(name, x, sy(lim) - 3); ctx.fillText(name, x, sy(lim) - 3); ctx.lineWidth = 1;
+    ctx.globalAlpha = 1;
   }
 
   const cursorT = chartHoverT !== null ? chartHoverT : t;
@@ -1250,6 +1452,11 @@ function drawChart(t) {
 window.addEventListener('resize', () => { if (state.tab === 'optics') drawMap(); else paintThermal(true); });
 
 /* ---------------- start ---------------- */
+// Phone: the head first. Panels open from the rail, the drawings from their title bar.
+if (innerWidth <= 760) {
+  for (const id of ['lab-layout', 'thermal-layout']) $(id).classList.add('is-collapsed');
+  for (const id of ['lab-map-window', 'th-map-window']) $(id).classList.add('is-min');
+}
 syncControls(); renderClearance(); renderDims(); renderSinkFacts();
 runOptics();
 function show(tab,advanced){
@@ -1259,7 +1466,7 @@ function show(tab,advanced){
   if(leaving){
     for(const d of Object.values(heads)){
       const {sink,hs,optic,nLed,gap}=d;
-      Object.assign(d,clone(d.led==='nir'?NIR_DESIGN:DEFAULT_DESIGN),{sink,hs,optic,nLed,gap});
+      Object.assign(d,clone(baseFor(d.led,optic)),{sink,hs,optic,nLed,gap});
       if(d!==state.d&&window!==parent)parent.postMessage({kind:'barDesign',d:clone(d)},location.origin);
     }
     $('sel-rays').value=state.nRays=1000000;

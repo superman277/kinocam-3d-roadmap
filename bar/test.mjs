@@ -1,15 +1,22 @@
 import assert from 'node:assert/strict';
+import {readFileSync as read} from 'node:fs';
 import {duct} from './js/flow.js';
-import {DEFAULT_DESIGN as UV,NIR_DESIGN as NIR,thermalGeometry,ledPoint,traceConfig,checkClearances,SINKS,OPTICS} from './js/lens_config.js';
+import {UV_DESIGN,B01_DESIGN as UV,NIR_DESIGN as NIR,thermalGeometry,ledPoint,traceConfig,checkClearances,b01Optics,opticsFor,withOptic,isHead,stringPower,toWorld} from './js/lens_config.js';
 import {traceBar,lineMetrics} from './js/optics_core.js';
+import {traceHead,HEAD,filterAlpha} from './js/uvhead_optics.js';
+import {unpackHeat,headHeat,finHeat,HEAD_T_END,headYZ} from './js/uvhead_heat.js';
+const near=(a,b,tol,what)=>assert(Math.abs(a-b)<=tol,`${what}: ${a} instead of ${b}`);
+const closes=t=>Math.abs([...Object.values(t.loss),...Object.values(t.absorbed)].reduce((v,x)=>v+x,t.flour)-1)<1e-8;
+
+// ---- B01 bar: NIR station and comparison
 for(const d of [UV,NIR]){
- for(let nLed=4;nLed<=8;nLed++)for(const optic of Object.keys(OPTICS)){
+ for(let nLed=4;nLed<=8;nLed++)for(const optic of b01Optics){
   const a={...d,nLed,optic};
   const trace=traceBar(traceConfig(a),{nRays:10000,keepPaths:0}), line=lineMetrics(trace);
   assert(line.etaBand>0 && line.etaBand<trace.flour && line.U>=0 && line.U<=1);
   assert.equal(!!trace.absorbed.filter,a.led==='nichia');
   assert.equal(thermalGeometry(a).parts.some(t=>t.mat===4),a.led==='nichia');
-  assert(Math.abs([...Object.values(trace.loss),...Object.values(trace.absorbed)].reduce((v,t)=>v+t,trace.flour)-1)<1e-8);
+  assert(closes(trace));
   assert(checkClearances(a).ok);
  }
 }
@@ -22,3 +29,44 @@ for(let speed of [.5,.75,1])for(let length of [.5,1,2,3]){
  console.log(JSON.stringify({speed,length,pressure,q,v,Re,hose,fins,effective}));
 }
 assert(Math.abs(duct({N:40}).q/duct({N:10}).q-1)<.001);
+
+// ---- new UV head: light. The design calculation gives 26.9 % on 50 x 4 mm, its independent check 26.86 %.
+for(let nLed=4;nLed<=8;nLed++){
+ const d={...UV_DESIGN,nLed},t=traceHead(traceConfig(d),{nRays:200000,keepPaths:200}),m=lineMetrics(t);
+ near(m.etaBand,.2686,.004,nLed+' LEDs, share on the line'); assert(closes(t)); assert(checkClearances(d).ok);
+ for(const {pts,status} of t.paths){
+  assert.deepEqual(pts[0].slice(1).map(v=>Math.abs(v)<=HEAD.glow/2),[true,true]);
+  if(status!=='flour')continue;
+  const [,z]=toWorld(d,...pts.at(-1).slice(1)); near(z,0,1e-6,'ray ends on the flour');
+  assert(pts.slice(0,-1).every(([x])=>Math.abs(x)<=HEAD.mirrorX+1e-6),'end mirrors keep the light inside');         // only the last 4 mm above the flour are open
+ }
+}
+near(lineMetrics(traceHead({nLed:8,hFlour:2.5},{nRays:100000,keepPaths:0})).etaBand,.235,.02,'flour 2.5 mm higher');
+near(Math.exp(-2*filterAlpha())*(1-((1.565-1)/(1.565+1))**2)**2,.75,1e-9,'filter transmission');
+near(headYZ(0,HEAD.L)[1],0,1e-9,'the light axis meets the line');
+assert.deepEqual(toWorld(UV_DESIGN,3,7).map(v=>v.toFixed(9)),headYZ(3,7).map(v=>v.toFixed(9)));
+
+// ---- new UV head: drive. 1.1 A is the full 18 W of a T-Light channel with the 5 m cable.
+near(stringPower(UV_DESIGN).watts,18,.1,'W per channel'); near(stringPower(UV_DESIGN).volts,16.4,.1,'V per channel');
+near(2*8*ledPoint(UV_DESIGN,25).pEl,68.3,.1,'W per head');
+
+// ---- new UV head: heat, against the numbers of the design
+const at=f=>new URL('./assets/uvhead/'+f,import.meta.url),b=read(at('heat.bin'));
+const D=unpackHeat(JSON.parse(read(at('heat.json'))),b.buffer.slice(b.byteOffset,b.byteOffset+b.length));
+const H=headHeat(D,UV_DESIGN),s=H.steady;
+near(s.chip,77,1,'LED chip'); near(s.worst,82,1,'hottest LED'); near(s.filter,93,1.5,'filter'); near(s.fins,55,1,'fins'); near(s.pOpt,10.9,.1,'UV per bar');
+near(finHeat(s.S,25),s.P,.01,'fins give away all heat');
+near(headHeat(D,{...UV_DESIGN,current:1.15}).tj,79,1.2,'1.15 A'); near(headHeat(D,{...UV_DESIGN,ambient:35}).tj,88,1,'35 °C room');
+let last=0;for(const {t,hist} of H.snaps){assert(hist.tj>=last-1e-6&&hist.tj<=H.tj+.01);last=hist.tj;assert(t<=HEAD_T_END)}
+assert.equal(H.snaps[0].hist.tj,25); assert(H.t95>1800&&H.t95<HEAD_T_END);
+const f=H.field(H.at(Infinity));near(f.filter(0,23),s.filter,1.2,'middle of the filter');near(f.sink(0,42,60),s.fins,4,'heatsink behind the LEDs');assert(f.filter(5.8,23)<f.filter(0,23)-6);
+
+// ---- changing the optic keeps the station and its LEDs, and brings the right head
+for(const led of ['nichia','nir'])for(const optic of opticsFor(led)){
+ const from=led==='nir'?NIR:UV_DESIGN,d=withOptic({...from,nLed:5,ambient:30},optic);
+ assert.equal(d.led,led);assert.equal(d.nLed,5);assert.equal(d.ambient,30);assert.equal(d.L,isHead(d)?45.25:34);
+}
+assert(!opticsFor('nir').includes('rodlens'));
+const line=(d,tj)=>JSON.parse(read(new URL('./assets/presets/index.json',import.meta.url)))[[d.led,d.nLed,d.optic].join('-')].eta*2*d.nLed*ledPoint(d,tj).pOpt;
+near(line(UV_DESIGN,H.tj),5.9,.1,'W on the line, whole head');
+console.log('new UV head: share, drive, heat and warm-up agree with the design');

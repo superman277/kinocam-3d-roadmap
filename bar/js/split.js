@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {disposeBar} from './bar.js?v=mount1';
+import {disposeBar} from './bar.js';
 
 // Ordered from lens to cooler. Offsets are visual only and always along the local PCB normal.
 // The material IDs match thermal_core. Zero leaves hardware in its actual finish.
@@ -72,7 +72,7 @@ function surface(uniforms,id,origin){
           }
         }
         float light=.48+.52*abs(dot(normalize(cross(dFdx(viewPoint),dFdy(viewPoint))),normalize(vec3(.13,.38,1.))));
-        gl_FragColor=vec4(col*light,1.);
+        gl_FragColor=vec4(pow(col,vec3(2.2))*light,1.);          // the scale is sRGB: same colours as the legend
         #include <colorspace_fragment>
       }`
   });

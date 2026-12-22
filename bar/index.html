@@ -3,14 +3,39 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" href="../assets/kinocam_visualizer.ico"><title>KinoCam | Modular UV and NIR heads</title>
-  <link rel="stylesheet" href="../css/style.css?v=20261221c">
-  <link rel="stylesheet" href="css/rodlens.css?v=mount1">
+  <link rel="icon" href="../assets/kinocam_visualizer.ico"><title>KinoCam | UV and NIR light heads</title>
+  <link rel="stylesheet" href="../css/style.css?v=uvh1">
+  <link rel="stylesheet" href="css/rodlens.css?v=uvh1">
+  <!-- one place for the file versions: change the ending here and everything is fetched fresh -->
   <script type="importmap">
 {
   "imports": {
     "three": "../vendor/cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
-    "three/addons/": "../vendor/cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+    "three/addons/": "../vendor/cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+    "./js/bar.js": "./js/bar.js?v=uvh1",
+    "./js/colormaps.js": "./js/colormaps.js?v=uvh1",
+    "./js/density.js": "./js/density.js?v=uvh1",
+    "./js/floating_windows.js": "./js/floating_windows.js?v=uvh1",
+    "./js/flour_spectrum.js": "./js/flour_spectrum.js?v=uvh1",
+    "./js/flow.js": "./js/flow.js?v=uvh1",
+    "./js/fluorescence.js": "./js/fluorescence.js?v=uvh1",
+    "./js/head_dims.js": "./js/head_dims.js?v=uvh1",
+    "./js/lens_config.js": "./js/lens_config.js?v=uvh1",
+    "./js/loads.js": "./js/loads.js?v=uvh1",
+    "./js/optics_core.js": "./js/optics_core.js?v=uvh1",
+    "./js/presets.js": "./js/presets.js?v=uvh1",
+    "./js/quick_heat.js": "./js/quick_heat.js?v=uvh1",
+    "./js/scene.js": "./js/scene.js?v=uvh1",
+    "./js/split.js": "./js/split.js?v=uvh1",
+    "./js/stack.js": "./js/stack.js?v=uvh1",
+    "./js/thermal_core.js": "./js/thermal_core.js?v=uvh1",
+    "./js/uvhead.js": "./js/uvhead.js?v=uvh1",
+    "./js/uvhead_heat.js": "./js/uvhead_heat.js?v=uvh1",
+    "./js/uvhead_optics.js": "./js/uvhead_optics.js?v=uvh1",
+    "./js/uvhead_scene.js": "./js/uvhead_scene.js?v=uvh1",
+    "./js/voxel_surface.js": "./js/voxel_surface.js?v=uvh1",
+    "../js/dims.js": "../js/dims.js?v=uvh1",
+    "../js/shaders.js": "../js/shaders.js?v=uvh1"
   }
 }
 </script>
@@ -35,7 +60,7 @@
         </nav>
       </div>
       <div class="topbar__right">
-       <span class="mono-muted rl-title">B01 · UV 365 · ZWB2</span>
+       <span class="mono-muted rl-title">New UV head · 365 nm</span>
       </div>
     </header>
 
@@ -72,15 +97,15 @@
           <div class="drawer-head"><h2 id="lab-drawer-title">Optics</h2><button class="icon-btn" id="btn-lab-drawer-close" aria-label="Hide panel">✕</button></div>
           <div class="drawer-scroll">
             <div id="lab-drawer-optics" class="drawer-pane is-active">
-              <section class="rl-pad fixed-id"><div class="seg" role="group" aria-label="Head"><button type="button" class="seg__btn is-active" data-head="nichia">UV 365</button><button type="button" class="seg__btn" data-head="nir">NIR 980</button></div><div class="driver-readout"></div></section>
+              <section class="rl-pad fixed-id"><div class="seg" role="group" aria-label="Head"><button type="button" class="seg__btn is-active" data-head="nichia">UV 365</button><button type="button" class="seg__btn" data-head="nir">NIR 980</button></div><div class="driver-readout"></div><div class="channel-readout" hidden></div></section>
               <div class="ctrl rl-ctrl">
                 <div class="ctrl__row"><span class="ctrl__label">LEDs per bar</span>
                   <div class="seg" role="group" aria-label="LEDs per bar" id="seg-nled">
                     <button class="seg__btn" type="button" data-nled="4">4</button>
                     <button class="seg__btn" type="button" data-nled="5">5</button>
-                    <button class="seg__btn is-active" type="button" data-nled="6">6</button>
+                    <button class="seg__btn" type="button" data-nled="6">6</button>
                     <button class="seg__btn" type="button" data-nled="7">7</button>
-                    <button class="seg__btn" type="button" data-nled="8">8</button>
+                    <button class="seg__btn is-active" type="button" data-nled="8">8</button>
                   </div>
                 </div>
                 <div class="ctrl__row"><span class="ctrl__label">Power / bar</span><strong id="drive-w"></strong></div>
@@ -88,13 +113,32 @@
                 <input id="rng-current" class="slider" type="range" min="0.2" max="1.0" step="0.05" value="1.0">
                 <div class="scale-row"><span>0.2 A</span><span id="cur-note"></span><span id="cur-cap">1.0 A</span></div></div>
               </div>
-              <section id="lab-kpis" class="lab-kpis"></section>
+              <section id="lab-kpis" class="lab-kpis">
+                <div class="lab-kpi"><span class="lab-kpi__lbl">Line power</span><strong class="lab-kpi__val" id="kpi-line">…</strong></div>
+                <div class="lab-kpi"><span class="lab-kpi__lbl">Irradiance</span><strong class="lab-kpi__val" id="kpi-irr">…</strong></div>
+                <p id="kpi-warm" class="kpi-foot"></p>
+              </section>
               <div id="fl-action" class="rl-pad"><button type="button" class="btn-outline btn-block" id="btn-fl" aria-controls="fl-window" aria-expanded="false">Flour fluorescence ↗</button></div>
               <details class="fold" open>
                 <summary class="fold__head"><span>Optical design</span></summary>
                 <div class="fold__body"><div id="optic-list" class="bar-list" role="listbox" aria-label="Optic"></div>
+                  <p id="list-note" class="list-note"></p>
                   <a class="rod-link" href="https://www.knightoptical.com/custom/custom-lenses/rod-and-cone-lenses/" target="_blank" rel="noopener">Ø8 × 61 mm UV fused silica · Custom rod ↗</a>
                   </div>
+              </details>
+              <details class="fold only-new">
+                <summary class="fold__head"><span>What is inside</span></summary>
+                <div class="fold__body">
+                  <ol class="stack-list">
+                    <li><b>LEDs</b><span>4 to 8 Nichia NVSU233B, 365 nm</span></li>
+                    <li><b>Quartz rod</b><span>Ø10 × 50 mm</span></li>
+                    <li><b>ZWB2 filter</b><span>50 × 12 × 2 mm</span></li>
+                    <li><b>Cylinder lens</b><span>2 × <a href="https://www.edmundoptics.eu/p/125mm-h-x-25mm-l-x-20mm-fl-uncoated-cylinder-lens/22728/" target="_blank" rel="noopener">Edmund 68-031 ↗</a></span></li>
+                    <li><b>Heatsink</b><span>Fischer SK 47, 200 × 150 mm</span></li>
+                  </ol>
+                  <p class="list-note">Rod, filter and lens come out in one drawer after one thumb screw. The LED board is held by six screws and two push-in terminals.</p>
+                  <div class="doc-links"><a href="../docs/uv-head/UV_line_head_build_and_service_guide.pdf" target="_blank" rel="noopener">Build guide ↗</a><a href="../docs/uv-head/UV_line_head_drawings.pdf" target="_blank" rel="noopener">Drawings ↗</a><a href="../docs/uv-head/UV_line_head.step" download>STEP ↓</a></div>
+                </div>
               </details>
               <details class="fold">
                 <summary class="fold__head"><span>Light distribution</span></summary>
@@ -104,8 +148,8 @@
 
             <div id="lab-drawer-layout" class="drawer-pane" hidden>
               <div class="ctrl rl-ctrl">
-<div class="ctrl__row"><label for="rng-L">LED height above datum</label><strong id="val-L"></strong></div>
-<input class="slider" type="range" min="27.86" max="45.06" step=".1" id="rng-L">
+<div class="ctrl__row not-new"><label for="rng-L">LED height above datum</label><strong id="val-L"></strong></div>
+<input class="slider not-new" type="range" min="27.86" max="45.06" step=".1" id="rng-L">
                 <div class="ctrl__row"><label class="ctrl__label" for="rng-h">Flour surface height</label><strong id="val-h" class="mono-val">0.0 mm</strong></div>
                 <input id="rng-h" class="slider" type="range" min="-5" max="5" step="0.25" value="0">
               </div>
@@ -128,6 +172,13 @@
                     <span class="ctrl__label" title="Smooth light-density display; turn off to inspect individual rays">Ray density</span>
                     <label class="adv-toggle adv-toggle--compact">
                       <input id="chk-led-smooth" type="checkbox" checked aria-label="Ray density">
+                      <span class="adv-toggle__track"></span>
+                    </label>
+                  </div>
+                  <div class="ctrl__row">
+                    <span class="ctrl__label" title="Lets the light run from the LEDs to the flour">Running light</span>
+                    <label class="adv-toggle adv-toggle--compact">
+                      <input id="chk-flow" type="checkbox" checked aria-label="Running light">
                       <span class="adv-toggle__track"></span>
                     </label>
                   </div>
@@ -168,6 +219,8 @@
               <button class="float-pill" type="button" data-view="overview">Full Head</button>
               <button class="float-pill" type="button" data-section-btn aria-pressed="false" title="SolidWorks-style surface-pick section view">Section</button>
               <button type="button" class="float-pill" id="exploded">Explode bar</button>
+              <button type="button" class="float-pill" id="btn-drawer" aria-pressed="false" title="Rod, filter and lens slide out after one thumb screw">Pull drawer</button>
+              <button type="button" class="float-pill" data-turn aria-pressed="false" title="Turns slowly, any drag stops it">Turn</button>
             </div>
             <aside id="section-panel" class="section-panel" aria-label="Section View" hidden>
               <div class="sec-head">
@@ -277,13 +330,18 @@
         <aside id="thermal-drawer" class="leica-drawer" aria-label="Thermal controls">
           <div class="drawer-head"><h2 id="th-drawer-title">Heat</h2><button class="icon-btn" id="btn-th-drawer-close" aria-label="Hide panel">✕</button></div>
           <div class="drawer-scroll">
-            <div id="th-drawer-run" class="drawer-pane is-active"><section class="rl-pad fixed-id"><div class="seg" role="group" aria-label="Head"><button type="button" class="seg__btn is-active" data-head="nichia">UV 365</button><button type="button" class="seg__btn" data-head="nir">NIR 980</button></div><div class="driver-readout"></div></section>
-              <section id="th-kpis" class="lab-kpis"></section>
+            <div id="th-drawer-run" class="drawer-pane is-active"><section class="rl-pad fixed-id"><div class="seg" role="group" aria-label="Head"><button type="button" class="seg__btn is-active" data-head="nichia">UV 365</button><button type="button" class="seg__btn" data-head="nir">NIR 980</button></div><div class="driver-readout"></div><div class="channel-readout" hidden></div></section>
+              <section id="th-kpis" class="lab-kpis">
+                <div class="lab-kpi"><span class="lab-kpi__lbl" id="kpi-led-lbl">Steady LED</span><strong class="lab-kpi__val" id="kpi-led">…</strong></div>
+                <div class="lab-kpi"><span class="lab-kpi__lbl">95 % warm-up</span><strong class="lab-kpi__val" id="kpi-warmup">…</strong></div>
+                <div class="lab-kpi"><span class="lab-kpi__lbl">Heatsink</span><strong class="lab-kpi__val" id="kpi-sink">…</strong></div>
+                <div class="lab-kpi"><span class="lab-kpi__lbl">Board</span><strong class="lab-kpi__val" id="kpi-board">…</strong></div>
+              </section>
               <details class="fold" open>
                 <summary class="fold__head"><span>Time since switch-on</span><span id="th-clock" class="mono-val">Steady</span></summary>
                 <div class="fold__body">
                   <input id="th-time" class="slider" type="range" min="0" max="3600" step="1" value="3600">
-                  <div class="scale-row"><span>0</span><span>30 min</span><span>60 min</span></div>
+                  <div class="scale-row"><span>0</span><span id="th-scale-mid">30 min</span><span id="th-scale-end">60 min</span></div>
                   <div class="inline-pair heat-transport">
                     <button id="btn-th-play" class="btn-outline btn-xs" type="button">▶ Play</button>
                     <button id="btn-th-reset" class="btn-outline btn-xs" type="button">⟲ t = 0</button>
@@ -306,6 +364,8 @@
                   </div>
                   <div class="ctrl__row"><span class="ctrl__label">Cut 3D at LED</span>
                     <label class="adv-toggle adv-toggle--compact"><input id="chk-cut" type="checkbox"><span class="adv-toggle__track"></span></label></div>
+                  <div class="ctrl__row only-new"><span class="ctrl__label" title="Explanation only: the speed of the air is not calculated">Rising warm air, Full Head</span>
+                    <label class="adv-toggle adv-toggle--compact"><input id="chk-air" type="checkbox" checked><span class="adv-toggle__track"></span></label></div>
                   <div class="ctrl__row"><span class="ctrl__label">Colour scale</span>
                     <div class="seg" role="group" aria-label="Colour scale" id="seg-scale">
                       <button class="seg__btn is-active" type="button" data-scale="absolute">Absolute</button>
@@ -329,7 +389,8 @@
               <div id="duct-facts" class="duct-facts rl-pad"></div>
             </div>
             <div id="th-drawer-solver" class="drawer-pane" hidden>
-              <div class="rl-ctrl ctrl">
+              <p class="rl-ctrl list-note only-new">The new head uses the solved 3D heat model of its design, scaled to LED count, current and room temperature.</p>
+              <div class="rl-ctrl ctrl not-new">
                 <button id="btn-th-solve" class="btn-primary btn-block" type="button">Solve in 3D</button>
                 <div class="rl-progress"><span id="th-progress"></span></div>
                 <span id="th-solve-state" class="mono-muted"></span>
@@ -337,7 +398,7 @@
               <details class="fold" open>
                 <summary class="fold__head"><span>Solver settings</span></summary>
                 <div class="fold__body">
-                  <div class="ctrl__row"><span class="ctrl__label">Cell size</span>
+                  <div class="ctrl__row not-new"><span class="ctrl__label">Cell size</span>
                     <div class="seg" role="group" aria-label="Cell size" id="seg-mesh">
                       <button class="seg__btn is-active" type="button" data-mesh="0.5">0.5 mm</button>
                       <button class="seg__btn" type="button" data-mesh="1">1 mm (fast)</button>
@@ -358,20 +419,20 @@
                 <div id="split-gap-row">
                   <div class="ctrl__row"><label for="split-gap" class="ctrl__label">Layer spacing</label><output class="mono-val" id="split-value" for="split-gap"></output></div>
                   <input id="split-gap" class="slider" type="range" min="0" max="18" step="0.5" value="8">
-                  <div class="scale-row"><span>Assembled</span><span>18 mm</span></div>
+                  <div class="scale-row"><span>Assembled</span><span id="split-end">18 mm</span></div>
                 </div>
                 <div class="ctrl__row"><span class="ctrl__label">3D colours</span><button type="button" id="split-heat" class="btn-outline btn-xs is-active" aria-pressed="true">Heat on</button></div>
                 <div id="split-key">Temperatures use assembled positions. Unmodelled parts keep their finish.</div>
               </section>
               <section class="rl-ctrl ctrl" id="split-mount" hidden>
                 <strong id="mount-note"></strong>
-                <div>4 × M2 into the spreaders</div>
-                <div>2 × M4 around the 18 × 16 mm rail</div>
+                <div id="mount-line-1"></div>
+                <div id="mount-line-2"></div>
               </section>
               <section class="rl-ctrl ctrl">
                 <div id="split-seal"></div>
                 <a id="split-rod" target="_blank" rel="noopener" href="https://www.knightoptical.com/custom/custom-lenses/rod-and-cone-lenses/">Ø8 × 61 mm UV silica rod · Custom quote ↗</a>
-                <a target="_blank" rel="noopener" href="../docs/B01.pdf?v=mount1#page=8">Mount and seals · Drawing ↗</a>
+                <a id="split-drawing" target="_blank" rel="noopener" href="../docs/B01.pdf?v=mount1#page=8">Mount and seals · Drawing ↗</a>
               </section>
             </div>
             <div id="th-drawer-dims" class="drawer-pane" hidden><div class="dims-panel" id="th-dims"></div></div>
@@ -383,6 +444,7 @@
               <button class="float-pill is-active" type="button" data-view="closeup">Close-Up</button>
               <button class="float-pill" type="button" data-view="overview">Full Head</button>
               <button class="float-pill" type="button" data-section-btn aria-pressed="false" title="SolidWorks-style surface-pick section view">Section</button>
+              <button type="button" class="float-pill" data-turn aria-pressed="false" title="Turns slowly, any drag stops it">Turn</button>
             </div>
             <div id="split-part" hidden></div>
             <div id="th-status" class="rl-status mono-muted"></div>
@@ -412,6 +474,6 @@
       </div>
     </main>
   </div>
-  <script type="module" src="js/app.js?v=mount1"></script>
+  <script type="module" src="js/app.js?v=uvh1"></script>
 </body>
 </html>

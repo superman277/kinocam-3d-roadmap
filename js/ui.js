@@ -8,7 +8,8 @@
  *  - config/verification_items.json (AI-4 / AI-6): Phase 1 vs. Phase 2 verification matrix
  */
 
-import {createHeadPanel} from './head_panel.js?v=mount1';
+import {createHeadPanel} from './head_panel.js';
+import {isHead, ledPoint} from '../bar/js/lens_config.js';
 import {
   ConveyorSimulation,
   DEFAULTS, LINE_PX, CROP_FPS,
@@ -466,7 +467,8 @@ function paintRangeFill(el) {
 
 function changeHead(d){
  headState.set(d.led,d);appState.sceneView?.setBarDesign(d);
- const nir=d.led==='nir', prefix=nir?'nir':'head', w=2*d.nLed*d.current*(nir?1.55:3.35+.5*d.current);
+ const nir=d.led==='nir', prefix=nir?'nir':'head', w=2*d.nLed*ledPoint(d,25).pEl;
+ if(!nir)$('head-drivers').textContent=isHead(d)?'2 T-Lights, 1 per bar':'1 for both bars';
  $(prefix+'-count').textContent='2 × '+d.nLed+' LEDs';
  $(prefix+'-watts').textContent=w.toFixed(1)+' W';
 }
@@ -1292,7 +1294,7 @@ function getPublicState() {
    ========================================================================== */
 async function mountScene3D() {
   try {
-    const mod = await import('./scene3d.js?v=mount1');
+    const mod = await import('./scene3d.js');
     const factory = mod.createScene3D || mod.initScene3D || mod.default;
     if (typeof factory !== 'function') {
       throw new Error('scene3d.js does not export createScene3D');
@@ -1303,6 +1305,7 @@ async function mountScene3D() {
       preset: 'isometric',
       onFrame: handleSimFrame,
       onPreset: setActiveCamPresetMenu,
+      onTurntable: on => { $('btn-turntable').classList.toggle('is-active', on); $('btn-turntable').setAttribute('aria-pressed', String(on)); },
       onFallback: (file) => {
         console.info(`KinoCam 3D: procedural proxy used for ${file}`);
       },
@@ -2124,7 +2127,7 @@ function renderMatrixTable() {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
     td.colSpan = 6;
-    td.className = 'table-empty';
+    td.className = 'tbl-empty';
     td.textContent = 'No verification items match the active filters.';
     tr.appendChild(td);
     dom.matrixTbody.appendChild(tr);
@@ -2158,6 +2161,7 @@ function renderMatrixTable() {
       tdItem.textContent = row.item;
 
       const tdStatus = document.createElement('td');
+      tdStatus.className = 'cell-badge';
       const badge = document.createElement('span');
       badge.className = statusBadgeClass(row.status);
       badge.textContent = row.status;
@@ -2421,6 +2425,12 @@ function wireControls() {
     syncHeadPanelRig();
   });
 
+  $('btn-turntable').addEventListener('click', () => {
+    if (appState.activeTab !== 'studio') switchTab('studio');
+    appState.sceneView?.setTurntable?.(!appState.sceneView.isTurning());
+    if (dom.menuView) dom.menuView.open = false;
+  });
+
   dom.btnReset3d.addEventListener('click', () => {
     if(['optics','thermal'].includes(appState.activeTab))switchTab('studio');
     appState.sceneView?.resetView?.();
@@ -2541,6 +2551,7 @@ function init() {
   // Start in Simple Mode (non-optical client view), Window 1 (Simplified Lighting), Rig drawer open
   setAdvancedMode(false);
   openDrawer('rig');
+  if (innerWidth <= 760) setDrawerCollapsed(true);          // on a phone the machine comes first, the panel opens on a tap
   updateRtSamplesUI(64);
   setRtResolution('1080p');
 

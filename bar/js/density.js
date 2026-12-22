@@ -4,7 +4,7 @@ import {toWorld} from './lens_config.js';
 
 // Convert the two bar frames into (X, transverse Y, height above flour).
 // Reuse the instrument's track-length field, with 96 additive view slices.
-export function densityMesh(paths,d,spill) {
+export function densityMesh(paths,d,spill,{flow={value:0},flowOn={value:0},gain={value:1}}={}) {
   const segments=[];
   for(const {pts,status} of paths){
     if(pts.length<2)continue;
@@ -26,7 +26,7 @@ export function densityMesh(paths,d,spill) {
   const axis=new T.Vector3(),extent=new T.Vector3(60,height,halfY*2);
   const material=new T.ShaderMaterial({
     uniforms:{density:{value:tex},axis:{value:axis},extent:{value:extent},
-      tint:{value:new T.Color(d.led==='nir'?0xff5523:0x9c60ff)}},
+      tint:{value:new T.Color(d.led==='nir'?0xff5523:0x9c60ff)},flow,flowOn,gain},
     vertexShader:`
       uniform vec3 axis,extent;
       varying vec3 uvw;
@@ -40,10 +40,13 @@ export function densityMesh(paths,d,spill) {
     fragmentShader:`
       uniform highp sampler3D density;
       uniform vec3 tint,axis,extent;
+      uniform float flow,flowOn,gain;
       varying vec3 uvw;
       void main(){
         float a=texture(density,uvw).r;
-        gl_FragColor=vec4(mix(tint,vec3(1.),smoothstep(0.25,1.,a)),a*dot(axis,extent)*0.0015);
+        // soft waves travel with the light, from the LEDs down to the flour
+        a*=1.+flowOn*.30*sin(6.2832*(uvw.z*extent.y/13.+flow*1.1));
+        gl_FragColor=vec4(mix(tint,vec3(1.),smoothstep(0.25,1.,a)),a*gain*dot(axis,extent)*0.0015);
       }`,
     transparent:true,blending:T.AdditiveBlending,side:T.DoubleSide,depthWrite:false,forceSinglePass:true
   });

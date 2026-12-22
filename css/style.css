@@ -93,7 +93,8 @@ button { cursor: pointer; }
   height: var(--topbar-h);
   flex: 0 0 var(--topbar-h);
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  /* equal sides keep the phase switch in the middle, also when buttons on the right come and go */
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 10px;
   padding: 0 12px;
@@ -107,10 +108,11 @@ button { cursor: pointer; }
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
+  min-width: max-content;
 }
-.topbar__center { justify-content: center; }
-.topbar__right { justify-content: flex-end; flex-shrink: 0; }
+.topbar__left { grid-column: 1; }
+.topbar__center { grid-column: 2; justify-content: center; }
+.topbar__right { grid-column: 3; justify-content: flex-end; flex-shrink: 0; }
 
 .wordmark {
   display: flex;
@@ -1831,7 +1833,7 @@ button { cursor: pointer; }
   .adv-toggle { gap: 5px; font-size: 11.5px; }
 }
 @media (max-width: 1220px) {
-  .topbar { grid-template-columns: auto auto auto; justify-content: space-between; gap: 6px; padding: 0 8px; }
+  .topbar { gap: 6px; padding: 0 8px; }
   .topbar__left, .topbar__center, .topbar__right { gap: 5px; }
   .wordmark__title, .win-tab__count, .topbar__sep { display: none; }
   .win-tab { padding: 0 6px; font-size: 11.5px; }
@@ -1841,12 +1843,8 @@ button { cursor: pointer; }
 }
 
 /* Narrow screens (tablets, phones, meeting windows): the drawer floats over
-   the stage instead of taking its width, and the top bar scrolls sideways. */
+   the stage instead of taking its width. */
 @media (max-width: 900px) {
-  .topbar { grid-template-columns: auto auto auto; justify-content: flex-start; gap: 8px; padding: 0 8px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .topbar::-webkit-scrollbar { display: none; }
-  .topbar__left, .topbar__center, .topbar__right { gap: 6px; flex-shrink: 0; }
-  .topbar__right { margin-left: auto; }
   .wordmark__title, .win-tab__count, #backend-status-badge { display: none; }
   .studio-layout, .studio-layout.is-collapsed { grid-template-columns: var(--rail-w) 0 1fr; position: relative; }
   /* The floating drawer takes no grid cell: keep the stage in the last column. */
@@ -1856,10 +1854,46 @@ button { cursor: pointer; }
   .lab-map-window:not(.is-resized) { width: min(300px, calc(100vw - var(--rail-w) - 24px)); }
   .tb-menu__pop { position: fixed; top: calc(var(--topbar-h) + 4px); right: 8px; left: auto; max-width: calc(100vw - 16px); }
 }
+/* Phones: windows on the first line of the top bar, everything else on the second. */
+@media (max-width: 760px) {
+  :root { --topbar-h: 82px; }
+  .topbar { display: flex; flex-wrap: wrap; align-content: center; gap: 0 8px; padding: 0 8px; }
+  .topbar__left { flex: 1 0 100%; min-width: 0; height: 42px; }
+  .win-nav { flex: 1; height: 42px; gap: 0; justify-content: space-between; }
+  .win-tab { padding: 0 8px; font-size: 12.5px; }
+  .topbar__center, .topbar__right { height: 36px; align-items: flex-start; }
+  .topbar__right { margin-left: auto; min-width: 0; }
+  .topbar__right > .adv-toggle { height: 28px; }
+  .stage-top-right { left: 8px; right: 8px; top: 8px; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .float-pill { height: 30px; padding: 0 10px; }
+  /* scope: one card per item instead of a six-column table */
+  .scope-shell { padding: 12px 10px; }
+  .scope-head { flex-direction: column; align-items: stretch; }
+  .scope-head .btn-sm { flex: 1; justify-content: center; white-space: nowrap; }
+  .scope-counts { flex-wrap: wrap; gap: 4px 12px; }
+  .scope-filters > * { flex: 1 1 100%; min-width: 0; }
+  .scope-filters .seg { overflow-x: auto; scrollbar-width: none; }
+  .scope-filters .seg__btn { flex: 1 0 auto; }
+  .scope-filters .txt-input, .scope-filters .sel { flex: 1; width: auto; min-width: 0; }
+  .leica-tbl--scope, .leica-tbl--scope tbody { display: block; }
+  .leica-tbl--scope thead { display: none; }
+  .leica-tbl--scope tr { display: grid; grid-template-columns: auto 1fr auto; gap: 3px 9px; padding: 11px 12px; border-bottom: 1px solid var(--border); }
+  .leica-tbl--scope tr.scope-group-row { display: block; padding: 0; }
+  .leica-tbl--scope td { display: block; width: auto; padding: 0; border: 0; }
+  .leica-tbl--scope tr.scope-group-row td, .leica-tbl--scope td.tbl-empty { padding: 8px 10px; }
+  .leica-tbl--scope .cell-item, .leica-tbl--scope .cell-spec, .leica-tbl--scope .cell-notes { grid-column: 1 / -1; line-height: 1.5; }
+  .leica-tbl--scope .cell-id { order: 1; } .leica-tbl--scope .cell-cat { order: 2; } .leica-tbl--scope .cell-badge { order: 3; }
+  .leica-tbl--scope .cell-item { order: 4; font-size: 13px; } .leica-tbl--scope .cell-spec { order: 5; } .leica-tbl--scope .cell-notes { order: 6; color: var(--ink-3); }
+  .leica-tbl--scope .cell-notes:empty { display: none; }
+}
 @media (max-width: 520px) {
   :root { --rail-w: 44px; }
-  .win-tab { padding-inline: 8px; }
   .stage-telemetry { font-size: 10px; }
+}
+@media (max-width: 420px) {
+  .topbar__right { gap: 4px; }
+  #btn-pause-label { display: none; }
+  .phase-seg__btn { padding: 4px 6px; }
 }
 
 .motion-preview-action { padding: 12px 14px; border-bottom: 1px solid var(--border); }

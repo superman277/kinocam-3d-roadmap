@@ -1,9 +1,12 @@
 import {opticalStack} from './stack.js';
 import {duct} from './flow.js';
 import eff from '../../js/effi_section.js';
+import {HEAD} from './uvhead_optics.js';
+import {ledAt} from './uvhead_heat.js';
 /**
- * Shared configuration of the rod-lens UV bar: LEDs, catalog optics, the default design and the
- * builders that turn a design into ray-trace elements (optics_core) and voxel parts (thermal_core).
+ * Shared configuration of the two light heads: LEDs, optics, the standard designs and the builders that turn a
+ * design into ray-trace elements (optics_core, uvhead_optics) and voxel parts (thermal_core).
+ * UV station: the new UV head (optic 'rodlens'). NIR station and comparison: the earlier B01 bar with its four inserts.
  * All lengths in mm, angles in degrees.
  */
 
@@ -20,10 +23,11 @@ export const LEDS = Object.freeze({
 });
 
 export const OPTICS = {
- ellipse:{label:'Machined ellipse',short:'Machined ellipse',type:'ellipse',gap:6.6},
- rod8:{label:'Ø8 fused silica',short:'Ø8 rod',type:'rod',D:8,gap:4.2},
- pcx:{label:'PCX cylinder',short:'PCX cylinder',type:'pcx',gap:5.8,ct:3.4,R:3.65,H:7},
- bare:{label:'No front optic',short:'Bare',type:'bare',gap:0}
+ rodlens:{label:'New UV head · Ø10 quartz rod, ZWB2 filter, cylinder lens',short:'New UV head',type:'head',gap:0},
+ ellipse:{label:'B01 · machined ellipse',short:'Machined ellipse',type:'ellipse',gap:6.6},
+ rod8:{label:'B01 · Ø8 fused silica rod',short:'Ø8 rod',type:'rod',D:8,gap:4.2},
+ pcx:{label:'B01 · PCX cylinder',short:'PCX cylinder',type:'pcx',gap:5.8,ct:3.4,R:3.65,H:7},
+ bare:{label:'B01 · no front optic',short:'Bare',type:'bare',gap:0}
 };
 export const SINKS={
  passive:{label:'Standard passive',base:5,finH:35,finT:1.5,n:6,uIn:16,uOut:16},
@@ -32,11 +36,31 @@ export const SINKS={
  eff:{label:'Effilux · photo estimate',base:5,finH:44,finT:1.5,n:10,uIn:14,uOut:37}
 };
 for(let p of Object.values(SINKS))p.finPitch=(p.uIn+p.uOut-p.finT)/(p.n-1)
-export const DEFAULT_DESIGN = {led:'nichia',nLed:6,current:.80,bars:2,optic:'rod8',gap:4.2,L:34,tilt:35,yAim:0,
+/** Heatsink of the new UV head, fins upright. */
+export const HEAD_SINK={label:'Fischer SK 47 · 200 × 40 × 150 mm',base:10,finH:30,finT:2.7,n:18,finPitch:10,uIn:0,uOut:0};
+/** The standard UV head: 8 LEDs per bar at 1.1 A per string, one T-Light per bar. */
+export const UV_DESIGN = {led:'nichia',nLed:8,current:1.1,bars:2,optic:'rodlens',gap:0,L:HEAD.L,tilt:HEAD.tilt,yAim:0,
+ filter:'led',filterT:HEAD.filter.t,filterW:HEAD.filter.width,filterZ0:HEAD.filter.w0,xm:HEAD.mirrorX,Rend:HEAD.mirrorR,hFlour:0,fanSpeed:1,hoseLength:1,sink:'sk47',hs:HEAD_SINK,ambient:25};
+/** The earlier B01 bar, kept for the NIR station and as a comparison. */
+export const B01_DESIGN = {led:'nichia',nLed:6,current:.80,bars:2,optic:'rod8',gap:4.2,L:34,tilt:35,yAim:0,
  filter:'led',filterT:2,filterW:12,filterZ0:.6,xm:25.5,Rend:0,hFlour:0,fanSpeed:1,hoseLength:1,sink:'passive',hs:SINKS.passive,ambient:25};
-export const NIR_DESIGN = {...DEFAULT_DESIGN,led:'nir',filter:'empty',filterT:0,current:.70};
+export const NIR_DESIGN = {...B01_DESIGN,led:'nir',filter:'empty',filterT:0,current:.70};
+export const isHead=d=>d?.optic==='rodlens';
+export const b01Optics=Object.keys(OPTICS).filter(k=>k!=='rodlens');
+/** What can be chosen at a station. The new head is a UV head. */
+export const opticsFor=led=>led==='nir'?b01Optics:['rodlens',...b01Optics];
+/** The standard design a station starts from with this optic. */
+export const baseFor=(led,optic)=>optic==='rodlens'?UV_DESIGN:led==='nir'?NIR_DESIGN:B01_DESIGN;
+/** Same station with another optic. Changing between the two heads brings the other head's own geometry, current and heatsink. */
+export function withOptic(d,optic){
+ const {nLed,ambient,hFlour}=d,own=optic==='rodlens'===isHead(d);
+ return {...(own?d:{...baseFor(d.led,optic),nLed,ambient,hFlour}),optic,gap:OPTICS[optic].gap};
+}
+/** T-Light: two channels of 18 W, one per LED string. One T-Light per bar. */
+export const CHANNEL_W=18,CABLE_DROP=.8;
+export const stringPower=d=>{const n=Math.ceil(d.nLed/2),v=n*ledAt(d.current,25).pEl/d.current+CABLE_DROP*d.current/1.1;return {leds:n,volts:v,watts:v*d.current}};
 export const SLOT_HALF=3.5,WALL_IN=6,WALL_OUT=10.5,BOARD_T=1.6;
-export const traceConfig=d=>({nLed:d.nLed,xm:d.xm,emit:1,mLambert:1,Rend:0,uWall:6,tilt:d.tilt,L:d.L,yAim:0,hFlour:d.hFlour,
+export const traceConfig=d=>isHead(d)?{kind:'head',nLed:d.nLed,hFlour:d.hFlour,xm:HEAD.mirrorX,tilt:HEAD.tilt,L:HEAD.L}:({nLed:d.nLed,xm:d.xm,emit:1,mLambert:1,Rend:0,uWall:6,tilt:d.tilt,L:d.L,yAim:0,hFlour:d.hFlour,
 elements:opticalStack(d.optic,OPTICS[d.optic].gap,d.led)});
 export function lensLayout(d){
  const g=OPTICS[d.optic].gap;
@@ -58,6 +82,10 @@ export function toWorld(d, u, w) {
 
 /** Camera keep-out (|Y| >= 1.5 + 0.06 Z, repo) and flour clearances (metal 3.5 mm, glass 7.5 mm). */
 export function checkClearances(d) {
+  if (isHead(d)) {                                          // checked in the CAD of the head
+    const {camera: keepout, metal, glass} = HEAD.clear, metalZ = metal - d.hFlour, glassZ = glass - d.hFlour;
+    return {keepout, metalZ, glassZ, ok: keepout >= .3 && metalZ >= 3.5 && glassZ >= 7.5};
+  }
   const o = holderOutline(d);
   let ko = 1e9, zm = 1e9, zg = 1e9;
   const pts = (r) => [[r.u0, r.w0], [r.u0, r.w1], [r.u1, r.w0], [r.u1, r.w1]];
@@ -99,6 +127,7 @@ export function thermalGeometry(d,h=.5){
 }
 /** LED operating point per LED at a junction temperature. */
 export function ledPoint(d, Tj) {
+  if (isHead(d)) { const I = Math.min(d.current, LEDS.nichia.iMax), p = ledAt(I, Tj); return {I, ...p, vf: p.pEl / Math.max(I, 1e-9)}; }
   const led = LEDS[d.led];
   const I = Math.min(d.current,led.iMax);
   const pEl = I * led.vf(I, Tj);

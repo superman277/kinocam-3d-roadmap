@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync as read} from 'node:fs';
 import {unpack} from './js/presets.js';
-import {DEFAULT_DESIGN,NIR_DESIGN,SINKS,OPTICS,thermalGeometry} from './js/lens_config.js';
+import {UV_DESIGN,B01_DESIGN,NIR_DESIGN,SINKS,OPTICS,b01Optics,thermalGeometry} from './js/lens_config.js';
 import {buildModel} from './js/thermal_core.js';
 import {quickHeat} from './js/quick_heat.js';
 import {makeLoads} from './js/loads.js';
@@ -10,7 +10,16 @@ import {bands} from './js/flour_spectrum.js';
 import {referenceE,cameraCounts} from './js/fluorescence.js';
 
 const dir='./bar/assets/presets/',index=JSON.parse(read(dir+'index.json'));
-assert.equal(Object.keys(index).length,40);
+assert.equal(Object.keys(index).length,45);
+assert.ok(Object.values(index).every(i=>i.tj>25&&i.tj<130));
+// the new UV head: one trace per LED count, ray points inside the head or on their way to the flour
+for(let nLed=4;nLed<=8;nLed++){
+  const key='nichia-'+nLed+'-rodlens',{res,lm}=unpack(read(dir+key+'.bin').buffer,index[key],{...UV_DESIGN,nLed});
+  assert.ok(Math.abs(lm.etaBand-index[key].eta)<1e-8&&Math.abs(lm.etaBand-.2686)<.001,key);
+  assert.ok(res.paths.length>8000&&res.paths.every(p=>p.pts.length>0&&p.pts[0][2]===0));
+  assert.ok(lm.prof.length===res.nx&&lm.prof[0]<lm.prof[res.nx>>1]);
+}
+console.log('new UV head: 5 traces OK');
 assert.ok(bands.every(([v,h])=>v>=0&&v<=h&&h<=255));
 const ref=cameraCounts(referenceE(20),25.723);
 assert.equal(Math.max(...ref.samples.map(s=>s.mean)),13.48951);
@@ -29,8 +38,10 @@ assert.ok(limit.samples.some(s=>s.clipped&&s.mean===null));
 assert.ok(limit.samples.some(s=>!s.clipped&&s.mean!==null));
 assert.equal(referenceE(20)/referenceE(40),4);
 let tested=0;
-for(const head of [DEFAULT_DESIGN,NIR_DESIGN]) for(let nLed=4;nLed<=8;nLed++){
-  for(const [optic,{gap}] of Object.entries(OPTICS)){
+const half=process.argv[2];                              // nichia or nir: only one of the two stations
+for(const head of [B01_DESIGN,NIR_DESIGN].filter(h=>!half||h.led===half)) for(let nLed=4;nLed<=8;nLed++){
+  for(const optic of b01Optics){
+    const {gap}=OPTICS[optic];
     const key=[head.led,nLed,optic].join('-');
     const {res,lm}=unpack(read(dir+key+'.bin').buffer,index[key],{...head,optic,nLed,gap});
     assert.ok(Math.abs(lm.etaBand-index[key].eta)<1e-8);
@@ -41,6 +52,7 @@ for(const head of [DEFAULT_DESIGN,NIR_DESIGN]) for(let nLed=4;nLed<=8;nLed++){
       assert.ok(steady.tj>25&&steady.T.every(Number.isFinite),key+' '+sink);
       assert.equal(!!steady.stats.filter,head.led==='nichia');
       assert.equal(snaps.at(-1).t,3600);
+      if(sink==='passive')assert.ok(Math.abs(steady.tj-index[key].tj)<.01,key+' stored LED temperature');
       assert.equal(snaps[0].hist.heatsinkMean,25);
       let prev=0;
       for(const {hist} of snaps){

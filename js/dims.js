@@ -22,7 +22,7 @@ function boxOf(obj) {
   const box = new T.Box3(), tmp = new T.Box3();
   const shown = o => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; };
   obj.traverse(o => {
-    if (!o.isMesh || !shown(o) || /Airflow|Coolant_Flow|Fan_Blur/.test(o.name)) return;
+    if (!o.isMesh || !shown(o) || o.userData.noBox || /Airflow|Coolant_Flow|Fan_Blur/.test(o.name)) return;
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
     tmp.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
     box.union(tmp);
@@ -121,7 +121,7 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
     if (t1) {
       const tb = {min: new T.Vector3((t1.min.x + t1.max.x) / 2 - tl.depth_x_mm / 2, (t1.min.y + t1.max.y) / 2 - tl.width_y_mm / 2, c.floor_z_mm + 2),
         max: new T.Vector3((t1.min.x + t1.max.x) / 2 + tl.depth_x_mm / 2, (t1.min.y + t1.max.y) / 2 + tl.width_y_mm / 2, c.floor_z_mm + 2 + tl.height_mm)};
-      g.push({id: 'tlight', name: 'T-Light driver (×4)', dims: boxDims('T-Light box', 'T-Light', tb, COLORS[5])});
+      g.push({id: 'tlight', name: 'T-Light driver (×2, UV head)', dims: boxDims('T-Light box', 'T-Light', tb, COLORS[5])});
     }
     if (pc) g.push({id: 'pc', name: 'Industrial PC & monitor', dims: [
       ...boxDims('Industrial PC (with fins, feet)', 'PC', pc, COLORS[5]),

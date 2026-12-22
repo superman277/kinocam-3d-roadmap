@@ -1356,7 +1356,7 @@ export function studioFloor(dim, stationSpacing) {
   let texture = null;
   const shadowUniform = uniform(null);
 
-  let curState = { frameOn: true, phase2: false, waterOn: false, highRes: false };
+  let curState = { frameOn: true, phase2: false, waterOn: false, twoBoxes: true, highRes: false };
 
   function redraw(next = {}) {
     const prev = curState;
@@ -1364,7 +1364,7 @@ export function studioFloor(dim, stationSpacing) {
     const wantSize = curState.highRes ? 2048 : 1024;
     const resized = !texture || c.width !== wantSize;
     if (!resized && curState.frameOn === prev.frameOn && curState.phase2 === prev.phase2 &&
-        curState.waterOn === prev.waterOn && curState.highRes === prev.highRes && c._drawn) {
+        curState.waterOn === prev.waterOn && curState.twoBoxes === prev.twoBoxes && curState.highRes === prev.highRes && c._drawn) {
       return;
     }
     if (resized) c.width = c.height = wantSize;
@@ -1395,7 +1395,9 @@ export function studioFloor(dim, stationSpacing) {
     // Industrial PC & monitor pole foot
     contact(pc.center_x_mm, pcY, pc.depth_x_mm * .92, pc.width_y_mm * .88, .87);
     // Both leads on a head share one B01 driver enclosure.
-    for (const i of [.5, 2.5]) {
+    // The new UV head has two T-Lights, one per bar.
+    if (curState.twoBoxes) for (const i of [0, 1]) contact(t.center_x_mm + i * xStep, driverY, 66, 82, .90);
+    for (const i of curState.twoBoxes ? [2.5] : [.5, 2.5]) {
       const x = t.center_x_mm + i * xStep;
       contact(x, driverY, 139, 91, .90);
       contact(x + 54, driverY + 101, 19, 10, .80);

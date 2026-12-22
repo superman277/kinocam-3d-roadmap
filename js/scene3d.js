@@ -15,7 +15,9 @@
  * Options: dimensions, dimensionsURL, modelBase, onFallback, onFrame, params,
  * simulation, preset, maxPixelRatio, adaptiveResolution, autoStart.
  */
-import {getBar,disposeBar} from '../bar/js/bar.js?v=mount1';
+import {getBar,disposeBar} from '../bar/js/bar.js';
+import {getUvHead,isMount} from '../bar/js/uvhead.js';
+import {isHead,UV_DESIGN,NIR_DESIGN} from '../bar/js/lens_config.js';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -249,7 +251,7 @@ function proxy(index,d) {
 function annotations(canvas, camera) {
   const ctx=canvas.getContext('2d'), q=new T.Quaternion(), matrix=new T.Matrix4();
   const point=vec(0,0,0);
-  let width, height, last='', chipLog=[];
+  let width, height, last='', chipLog=[], later=[], quiet=false;
   function project(x,y,z) {
     point.set(x*mm,y*mm,z*mm).project(camera);
     return [(1+point.x)*width/2,(1-point.y)*height/2,point.z];
@@ -264,10 +266,15 @@ function annotations(canvas, camera) {
     x=clamp(x,w/2+3,width-w/2-3);
     y=clamp(y,h/2+3,height-h/2-3);
     chipLog.push([x,y,w,h]);
-    ctx.beginPath(); ctx.roundRect(x-w/2,y-h/2,w,h,4);
-    ctx.fillStyle='rgba(16,16,19,.92)'; ctx.fill();
-    ctx.strokeStyle=out; ctx.lineWidth=1; ctx.stroke();
-    ctx.fillStyle=fg; ctx.fillText(text,x,y);
+    // painted after all lines, so no line runs through a number
+    const font=ctx.font;
+    later.push(()=>{
+      ctx.font=font;ctx.textAlign='center';ctx.textBaseline='middle';
+      ctx.beginPath(); ctx.roundRect(x-w/2,y-h/2,w,h,4);
+      ctx.fillStyle='rgba(16,16,19,.92)'; ctx.fill();
+      ctx.strokeStyle=out; ctx.lineWidth=1; ctx.stroke();
+      ctx.fillStyle=fg; ctx.fillText(text,x,y);
+    });
   }
   function arrow(tip, angle, col) {
     const a=tip[0], b=tip[1], dx=Math.cos(angle)*6, dy=Math.sin(angle)*6;
@@ -347,6 +354,8 @@ function annotations(canvas, camera) {
     setDims(list){ dims=list||[]; dimsVersion++; last=''; },
     setSimple(on){ simpleHud=Boolean(on); last=''; },
     setMode(m){ mode=m; last=''; },
+    /** Close-up of a head: no belt measures across the hardware. */
+    setQuiet(on){ quiet=Boolean(on); last=''; },
     resize(w,h){
       const dpr=clamp(window.devicePixelRatio || 1,1.5,2);
       width=w; height=h;
@@ -355,14 +364,14 @@ function annotations(canvas, camera) {
       last='';
     },
     draw(s,W,end,inlet){
-      const signature=[W,s.dy_mm,s.ruler_mm,s.fov_x_mm,camera.fov,width,height,simpleHud,mode,dimsVersion].join('|');
+      const signature=[W,s.dy_mm,s.ruler_mm,s.fov_x_mm,camera.fov,width,height,simpleHud,mode,quiet,dimsVersion].join('|');
       if(last===signature && matrix.equals(camera.matrixWorld)) return;
       last=signature; matrix.copy(camera.matrixWorld);
       ctx.clearRect(0,0,width,height);
       ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineCap='round';
-      chipLog=[];
+      chipLog=[];later=[];
       // HUD first (belt width, Line, Δy), then the dimension labels around its chips.
-      if(mode==='simple') (()=>{
+      if(mode==='simple' && !quiet) (()=>{
       const side=camera.position.x<0?-1:1, x=side*W/2;
       const origin=project(0,0,0), edge=project(x,0,0);
       const zoom=Math.hypot(origin[0]-edge[0],origin[1]-edge[1]);
@@ -436,6 +445,7 @@ function annotations(canvas, camera) {
       if (!simpleHud) drawTriad();
       })();
       drawDims();
+      for(const label of later)label();
     },
   };
 }
@@ -785,9 +795,11 @@ function viewPose(id, d, state, aspect) {
       const dist=k*Math.max(108,150/aspect)/(2*Math.tan(fov*Math.PI/360));
       return {aim,position:aim.clone().addScaledVector(vec(-1,yy?-.36:.36,.74).normalize(),dist*mm),fov};
     }
-    aim=xyz(0,yy,30+12*(k-1));
-    const dist=k*Math.max(94,130/aspect)/(2*Math.tan(fov*Math.PI/360));
-    return {aim,position:aim.clone().addScaledVector(vec(1,-.46,.48).normalize(),dist*mm),fov};
+    // the whole head that is mounted at this station
+    const [tall,wide,mid,...look]=state.headSpan||[118,160,36,1,-.46,.48];
+    aim=xyz(0,yy,mid);
+    const dist=Math.max(tall,wide/aspect)/(2*Math.tan(fov*Math.PI/360));
+    return {aim,position:aim.clone().addScaledVector(vec(...look).normalize(),dist*mm),fov};
   }
   if(id==='front') {
     dir=vec(1,-.075,.14);
@@ -975,11 +987,12 @@ export async function createScene3D(element,options={}) {
 
   let highRes = false;
   const tierCache = { standard: null, hd: null };
-  // Load B01 bar library in parallel with the rig so the new heatsinks mount before frame 0
-  // and legacy GLB bars never flash before the B01 heads appear.
+  // Load both light heads in parallel with the rig, so they are mounted before frame 0
+  // and the old bars of the GLB never flash.
   const [stdSet] = await Promise.all([
     loadModuleSet(base, { highRes: false, allowFallback: true }),
     getBar().catch(() => null),
+    getUvHead().catch(() => null),
   ]);
   tierCache.standard = stdSet.assets;
   let activeAssets = stdSet.assets;
@@ -1100,7 +1113,7 @@ export async function createScene3D(element,options={}) {
     if(!preset) return;
     const band=lightingMode!=='simple'?labBand:'uv';
     const ledScale=Math.min(1.9,Math.max(1,(customHS[band==='nir'?1:0]?.span||0)/72));
-    const raw=viewPose(preset,dims,{...sim.metrics,labBand:band,thermalDetail:lightingMode==='thermal',opticalDetail:lightingMode==='raytraced',ledScale,ledHeight,ledOffset,monitor:scene.getObjectByName('PC_Monitor_Hypercube')},safeFitAspect());
+    const raw=viewPose(preset,dims,{...sim.metrics,labBand:band,thermalDetail:lightingMode==='thermal',opticalDetail:lightingMode==='raytraced',ledScale,headSpan:headSpan(band==='nir'?1:0),ledHeight,ledOffset,monitor:scene.getObjectByName('PC_Monitor_Hypercube')},safeFitAspect());
     goal=offsetPoseForSafeRect(raw,camera.aspect,safeRect);
     if(immediate) { setPose(goal); goal=null; }
   }
@@ -1109,7 +1122,8 @@ export async function createScene3D(element,options={}) {
       reframe();
       return;
     }
-    preset=presetName(name);
+    preset=presetName(name);slow=0;
+    closeUp=preset==='led';hud.setQuiet(closeUp);
     cutaway=preset==='belt' && lightingMode==='simple';
     applyLightingMode();
     options.onPreset?.(preset);
@@ -1124,7 +1138,21 @@ export async function createScene3D(element,options={}) {
   // near head only after leaving the line, or on an explicit view change.
   function manual(){
     preset=null;goal=null;
+    if(turning)setTurntable(false);
     options.onPreset?.('manual');
+  }
+  /** Turns slowly around what is in the middle, for presentations. Any drag stops it. */
+  let turning=false,slow=0,closeUp=false;
+  function setTurntable(on){
+    turning=Boolean(on);
+    controls.autoRotate=turning;controls.autoRotateSpeed=1.15;
+    dirty=true;options.onTurntable?.(turning);
+  }
+  /** First sight of the machine: the camera comes in from a little further away. */
+  function arrive(){
+    if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    goal={aim:controls.target.clone(),position:camera.position.clone(),fov:camera.fov};slow=2.3;
+    camera.position.sub(goal.aim).multiplyScalar(1.2).applyAxisAngle(vec(0,0,1),-.30).add(goal.aim);
   }
   controls.addEventListener('start',manual);
   function resetView(){setPreset('isometric');}
@@ -1243,7 +1271,8 @@ export async function createScene3D(element,options={}) {
     if(cooler?.root.visible) cooler.tick(Math.min(.1,dt));
     const prevH=h,prevBlend=blend,prevW=state.belt_width_mm;
     const s=dt>0?sim.step(dt,true):sim.snapshot();
-    const f=1-Math.exp(-10*dt);
+    const f=1-Math.exp(-10*dt),fc=goal&&slow?1-Math.exp(-slow*dt):f;
+    if(closeUp&&!preset&&camera.position.distanceTo(controls.target)>.8){closeUp=false;hud.setQuiet(false)}
     h=lerp(h,s.height_mm,f);
     if(Math.abs(h-s.height_mm)<.025) h=s.height_mm;
     const w=s.belt_width_mm;
@@ -1262,7 +1291,7 @@ export async function createScene3D(element,options={}) {
       pair.position.z=-rig.mounts[i].position.z; // Remove the original bar's mounting shim.
       installed[i].visible=false;
       if(ports[i])ports[i].visible=false;
-      if(!i)pair.traverse(o=>{if(o.material?.name==='die'){o.material.emissive.set(s.active_uv_color);o.material.emissiveIntensity=s.phase===1?1.5:s.exposure_open?2.45:.06}});
+      if(!i)pair.traverse(o=>{if(o.material?.name==='die'||o.material?.name==='led_chip'){o.material.emissive.set(s.active_uv_color);o.material.emissiveIntensity=s.phase===1?1.5:s.exposure_open?2.45:.06}});
     });
     if(prevH!==h||prevBlend!==blend||prevW!==w)renderer.shadowMap.needsUpdate=true;
     if((prevBlend>0.01)!==(blend>0.01)) syncFloorShadow();
@@ -1275,16 +1304,16 @@ export async function createScene3D(element,options={}) {
       ledOverlay.setColor(s.active_uv_color);
     }
     if(goal) {
-      controls.target.lerp(goal.aim,f);
-      camera.position.lerp(goal.position,f);
-      camera.fov=lerp(camera.fov,goal.fov,f);
+      controls.target.lerp(goal.aim,fc);
+      camera.position.lerp(goal.position,fc);
+      camera.fov=lerp(camera.fov,goal.fov,fc);
       if(camera.position.distanceToSquared(goal.position)<1e-10 &&
          controls.target.distanceToSquared(goal.aim)<1e-10 && Math.abs(camera.fov-goal.fov)<.001) {
         setPose(goal);
         goal=null;
       }
     }
-    controls.update();
+    controls.update(turning&&!goal?dt:0);
     camera.near=clamp(camera.position.distanceTo(controls.target)*.035,.00025,.1);
     camera.updateProjectionMatrix();
     if(cutaway && !preset && (controls.target.distanceTo(camera.position)>.45 ||
@@ -1311,7 +1340,7 @@ export async function createScene3D(element,options={}) {
     previous=now;
     if(suspended || document.hidden) {previous=0;return;}
     if(sim.animated || goal || h!==sim.metrics.height_mm || blend!==sim.metrics.phase-1 ||
-       dirty || controls.update(0) || customHS.some(a=>a?.animated && a.root.visible) || cooler?.root.visible) {
+       dirty || turning || controls.update(0) || customHS.some(a=>a?.animated && a.root.visible) || cooler?.root.visible) {
       // Frame times only mean something on frames that render (not while paused).
       adapt(lastRendered?dt:0);
       dirty=false;
@@ -1359,22 +1388,80 @@ export async function createScene3D(element,options={}) {
     return port;
   });
   let installed = original.slice();
-  // B01 modular heads replace the legacy 12-LED bars & procedural heatsinks permanently.
+  // UV station: the new UV head. NIR station: the B01 bars. They replace the old 12-LED bars of the GLB permanently.
   const b01Mode = true;
   for(const bar of original) if(bar) bar.visible = false;
   rig.setGlbHeatsinkHidden(true);
   let frameOn=options.showFrame ?? true;
-  const barPairs=[null,null],barVersion=[0,0],barConfigs=[
-    {L:34,nLed:6,sink:'passive',optic:'rod8',led:'nichia'},
-    {L:34,nLed:6,sink:'passive',optic:'rod8',led:'nir'},
-  ];
+  const barPairs=[null,null],barVersion=[0,0],barConfigs=[{...UV_DESIGN},{...NIR_DESIGN}];
+  /** Height, width and middle (mm) of the head at a station, and from where to look at it. */
+  function headSpan(i){return isHead(barConfigs[i])?[272,330,86,1,-.62,.40]:[124,176,36,1,-.46,.48]}
+  const cable=(points,material,radius=.0022)=>{
+    const m=new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p).multiplyScalar(mm)),false,'centripetal'),64,radius,14,false),material);
+    m.userData.ownGeometry=m.userData.noBox=true;m.castShadow=m.receiveShadow=true;return m;
+  };
+  /**
+   * Wiring of a station: every lead runs from its driver up to the plug of the head that is really mounted.
+   * The leads of the GLB end at the old bars, so their last stretch is left out and drawn here.
+   */
+  function fitWiring(i){
+    const pair=barPairs[i],band=LIGHTS[i],fresh=isHead(barConfigs[i]);
+    if(!pair)return;
+    // new head: one T-Light per bar. B01: one box for both bars.
+    const box=scene.getObjectByName('Driver_'+band),a=scene.getObjectByName('TLight_'+(i+1)),b=scene.getObjectByName('TLight_'+(i+1)+'_Aux');
+    if(box)box.visible=!fresh;
+    if(a)a.visible=fresh;if(b)b.visible=fresh;
+    for(const old of pair.children.filter(o=>o.name==='Lead_end')){old.geometry.dispose();old.removeFromParent()}
+    scene.updateMatrixWorld(true);
+    const y0=i?spacing:0,v=new T.Vector3();
+    for(const [side,s] of [['A',-1],['B',1]]){
+      const lead=scene.getObjectByName('LED_Power_'+band+'_'+side);
+      let jacket=null;
+      lead?.traverse(o=>{
+        if(!o.isMesh)return;
+        if(/jacket/i.test(o.material.name))jacket=o.material;
+        const store=o.userData.runs??={full:o.geometry},key=fresh?'fresh':'b01';
+        if(!store[key]){
+          const g=store.full.clone(),p=g.attributes.position,src=store.full.index,n=src?src.count:p.count,keep=[];
+          for(let k=0;k<n;k+=3){
+            let hi=-Infinity,right=-Infinity,near=Infinity;const t=[0,1,2].map(q=>src?src.getX(k+q):k+q);
+            for(const q of t){v.fromBufferAttribute(p,q).applyMatrix4(o.matrixWorld).multiplyScalar(1000);hi=Math.max(hi,v.z);right=Math.max(right,v.x);near=Math.min(near,v.y-y0)}
+            if(near>-110&&(fresh?hi>31||right>-100:right>-99.4))continue;
+            keep.push(...t);
+          }
+          g.setIndex(keep);store[key]=g;
+        }
+        o.geometry=store[key];
+      });
+      if(!jacket)continue;
+      const path=fresh
+        ?[[-136.6,42*s,30],[-134.4,42*s,54],[-131,38*s,80],[-122,28.5*s,100],[-110,25*s,107.4],[-98,24.5*s,108]]
+        :[[-100,42*s,44],[-90,41*s,43.4],[-77,35*s,39],[-64,25*s,32.5],[-54,20.2*s,28.8],[-44,19.8*s,28.3]];
+      const end=cable(path,jacket);end.name='Lead_end';pair.add(end);
+    }
+  }
+  /** M12 sockets on the cables of the new head. */
+  function plugs(){
+    const g=new T.Group(),dark=new T.MeshStandardMaterial({color:0x2a2f38,roughness:.5,metalness:.15}),nut=new T.MeshStandardMaterial({color:0xb9b6ac,roughness:.3,metalness:.8});
+    for(const s of [-1,1])for(const [r,len,x,mat] of [[7.2,11,-72,nut],[6.4,22,-88,dark],[4.2,7,-102,dark]]){
+      const m=new T.Mesh(new T.CylinderGeometry(r*mm,r*mm,len*mm,r>7?18:24),mat);
+      m.rotation.z=Math.PI/2;m.position.set(x*mm,24.5*s*mm,108*mm);m.castShadow=true;m.userData.ownGeometry=m.userData.ownMaterial=m.userData.noBox=true;g.add(m);
+    }
+    return g;
+  }
   async function setBarDesign(d){
-    const idx=d.led==='nir'?1:0,token=++barVersion[idx];
+    const idx=d.led==='nir'?1:0,token=++barVersion[idx],fresh=isHead(d);
     barConfigs[idx]={...d};
-    const assemble=await getBar();
+    const [assemble,lib]=await Promise.all([getBar(),fresh?getUvHead():null]);
     if(token!==barVersion[idx]||disposed)return;
-    const pair=new T.Group();pair.name=idx?'NIR_B01':'UV_B01';
-    for(let sign of [-1,1]){
+    const pair=new T.Group();pair.name=idx?'NIR_Head':'UV_Head';
+    if(fresh){
+      const body=lib.buildMerged(d.nLed,u=>!isMount(u)),mount=lib.buildMerged(d.nLed,isMount);
+      body.scale.setScalar(mm);mount.scale.setScalar(mm);
+      mount.name='FixedRailMount';mount.visible=frameOn;mount.traverse(o=>{o.userData.noBox=true});
+      pair.add(body,mount,plugs());
+      lib.onTexture.add(()=>{dirty=true});
+    }else for(let sign of [-1,1]){
       const part=assemble(d),a=35*Math.PI/180;
       part.rotation.x=-a;part.scale.set(mm,mm,mm);
       part.position.set(0,d.L*mm*Math.sin(a),d.L*mm*Math.cos(a));
@@ -1384,16 +1471,12 @@ export async function createScene3D(element,options={}) {
       }else{
         pair.add(part);
       }
-      const sa=sign*35*Math.PI/180;
-      const y=(d.L+.58)*Math.sin(sa),z=(d.L+.58)*Math.cos(sa);
-      const points=[[-44,y,z],[-54,y,z],[-71,y,z-4],[-84,sign*30,14],[-100,sign*36,9]].map(p=>new T.Vector3(...p).multiplyScalar(mm));
-      const cord=new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points),26,.0019,12,false),new T.MeshStandardMaterial({color:0x202830}));
-      cord.userData.ownGeometry=true;pair.add(cord);
     }
     // The machined yoke locates the nominal pair only. A changed aim needs a new hole pattern.
-    if(Math.abs(d.L-34)<.001){
+    if(!fresh&&Math.abs(d.L-34)<.001){
       const adapter=assemble(d,0,true);
       adapter.name='FixedRailMount';adapter.scale.setScalar(mm);adapter.visible=frameOn;
+      adapter.traverse(o=>{o.userData.noBox=true});
       pair.add(adapter);
     }
     if(hangers[idx])hangers[idx].visible=false;
@@ -1402,7 +1485,10 @@ export async function createScene3D(element,options={}) {
     barPairs[idx]=pair;rig.mounts[idx].add(pair);
     if(installed[idx])installed[idx].visible=false;
     if(ports[idx])ports[idx].visible=false;
-    paths[idx].setLedGeometry(d.L*Math.cos(35*Math.PI/180),-d.L*Math.sin(35*Math.PI/180),true);
+    const tilt=d.tilt*Math.PI/180;
+    paths[idx].setLedGeometry(d.L*Math.cos(tilt),-d.L*Math.sin(tilt),true);
+    fitWiring(idx);syncFloorShadow();
+    if(preset==='led')reframe();
     renderer.shadowMap.needsUpdate=dirty=true;
   }
   await Promise.all(barConfigs.map(cfg => setBarDesign(cfg))).catch(() => {});
@@ -1418,6 +1504,7 @@ export async function createScene3D(element,options={}) {
       frameOn,
       phase2: blend > 0.01 || sim.metrics.phase === 2,
       waterOn: Boolean(cooler?.root.visible),
+      twoBoxes: isHead(barConfigs[0]),
       highRes,
     });
   }
@@ -1850,6 +1937,7 @@ export async function createScene3D(element,options={}) {
       }
       if (disposed || highResSerial !== ticket) return false;
       rig.setGlbHeatsinkHidden(Boolean(hsSpec?.form?.kind === 'mono'));
+      for (let i = 0; i < 2; i++) { if (barPairs[i]) rig.mounts[i].add(barPairs[i]); fitWiring(i); }
       for (let i = 0; i < 2; i++) buildCustomHeatsink(i);
       updateCooler();
       if (uvFit) setUvPackage(...uvFit);
@@ -1975,7 +2063,7 @@ export async function createScene3D(element,options={}) {
     canvas,scene,camera,renderer,controls,simulation:sim,fallbackModules,
     setParams,setState:setParams,setPreset,setCameraPreset:setPreset,fitRulerToDy,
     setBarDesign,resetView,setAnimated,swapLEDBar,setUvPackage,setLedOpticsOverlay,setHeatsinksVisible,setLedOpticalGeometry,
-    setLightingMode,setSimpleHud,setHighRes,isHighRes:()=>highRes,start,stop,resize,dispose,
+    setLightingMode,setSimpleHud,setTurntable,isTurning:()=>turning,setHighRes,isHighRes:()=>highRes,start,stop,resize,dispose,
     setDimensions(list){hud.setDims(list);dirty=true;},
     /** Fly to a box (mm, world), seen from dir (default 3/4 view). */
     frameBox(min,max,dir=[1,-.485,.575]){
@@ -2114,6 +2202,7 @@ export async function createScene3D(element,options={}) {
   };
   current=api;
   setPreset(options.preset||'isometric',true);
+  arrive();
   if(options.autoStart!==false) start();
   return api;
 }

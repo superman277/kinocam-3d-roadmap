@@ -1,7 +1,7 @@
 import {lineMetrics} from './optics_core.js';
-import {traceConfig, OPTICS,checkClearances} from './lens_config.js';
+import {traceConfig,opticsFor,withOptic,checkClearances} from './lens_config.js';
 
-const url=name=>new URL('../assets/presets/'+name,import.meta.url);
+const url=name=>new URL('../assets/presets/'+name+'?v=uvh1',import.meta.url);
 const slug=(d,optic=d.optic)=>[d.led,d.nLed,optic].join('-');
 let manifest;
 const cache=new Map();
@@ -25,6 +25,9 @@ export function unpack(buffer,stats,d){
   const res={...stats,cfg:traceConfig(d),map,filtMap,paths};
   return {res,lm:lineMetrics(res,{bars:d.bars})};
 }
+/** Steady LED temperature (°C) of the standard setting in a 25 °C room, stored with the traces. */
+export const presetTj=d=>known?.[slug(d)]?.tj??null;
+let known=null;
 export async function preset(d){
   const key=slug(d);
   manifest??=request('index.json').then(r=>r.json()).catch(e=>{manifest=null;throw e});
@@ -33,10 +36,11 @@ export async function preset(d){
     cache.set(key,request(key+'.bin').then(r=>r.arrayBuffer()).catch(e=>{cache.delete(key);throw e}));
   }
   const [index,buf]=await Promise.all([manifest,cache.get(key)]);
+  known=index;
   const list={};
-  for(const [optic,{gap}] of Object.entries(OPTICS)){
-    const candidate={...d,optic,gap};
-    list[optic]={eta:index[slug(d,optic)].eta,clear:checkClearances(candidate),d:candidate};
+  for(const optic of opticsFor(d.led)){
+    const candidate=withOptic(d,optic),{eta,tj}=index[slug(d,optic)];
+    list[optic]={eta,tj,clear:checkClearances(candidate),d:candidate};
   }
   return {...unpack(buf,index[key],d),list};
 }

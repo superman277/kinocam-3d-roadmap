@@ -1,16 +1,17 @@
 /**
- * Three.js view of the modular B01 UV / NIR head mounted back at the real KinoCam
- * flour conveyor setup, with traced irradiance draped over the 3D moving flour bed,
- * rays / volumetric density, camera keep-out, 3D voxel thermal surface, and a
+ * Three.js view of the light heads at the real KinoCam flour conveyor: the new UV head and the
+ * earlier B01 bar (NIR station and comparison), with traced irradiance draped over the moving
+ * flour bed, rays / volumetric density, camera keep-out, solved temperatures, and a
  * SolidWorks-style surface-pick Section View with interactive 3D depth drag.
  * three.x = X along the line, three.y = Z height above the belt, three.z = Y across the belt (mm).
  */
-import {getBar, disposeBar} from './bar.js?v=mount1';
+import {getBar, disposeBar} from './bar.js';
 import {inspection} from './split.js';
+import {createHeadView, OPEN_X} from './uvhead_scene.js';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {LEDS, OPTICS, SLOT_HALF, WALL_IN, WALL_OUT, BOARD_T, lensLayout} from './lens_config.js';
+import {isHead} from './lens_config.js';
 import {turbo, inferno} from './colormaps.js';
 import {densityMesh} from './density.js';
 import {voxelSurface} from './voxel_surface.js';
@@ -104,12 +105,15 @@ function closestAxisT(axisOrigin, axisDir, rayOrigin, rayDir) {
 }
 
 export function createScene(host) {
-  const renderer = new THREE.WebGLRenderer({antialias: true, alpha: false, stencil: true, preserveDrawingBuffer: true});
+  const renderer = new THREE.WebGLRenderer({antialias: true, alpha: false, stencil: true, powerPreference: 'high-performance'});
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
   renderer.setClearColor(0x16161a);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
   renderer.localClippingEnabled = true;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;                   // the belt moves inside its shader: redraw shadows only when a part moves
   renderer.domElement.className = 'three-host';
   host.prepend(renderer.domElement);
 
@@ -127,7 +131,11 @@ export function createScene(host) {
   // Leica studio 3-point lighting matching Instrument tab
   scene.add(new THREE.HemisphereLight(0xe4e9f5, 0x3b404c, 1.25));
   const key = new THREE.DirectionalLight(0xffffff, 2.15);
-  key.position.set(140, 220, 150);
+  key.position.set(140, 260, 120);
+  key.castShadow = true;
+  Object.assign(key.shadow.camera, {left: -230, right: 230, top: 250, bottom: -170, near: 40, far: 640});
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.bias = -0.0006; key.shadow.normalBias = 0.35; key.shadow.radius = 4;
   scene.add(key);
   const rim = new THREE.DirectionalLight(0x9ab8ff, 0.95);
   rim.position.set(-160, 110, -130);
@@ -144,6 +152,21 @@ export function createScene(host) {
     const changed=kind!==splitView,refit=changed||gap!==splitGap;
     dirty=true;
     splitView=kind;heatOn=show;splitGap=gap;
+    if(isHead(design)){
+      if(changed){
+        inspector.build(null,null,'');
+        if(kind==='bar'){head.setSpread(gap/8);head.animate('explode',true)}
+        else if(kind==='mount'){head.setSpread(1);head.anim.explode.v=head.anim.explode.to=0}
+        poseHead();setMode(mode);manual=false;
+        if(!kind){head.animate('explode',false);resize();preset('closeup');return}
+      }
+      if(!kind)return;
+      if(kind==='bar')head.setSpread(gap/8);
+      head.setHeat(mode==='thermal'&&show);shadows();
+      if(refit){manual=false;if(changed){const from={pos:camera.position.clone(),tgt:controls.target.clone()};fitHead(true);glide(from)}else{fly=null;fitHead()}}
+      return;
+    }
+    fly=null;
     if(changed){
       inspector.build(assemble,design,kind);
       setMode(mode);
@@ -166,6 +189,12 @@ export function createScene(host) {
   const ko = new THREE.Group();
   const stencilGroup = new THREE.Group();
   scene.add(cad, rays, heat, ductGhost, ko, stencilGroup);
+  const head = createHeadView();                           // the new UV head
+  scene.add(head.root);
+  // a piece of the 18 x 16 mm gantry rail for the mounting view
+  const railPiece = new THREE.Mesh(new THREE.BoxGeometry(18, 16, 176), new THREE.MeshStandardMaterial({color: 0x9fb0c6, metalness: .45, roughness: .36}));
+  railPiece.position.set(-100, 20, 0); railPiece.castShadow = railPiece.receiveShadow = true; railPiece.visible = false; scene.add(railPiece);
+  const shadows = () => { renderer.shadowMap.needsUpdate = true; dirty = true; };
 
   /* ---------------- Real KinoCam Flour & Conveyor Setup ---------------- */
   // Coordinates inside rigGroup match scene3d.js (metres, Z-up, Station1_VIS at Y=0, Station2_NIR at Y=0.160).
@@ -190,13 +219,14 @@ export function createScene(host) {
   const irrTex = new THREE.CanvasTexture(irrCanvas);
   irrTex.colorSpace = THREE.SRGBColorSpace;
   const irrStation = {value: 0};
-  const irrBeltHalf = {value: 19.7};
+  const irrBeltHalf = {value: 19.7}, irrGain = {value: 1};
   const irrMat = new THREE.ShaderMaterial({
     uniforms: {
       map: {value: irrTex},
       bed: belt.bed,
       station: irrStation,
       uBeltHalf: irrBeltHalf,
+      gain: irrGain,
     },
     vertexShader: /* glsl */`
       ${BED_GLSL}
@@ -211,14 +241,14 @@ export function createScene(host) {
       }`,
     fragmentShader: /* glsl */`
       uniform sampler2D map;
-      uniform float uBeltHalf;
+      uniform float uBeltHalf, gain;
       varying vec2 vUV;
       varying float vLocalX;
       void main() {
         float edgeMask = 1.0 - smoothstep(uBeltHalf - 0.5, uBeltHalf, abs(vLocalX));
         if (edgeMask <= 0.002) discard;
         vec4 c = texture2D(map, vec2(vUV.x, vUV.y));
-        c.a *= edgeMask;
+        c.a *= edgeMask * gain;
         if (c.a < 0.04) discard;
         gl_FragColor = c;
         #include <colorspace_fragment>
@@ -266,6 +296,8 @@ export function createScene(host) {
     for (const [o, x] of rigRefs.rails) o.position.x = x + o.userData.rail * (w - 40) * 0.001 / 2;
     for (const o of rigRefs.rollers) o.rotation.x = -beltTravelMm / 23;
     adapter.visible = !splitView && !exploded && Boolean(rigState.showFrame);
+    if (head.ready) head.setPose({mount: Boolean(rigState.showFrame)});
+    shadows();
     for (const o of rigRefs.frameNodes) o.visible = Boolean(rigState.showFrame);
   }
 
@@ -318,6 +350,12 @@ export function createScene(host) {
       if (o.userData.span) rigRefs.spans.push(o);
       if (o.userData.rail) rigRefs.rails.push([o, o.position.x]);
     });
+    rigGroup.traverse(o => {
+      if (!o.isMesh || o === irr) return;
+      o.receiveShadow = true; o.castShadow = o.parent !== belt.mesh && o !== benchFloor;
+      // Glass with transmission makes three.js draw the whole scene a second time in every frame, here for two small camera lenses.
+      for (const m of [o.material].flat()) if (m.transmission > 0) { m.transmission = 0; m.transparent = true; m.opacity = .62; m.needsUpdate = true; }
+    });
     applyRigState();
   });
 
@@ -346,8 +384,14 @@ export function createScene(host) {
   };
 
   // SolidWorks section cap plane (stencil-buffered solid CAD cut face)
+  const hatch = (() => {                                   // thin lines at 45 degrees, as on a drawing
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 64, 64); x.strokeStyle = 'rgba(38,50,70,.34)'; x.lineWidth = 5;
+    for (const o of [-64, 0, 64]) { x.beginPath(); x.moveTo(o - 8, 72); x.lineTo(o + 72, -8); x.stroke(); }
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(128, 128); t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace; return t;
+  })();
   const capMat = new THREE.MeshStandardMaterial({
-    color: 0x7b8da4,
+    color: 0x8fa1b8, map: hatch,
     roughness: 0.52,
     metalness: 0.22,
     side: THREE.DoubleSide,
@@ -374,7 +418,7 @@ export function createScene(host) {
       clippingPlanes: [sec.plane],
     };
     const back = new THREE.MeshBasicMaterial({
-      ...base,
+      name: 'section_fill', ...base,
       side: flipWinding ? THREE.FrontSide : THREE.BackSide,
       stencilFail: THREE.IncrementWrapStencilOp,
       stencilZFail: THREE.IncrementWrapStencilOp,
@@ -392,8 +436,21 @@ export function createScene(host) {
   const stencilMatsPos = makeStencilMats(false);
   const stencilMatsNeg = makeStencilMats(true);
 
+  /** The new head in the open view is cut just past the glass, so the light path can be seen. */
+  const openPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), OPEN_X), ledPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 3.16);
+  const headOpen = () => isHead(design) && head.ready && head.pose.open && !splitView && head.anim.explode.v < .001 && head.anim.explode.to === 0;
+  function cutPlane() {
+    if (sec.active && sec.placed) return sec.plane;
+    if (isHead(design) && !splitView && mode === 'thermal' && clip.on) return ledPlane;
+    return headOpen() ? openPlane : null;
+  }
   function rebuildStencilCaps() {
     for (const c of [...stencilGroup.children]) stencilGroup.remove(c);
+    if (isHead(design)) {                                    // one merged solid: two draws instead of two per part
+      const geo = head.ready && cutPlane() ? head.solid() : null; if (!geo) return;
+      for (const sm of [stencilMatsPos.back, stencilMatsPos.front]) { const m = new THREE.Mesh(geo, sm); m.rotation.x = -Math.PI / 2; m.renderOrder = 5; m.frustumCulled = false; stencilGroup.add(m); }
+      return;
+    }
     if (!cad.children.length) return;
     cad.updateMatrixWorld(true);
     cad.traverse(o => {
@@ -507,7 +564,17 @@ export function createScene(host) {
       activeGizmo.quaternion.copy(tmpQuat);
     }
 
-    const planes = on ? [sec.plane] : [];
+    const cut = cutPlane(), planes = cut ? [cut] : [];
+    for (const m of [stencilMatsPos.back, stencilMatsPos.front, stencilMatsNeg.back, stencilMatsNeg.front]) m.clippingPlanes = planes;
+    if (cut && !on) {
+      cut.coplanarPoint(tmpPt);
+      capMesh.position.copy(tmpPt).addScaledVector(cut.normal, -0.02);
+      capMesh.quaternion.setFromUnitVectors(zAxis, tmpNorm.copy(cut.normal).negate());
+    }
+    if (isHead(design)) {
+      head.setClipping(planes);
+      head.air.clipX = cut && cut !== sec.plane ? cut.constant : 1e4;
+    }
     cad.traverse(o => {
       if (!o.isMesh) return;
       for (const mat of [o.material].flat()) {
@@ -527,7 +594,8 @@ export function createScene(host) {
     heatMat.clippingPlanes = planes;
     heatMat.needsUpdate = true;
 
-    const showCap = on && mode !== 'thermal';
+    recolorHead();
+    const showCap = Boolean(cut) && mode !== 'thermal';
     stencilGroup.visible = showCap;
     capMesh.visible = showCap;
     activeGizmo.visible = on && sec.showGizmo;
@@ -601,7 +669,7 @@ export function createScene(host) {
     sec.depth = 0;
     sec.showGizmo = false;
     sec.panelOpen = false;
-    const cy = design ? design.L * Math.cos(design.tilt * Math.PI / 180) + 4 : 32;
+    const cy = isHead(design) ? 60 : design ? design.L * Math.cos(design.tilt * Math.PI / 180) + 4 : 32;
     sec.origin.set(0, cy, 0);
     if (axis === 'x') sec.normal.set(-1, 0, 0);
     else if (axis === 'y') sec.normal.set(0, -1, 0);
@@ -648,9 +716,9 @@ export function createScene(host) {
   function pickSurface(e) {
     setPointerFromEvent(e);
     raycaster.setFromCamera(pointer, camera);
-    const targets = mode === 'thermal' ? [heat, belt.mesh] : [cad, belt.mesh];
+    const targets = isHead(design) ? [head.root, belt.mesh] : mode === 'thermal' ? [heat, belt.mesh] : [cad, belt.mesh];
     const hits = raycaster.intersectObjects(targets, true).filter(h => {
-      if (!h.object.visible || !h.face) return false;
+      if (!h.object.visible || !h.face || /^(Warm_air|Heat_section)$/.test(h.object.name)) return false;
       // Ignore already-clipped fragments when picking a new face
       if (sec.active && sec.placed && sec.plane.distanceToPoint(h.point) < -0.1) return false;
       return true;
@@ -783,22 +851,63 @@ export function createScene(host) {
     overview: {pos: [275, 165, 224], tgt: [0, 42, -10]},
     service: {pos: [184, -156, 212], tgt: [0, 29, 25]},
   };
-  let lastPreset = 'closeup', manual = false;
+  // the new head: direction to look from and what has to be in the picture (three.js axes, mm)
+  const headViews = {
+    closeup: {dir: [1, .15, .34], box: [[-10, -2, -64], [30, 92, 64]]},
+    overview: {dir: [1, .34, .70], box: [[-104, 0, -80], [104, 186, 80]]},
+    drawer: {dir: [1, .36, -.52], box: [[-100, 0, -80], [198, 184, 80]]},
+    service: {dir: [1, -.40, -.80]},                       // from below: LEDs, print and glass can be seen
+    mount: {dir: [-1, .30, .62], box: [[-122, 0, -84], [104, 186, 84]]},
+  };
+  let lastPreset = 'closeup', manual = false, fly = null, shownOnce = false;
   function preset(name) {
     dirty = true;
     lastPreset = name;
     manual = false;
-    const p = view[name] || view.closeup;
-    camera.position.set(...p.pos);
-    controls.target.set(...p.tgt);
-    fitHead();
-    controls.update();
+    const from = {pos: camera.position.clone(), tgt: controls.target.clone()};
+    if (isHead(design)) {
+      poseHead();
+      fitHead(true);
+    } else {
+      const p = view[name] || view.closeup;
+      camera.position.set(...p.pos);
+      controls.target.set(...p.tgt);
+      fitHead();
+    }
+    glide(from);
+  }
+  /** Moves the camera smoothly from where it was to the pose just set. */
+  function glide(from) {
+    const to = {pos: camera.position.clone(), tgt: controls.target.clone()}, seen = renderer.domElement.clientWidth > 0;
+    if (!shownOnce || !seen || calm.matches || from.pos.distanceTo(to.pos) < 1) { fly = null; shownOnce = shownOnce || seen; controls.update(); return; }
+    const a = from.pos.clone().sub(from.tgt), b = to.pos.clone().sub(to.tgt);
+    fly = {k: 0, t0: from.tgt, t1: to.tgt, r0: a.length(), r1: b.length(), d0: a.normalize(), turn: new THREE.Quaternion().setFromUnitVectors(a, b.normalize())};
+    camera.position.copy(from.pos); controls.target.copy(from.tgt); controls.update();
+  }
+  function flyStep(dt) {
+    fly.k = Math.min(1, fly.k + dt / .85);
+    const e = fly.k < .5 ? 4 * fly.k ** 3 : 1 - (2 - 2 * fly.k) ** 3 / 2, q = new THREE.Quaternion().slerp(fly.turn, e);
+    controls.target.lerpVectors(fly.t0, fly.t1, e);
+    camera.position.copy(fly.d0).applyQuaternion(q).multiplyScalar(fly.r0 + (fly.r1 - fly.r0) * e).add(controls.target);
+    if (fly.k >= 1) fly = null;
+    dirty = true;
+  }
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+
+  /** Open or closed, whole head or one bar, according to the view. */
+  let drawerOut = false;
+  function poseHead() {
+    if (!head.ready) return;
+    head.setPose({open: lastPreset === 'closeup' && !exploded && !splitView && !drawerOut, only: splitView === 'bar' ? 'bar' : '', sinks: showSink, mount: Boolean(rigState.showFrame) || splitView === 'mount'});
+    if (!splitView && !exploded) head.anim.explode.to = 0;
+    rebuildStencilCaps(); applySectionClipping(); shadows();
   }
 
   let showSink = true, showMap = true, overlay = null;
   function setSink(on) {
     dirty = true;
     showSink = on;
+    if (isHead(design)) { poseHead(); return; }
     cad.traverse(o => { if (o.userData.rear) o.visible = on; });
     ductGhost.visible = !splitView && mode === 'thermal' && design?.sink === 'duct' && on;
     rebuildStencilCaps();
@@ -807,7 +916,7 @@ export function createScene(host) {
   function setMap(on) {
     dirty = true;
     showMap = on;
-    irr.visible = mode === 'optics' && !exploded && on;
+    irr.visible = mode === 'optics' && !exploded && !splitView && on && lit;
   }
 
   function clear(g) {
@@ -817,7 +926,15 @@ export function createScene(host) {
     }
   }
 
-  let assemble, exploded = false;
+  let assemble, exploded = false, lit = true;
+  head.load().then(lib => {
+    lib.onTexture.add(() => { dirty = true; });
+    if (isHead(design)) buildCad(design);
+    readyListener?.();
+  }).catch(e => { host.insertAdjacentText('beforeend', 'UV head model could not be loaded'); console.error(e); });
+  /** The drawer contact: the light is on only while both drawers are in. */
+  head.onLight(on => { lit = on; if (on) strike(); setMode(mode); lightListener?.(on); });
+  let lightListener = null, readyListener = null;
   getBar().then(fn => {
     assemble = fn;
     if (design) buildCad(design);
@@ -891,6 +1008,14 @@ export function createScene(host) {
     for (const child of [...cad.children]) disposeBar(child);
     clear(ko);
     syncRigPosition(d);
+    head.root.visible = isHead(d);
+    if (isHead(d)) {
+      for (const child of [...adapter.children]) disposeBar(child);
+      rebuildDuctGhost(null);
+      head.build(d.nLed);
+      poseHead(); buildKeepout(); setMode(mode);
+      return;
+    }
     if (!assemble) return;
     if(splitView){
       inspector.build(assemble,d,splitView);
@@ -911,9 +1036,15 @@ export function createScene(host) {
       cad.add(part);
     }
     rebuildDuctGhost(d);
+    cad.traverse(o => { if (o.isMesh) { o.receiveShadow = true; o.castShadow = !o.material.transparent; } });
+    shadows();
     setSink(showSink);
-    // Camera keep-out wedge |Y| < 1.5 + 0.06 Z (to Z = 90 mm)
-    const kz = 90, kx = 34;
+    buildKeepout();
+  }
+
+  /** Camera keep-out wedge |Y| < 1.5 + 0.06 Z. */
+  function buildKeepout() {
+    const kz = isHead(design) ? 186 : 90, kx = 34;
     const verts = new Float32Array([
       -kx, 0, -1.5, kx, 0, -1.5, kx, 0, 1.5, -kx, 0, 1.5,
       -kx, kz, -(1.5 + 0.06 * kz), kx, kz, -(1.5 + 0.06 * kz), kx, kz, 1.5 + 0.06 * kz, -kx, kz, 1.5 + 0.06 * kz]);
@@ -924,14 +1055,18 @@ export function createScene(host) {
     ko.add(new THREE.LineSegments(new THREE.EdgesGeometry(kg), new THREE.LineBasicMaterial({color: 0x7dd3fc, transparent: true, opacity: 0.35})));
   }
 
-  /** Rays from the trace (bar frame, x unfolded at the end mirrors). */
+  const flow = {value: 0}, flowOn = {value: 1}, gain = {value: 1};      // running light: time in s, on / off, brightness while it comes up
+  /** The light comes up softly instead of jumping on. */
+  const strike = () => { gain.value = calm.matches ? 1 : 0; head.setGlow(gain.value); };
+  /** Rays from the trace in the bar frame. Bright pulses run along every ray from the LED to the flour. */
   function setRays(paths, d, {show = true, spill = true, maxRays = 400, smooth = false, uniform = false} = {}) {
     dirty = true;
+    if (paths && show && !rays.children.length) strike();
     for (const m of new Set(rays.children.map(c => c.material))) m.dispose();
     clear(rays);
     if (!show || !paths) return;
     if (smooth) {
-      const mesh = densityMesh(paths, d, spill);
+      const mesh = densityMesh(paths, d, spill, {flow, flowOn, gain});
       if (mesh) rays.add(mesh);
       return;
     }
@@ -945,7 +1080,7 @@ export function createScene(host) {
       for (let i = 0; i < Math.max(...buckets.map(b => b.length)); i++)
         for (const b of buckets) if (b[i]) paths.push(b[i]);
     }
-    const pos = [], col = [];
+    const pos = [], col = [], run = [];
     const t = d.tilt * Math.PI / 180;
     const cTarget = d.led === 'nir' ? [1, 0.19, 0.065] : [0.62, 0.48, 1.0];
     const cSpill = [0.36, 0.33, 0.55], cLost = [0.45, 0.48, 0.53];
@@ -957,16 +1092,27 @@ export function createScene(host) {
       const inBand = status === 'flour' && Math.abs(Y) <= 2 && Math.abs(last[0]) <= 25;
       if (!inBand && !spill || Math.abs(last[0]) > 110 || Math.abs(Y) > 78) continue;
       if (shown++ >= maxRays) break;
-      const c = status !== 'flour' ? cLost : inBand ? cTarget : cSpill;
-      for (let s = 0; s + 1 < pts.length; s++) {
+      const c = status !== 'flour' ? cLost : inBand ? cTarget : cSpill, phase = (shown * 0.618) % 1 * 60;
+      for (let s = 0, way = 0; s + 1 < pts.length; s++) {
+        const next = way + Math.hypot(pts[s + 1][0] - pts[s][0], pts[s + 1][1] - pts[s][1], pts[s + 1][2] - pts[s][2]);
         pos.push(...pts[s], ...pts[s + 1]);
         col.push(...c, ...c);
+        run.push(way + phase, next + phase); way = next;
       }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    const mat = new THREE.LineBasicMaterial({vertexColors: true, transparent: true, opacity: spill ? 0.27 : 0.65, depthWrite: false});
+    geo.setAttribute('run', new THREE.Float32BufferAttribute(run, 1));
+    const mat = new THREE.LineBasicMaterial({vertexColors: true, transparent: true, opacity: spill ? 0.34 : 0.65, depthWrite: false});
+    mat.onBeforeCompile = shader => {
+      shader.uniforms.flow = flow; shader.uniforms.flowOn = flowOn; shader.uniforms.gain = gain;
+      shader.vertexShader = 'attribute float run; varying float vRun;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vRun = run;');
+      shader.fragmentShader = 'uniform float flow, flowOn, gain; varying float vRun;\n' + shader.fragmentShader.replace('#include <color_fragment>',
+        `#include <color_fragment>
+        float pulse = smoothstep(.62, 1., fract((vRun - flow * 46.) / 60.));
+        diffuseColor.a *= gain * mix(1., .62 + 1.5 * pulse, flowOn); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.), .45 * pulse * flowOn);`);
+    };
     for (const bar of (d.bars === 2 ? ['A', 'B'] : ['A'])) {
       const l = new THREE.LineSegments(geo, mat);
       l.matrixAutoUpdate = false;
@@ -1007,14 +1153,15 @@ export function createScene(host) {
     geo.userData.node = s.node; geo.userData.mat = s.mat;
     return geo;
   }
-  const heatMat = new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide});
+  // toneMapped off and the scale taken as sRGB: a colour in the 3D view is exactly the colour in the legend
+  const heatMat = new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide, toneMapped: false});
   heatMat.onBeforeCompile = shader => {
     shader.vertexShader = 'varying float faceLight;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>',
       '#include <begin_vertex>\n faceLight = 0.48 + 0.52 * abs(dot(normalize(normalMatrix*normal), normalize(vec3(0.13,0.38,1.))));'
     );
     shader.fragmentShader = 'varying float faceLight;\n' + shader.fragmentShader.replace(
-      '#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= faceLight;'
+      '#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb = pow(diffuseColor.rgb, vec3(2.2)) * faceLight;'
     );
   };
   function rebuildHeat() {
@@ -1050,7 +1197,16 @@ export function createScene(host) {
       geo.attributes.color.needsUpdate = true;
     }
   }
+  /** Colours of the new head at one moment. A cut across the line gets the solved section as its face. */
+  let headHeat = null;
+  function recolorHead() {
+    if (!headHeat || !isHead(design) || mode !== 'thermal') return;
+    const cut = cutPlane(), x = cut && Math.abs(cut.normal.x) > .999 ? -cut.constant / cut.normal.x : null;
+    head.paintHeat(...headHeat, x !== null && Math.abs(x) < 100 ? {x, glass: Math.abs(x) < 25} : null);
+    dirty = true;
+  }
   function setCut(on, xCut) {
+    if (isHead(design)) { clip = {on, i: Infinity}; rebuildStencilCaps(); applySectionClipping(); return; }
     if (!heatState) { clip = {on, i: Infinity}; return; }
     clip = {on, i: on ? Math.max(1, Math.round(xCut / heatState.info.h)) : Infinity};
     rebuildHeat();
@@ -1059,13 +1215,17 @@ export function createScene(host) {
   function setMode(m) {
     dirty = true;
     mode = m;
-    heat.visible = !splitView && m === 'thermal';
+    const isNew = isHead(design);
+    heat.visible = !splitView && m === 'thermal' && !isNew;
     rigGroup.visible = !splitView && !exploded;
+    railPiece.visible = isNew && splitView === 'mount';
+    head.root.visible = isNew;
+    if (isNew) { head.setHeat(m === 'thermal' && (!splitView || heatOn)); head.setGlow(lit ? gain.value : 0); }
     adapter.visible = rigGroup.visible && Boolean(rigState.showFrame);
     if(splitView)inspector.paint(m==='thermal'?heatState:null,lut);
     ductGhost.visible = !splitView && m === 'thermal' && design?.sink === 'duct' && showSink;
-    cad.visible = !splitView && m !== 'thermal';
-    rays.visible = !splitView && m === 'optics' && !exploded;
+    cad.visible = !splitView && m !== 'thermal' && !isNew;
+    rays.visible = !splitView && m === 'optics' && !exploded && lit;
     setMap(showMap);
     ko.visible = !splitView && m === 'optics' && koOn;
     applySectionClipping();
@@ -1085,6 +1245,7 @@ export function createScene(host) {
     const h = renderer.domElement.parentElement;
     if (!h?.clientWidth || !h?.clientHeight) return;
     const w = h.clientWidth, ht = h.clientHeight;
+    if (isHead(design)) { fitView(w, ht, reset); return; }
     if(splitView){inspector.fit(camera,controls,w,ht,reset);return}
     const space = w > 742 ? Math.min(rightDockPx, w * 0.42) : 0;
     const isDuct = design?.sink === 'duct';
@@ -1099,6 +1260,29 @@ export function createScene(host) {
     );
     camera.position.sub(controls.target).setLength(dist).add(controls.target);
   }
+  /** Width taken by the open window on the right. */
+  const dockSpace = w => w > 560 ? Math.min(rightDockPx + 14, w * .5) : 0;
+  /** Frames the new head: everything that belongs to the view fits beside the window on the right. */
+  function fitView(w, ht, reset) {
+    const name = splitView === 'mount' ? 'mount' : splitView === 'bar' || exploded ? 'service' : drawerOut ? 'drawer' : lastPreset, v = headViews[name] || headViews.closeup;
+    let box;
+    if (v.box) { const b = name === 'overview' && !showSink ? [[-70, 0, -46], [70, 136, 46]] : v.box; box = new THREE.Box3(new THREE.Vector3(...b[0]), new THREE.Vector3(...b[1])); }
+    else {                                                   // the bar at full spread
+      box = new THREE.Box3(); const t = new THREE.Box3(), k = splitView ? splitGap / 8 : 1;
+      for (const {u} of head.parts) if (u.explode && u.bar === 'P') { const e = u.explode, g = u.geo.boundingBox; t.min.set(g.min.x + e.x * k, g.min.z + e.z * k, -(g.max.y + e.y * k)); t.max.set(g.max.x + e.x * k, g.max.z + e.z * k, -(g.min.y + e.y * k)); box.union(t); }
+      if (box.isEmpty()) return;
+    }
+    const dir = reset ? new THREE.Vector3(...v.dir).normalize() : camera.position.clone().sub(controls.target).normalize();
+    box.getCenter(controls.target);
+    camera.position.copy(controls.target).add(dir); camera.lookAt(controls.target);
+    const inv = camera.quaternion.clone().invert(), tan = Math.tan(camera.fov * Math.PI / 360), free = Math.max(.35, (w - dockSpace(w)) / w), p = new THREE.Vector3();
+    let dist = 0;
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+      p.set(x, y, z).sub(controls.target).applyQuaternion(inv);
+      dist = Math.max(dist, p.z + Math.max(Math.abs(p.y) / .88, Math.abs(p.x) / (camera.aspect * free) / .90) / tan);
+    }
+    camera.position.copy(controls.target).addScaledVector(dir, dist);
+  }
   function resize() {
     dirty = true;
     const h = renderer.domElement.parentElement;
@@ -1107,8 +1291,8 @@ export function createScene(host) {
     renderer.setSize(w, ht, false);
     camera.aspect = w / ht;
     camera.clearViewOffset();
-    if (w > 742 && rightDockPx > 0) {
-      const shift = Math.min(w * 0.13, rightDockPx * 0.36);
+    if (rightDockPx > 0 && w > (isHead(design) ? 560 : 742)) {
+      const shift = isHead(design) ? dockSpace(w) / 2 : Math.min(w * 0.13, rightDockPx * 0.36);
       camera.setViewOffset(w, ht, shift, 0, w, ht);
     }
     camera.updateProjectionMatrix();
@@ -1128,15 +1312,54 @@ export function createScene(host) {
 
   preset('closeup');
   const observer = new ResizeObserver(() => { resize(); if (!manual) fitHead(); });
-  controls.addEventListener('start', () => { manual = true; });
+  controls.addEventListener('start', () => { manual = true; fly = null; if (controls.autoRotate) setTurn(false); });
+  let turnListener = null;
+  function setTurn(on) { controls.autoRotate = on; controls.autoRotateSpeed = 1.4; if (on) manual = true; dirty = true; turnListener?.(on); }
   observer.observe(host);
   observer.observe(document.getElementById('thermal-viewport-stage'));
   controls.addEventListener('change', () => { dirty = true;inspector.hideTip(); });
-  renderer.domElement.addEventListener('pointermove',e=>{if(splitView)inspector.identify(e,camera)});
-  renderer.domElement.addEventListener('pointerleave',inspector.hideTip);
+  renderer.domElement.addEventListener('pointermove',e=>{if(isHead(design))nameSoon(e);else if(splitView)inspector.identify(e,camera)});
+  renderer.domElement.addEventListener('pointerleave',()=>{inspector.hideTip();hideName()});
+  renderer.domElement.addEventListener('pointerdown',hideName);
+  /* Name of the part under the pointer */
+  const tag = document.createElement('div'); tag.className = 'part-tag'; tag.hidden = true;
+  let nameEvent = null;
+  function hideName() { nameEvent = null; if (!tag.hidden) tag.hidden = true; if (marked) mark(null); }
+  let marked = null;
+  function mark(m) {
+    if (marked === m) return;
+    if (marked?.material.emissive && marked.userData.glow) { marked.material.emissive.setHex(marked.userData.glow[0]); marked.material.emissiveIntensity = marked.userData.glow[1]; }
+    marked = m;
+    if (m?.material.emissive && m.userData.unit.mat !== 'led_chip') { m.userData.glow = [m.material.emissive.getHex(), m.material.emissiveIntensity]; m.material.emissive.setHex(0x8fb7ff); m.material.emissiveIntensity = .22; }
+    else if (m) m.userData.glow = null;
+    dirty = true;
+  }
+  function nameSoon(e) { if (e.buttons || sec.picking || draggingArrow || e.pointerType === 'touch') { hideName(); return; } if (!nameEvent) requestAnimationFrame(namePart); nameEvent = e; }
+  function namePart() {
+    const e = nameEvent; nameEvent = null; if (!e || !head.root.visible) return;
+    setPointerFromEvent(e); raycaster.setFromCamera(pointer, camera);
+    const cut = cutPlane(), hit = raycaster.intersectObject(head.root, true).find(h => h.object.visible && h.object.userData.unit && (!cut || cut.distanceToPoint(h.point) > -.1));
+    const host = renderer.domElement.parentElement; if (tag.parentElement !== host) host.append(tag);
+    mark(hit?.object || null); tag.hidden = !hit; if (!hit) return;
+    const r = renderer.domElement.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    tag.textContent = hit.object.userData.label;
+    tag.style.left = Math.max(6, Math.min(x + 16, r.width - tag.offsetWidth - 6)) + 'px'; tag.style.top = Math.max(8, y - 34) + 'px';
+  }
   renderer.domElement.addEventListener('webglcontextrestored', () => { dirty = true; });
 
-  let lastFrameMs = 0;
+  /** Full sharpness while it runs smoothly, a little less on slow graphics. Never below 85 % of the plain screen pixels. */
+  const sharpest = Math.min(2, window.devicePixelRatio || 1), softest = Math.min(sharpest, .85);
+  let ratio = sharpest, slowness = 0, calmFrames = 0, wasDrawn = false;
+  function adaptSharpness(dt) {
+    if (dt <= 0 || dt > .2) return;                         // first frame, or a page in the background
+    slowness += (dt - slowness) * .08; calmFrames++;
+    if (calmFrames < 24) return;
+    const next = slowness > .034 ? Math.max(softest, ratio * .86) : slowness < .0185 ? Math.min(sharpest, ratio * 1.1) : ratio;
+    if (Math.abs(next - ratio) > .02) { ratio = next; renderer.setPixelRatio(ratio); calmFrames = 0; resize(); }
+  }
+  let lastFrameMs = 0, wasAt = {explode: 0, drawer: 0}, lastCut = null;
+  /** The cut face follows when the head closes for the exploded view or opens again. */
+  function refreshCut() { const c = cutPlane(); if (c === lastCut && c) return; lastCut = c; rebuildStencilCaps(); applySectionClipping(); }
   function loop(now) {
     if (window.frameElement?.hidden !== true && document.body.clientWidth && !document.hidden) {
       if (rigState.animated && !splitView && !exploded && rigState.speed_mm_s > 0 && lastFrameMs) {
@@ -1146,12 +1369,19 @@ export function createScene(host) {
         for (const r of rigRefs.rollers) r.rotation.x = -beltTravelMm / 23;
         dirty = true;
       }
+      const dt = Math.min(.1, (now - (lastFrameMs || now)) / 1000);
       lastFrameMs = now;
-      controls.update();
+      if (fly) flyStep(dt);
+      if (head.root.visible && head.update(dt)) { dirty = true; if (head.anim.explode.v !== wasAt.explode || head.anim.drawer.v !== wasAt.drawer) { wasAt = {explode: head.anim.explode.v, drawer: head.anim.drawer.v}; renderer.shadowMap.needsUpdate = true; if (!headOpen() || wasAt.explode < .001) refreshCut(); } }
+      if (rays.visible && flowOn.value && !calm.matches) { flow.value += dt; dirty = true; }
+      if (gain.value < 1 && (rays.visible || irr.visible)) { gain.value = Math.min(1, gain.value + dt / .7); irrGain.value = gain.value; head.setGlow(gain.value); dirty = true; }
+      if (controls.autoRotate) dirty = true;
+      controls.update(controls.autoRotate && !fly ? dt : 0);
       if (dirty) {
         renderer.render(scene, camera);
         dirty = false;
-      }
+        adaptSharpness(wasDrawn ? dt : 0); wasDrawn = true;
+      } else wasDrawn = false;
       overlay?.();
     } else {
       lastFrameMs = 0;
@@ -1165,6 +1395,12 @@ export function createScene(host) {
     explode(on) {
       exploded = on;
       if (on && sec.active) setSectionActive(false);
+      if (isHead(design)) {
+        drawerOut = false; head.animate('drawer', false);
+        head.setSpread(1); poseHead(); head.animate('explode', on);
+        setMode(mode); preset(on ? 'service' : 'closeup');
+        return;
+      }
       buildCad(design);
       rigGroup.visible = !on;
       setMode(mode);
@@ -1174,6 +1410,24 @@ export function createScene(host) {
     setRigState(next) { Object.assign(rigState, next || {}); applyRigState(); },
     setOverlay(fn) { overlay = fn; },
     setMap, setSink,
+    /** Pulls one glass drawer of the new head out, or pushes it back. */
+    setDrawer(on) {
+      if (!isHead(design)) return;
+      drawerOut = on; if (on && sec.active) setSectionActive(false);
+      poseHead(); head.animate('drawer', on); preset(on ? 'drawer' : 'closeup');
+    },
+    drawerOut: () => drawerOut,
+    onLight(fn) { lightListener = fn; },
+    onReady(fn) { if (head.ready) fn(); else readyListener = fn; },
+    setTurn, turning: () => controls.autoRotate, onTurn(fn) { turnListener = fn; },
+    setFlow(on) { flowOn.value = on ? 1 : 0; dirty = true; },
+    setAir(on) { head.air.wanted = on; head.setHeat(mode === 'thermal' && (!splitView || heatOn)); dirty = true; },
+    setHeadHeat(H) { head.setHeatModel(H); },
+    colorHead(s, lo, hi) {
+      headHeat = [s, lo, hi];
+      head.setHeat(mode === 'thermal' && (!splitView || heatOn));
+      recolorHead();
+    },
     setRays, setIrradiance, setHeatModel, colorHeat, setCut, setMode, setKeepout, preset, attach, resize, setRightDockWidth,
     // SolidWorks-style Section View API
     setSectionActive,
@@ -1185,7 +1439,7 @@ export function createScene(host) {
     setSectionAxis,
     setSectionGizmoVisible,
     onSectionChange(fn) { sec.onChange = fn; },
-    hasHeat: () => !!heatState,
+    hasHeat: () => isHead(design) ? head.ready : !!heatState,
     renderer, camera, controls,
   };
 }

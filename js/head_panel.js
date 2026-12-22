@@ -24,7 +24,7 @@ export function createHeadPanel({setAdvancedMode,changed}){
  $('pin').oncancel=()=>{pending=null;$('code').value=''};
  btn('close-pin',()=>{pending=null;$('code').value='';$('pin').close()});
  const frame=document.createElement('iframe');
- frame.id='head-panel';frame.title='B01 light source';frame.hidden=true;
+ frame.id='head-panel';frame.title='Light heads';frame.hidden=true;
  document.getElementById('panel-studio').parentElement.appendChild(frame);
  let tab='sleep',ready=false,rig=null;
  const post=()=>{
@@ -40,7 +40,7 @@ export function createHeadPanel({setAdvancedMode,changed}){
  function syncTab(t){
    tab=['thermal','optics'].includes(t)?t:'sleep';
    frame.hidden=tab==='sleep';document.body.classList.toggle('view-head',!frame.hidden);
-   if(!frame.hidden&&!frame.hasAttribute('src'))frame.src='bar/index.html?v=mount1';
+   if(!frame.hidden&&!frame.hasAttribute('src'))frame.src='bar/index.html?v=uvh1';
    post();return !frame.hidden
  }
  function syncRig(next){
