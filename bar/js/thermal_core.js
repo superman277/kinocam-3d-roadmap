@@ -11,7 +11,7 @@
  * of thickness tPlate in the (u, w) plane, bolted to the bar's end faces.
  * Thin layers are interface resistances between voxels: thermal paste under the board,
  * PTFE tape under the filter, the MCPCB dielectric under each LED (lumped with copper spreading).
- * Steady state: Picard iterations on the film coefficients, each a Jacobi-preconditioned CG solve.
+ * Steady state: Picard iterations on the film coefficients, each a preconditioned CG solve.
  * Transient: backward Euler, film coefficients and LED droop updated every step.
  */
 
@@ -42,6 +42,29 @@ function hChannel(dT, gap, height, Tf) {
 }
 const hOpen = (dT, len) => (dT <= 0.05 ? 1.5 : 1.42 * (dT / len) ** 0.25);
 const hRad = (eps, Ts, Ta, view = 1) => eps * SIGMA * (Ts * Ts + Ta * Ta) * (Ts + Ta) * view;
+
+/**
+ * Takes out cells of a material that hang in the air: a fin that is thinner than a cell somewhere loses its tip. Such a tip gets no
+ * heat, stays at room temperature and would show up as a cold spot that does not exist.
+ */
+function dropIslands(mat, nx, nu, nw, m) {
+  const seen = new Uint8Array(mat.length), stack = [], parts = [], layer = nx * nu;
+  for (let q0 = 0; q0 < mat.length; q0++) {
+    if (mat[q0] !== m || seen[q0]) continue;
+    const part = []; let held = false; seen[q0] = 1; stack.push(q0);
+    while (stack.length) {
+      const q = stack.pop(), i = q % nx, j = Math.floor(q / nx) % nu, k = Math.floor(q / layer); part.push(q);
+      for (const [ok, t] of [[i > 0, q - 1], [i < nx - 1, q + 1], [j > 0, q - nx], [j < nu - 1, q + nx], [k > 0, q - layer], [k < nw - 1, q + layer]]) {
+        if (!ok || !mat[t]) continue;
+        if (mat[t] !== m) held = true;                       // touches the board or the holder
+        else if (!seen[t]) { seen[t] = 1; stack.push(t); }
+      }
+    }
+    parts.push({part, held});
+  }
+  const most = Math.max(0, ...parts.map(p => p.part.length));
+  for (const {part, held} of parts) if (!held && part.length < most) for (const q of part) mat[q] = 0;
+}
 
 /**
  * Build the voxel model.
@@ -90,6 +113,7 @@ export function buildModel(g) {
       }
     }
   }
+  dropIslands(mat, nx, nu, nw, 3);
   // ---------------- nodes
   const nodeOf = new Int32Array(nx * nu * nw).fill(-1);
   let nNodes = 0;
@@ -123,8 +147,8 @@ export function buildModel(g) {
   for (let k = 0; k < nw; k++) for (let j = 0; j < nu; j++) for (let i = 0; i < nx; i++) {
     const q = id(i, j, k), m = mat[q];
     if (!m) continue;
-    const nbr = [[i + 1, j, k], [i, j + 1, k], [i, j, k + 1]];
-    for (const [a, b, c] of nbr) {
+    for (let e = 0; e < 3; e++) {
+      const a = e === 0 ? i + 1 : i, b = e === 1 ? j + 1 : j, c = e === 2 ? k + 1 : k;
       if (a >= nx || b >= nu || c >= nw) continue;
       const q2 = id(a, b, c), m2 = mat[q2];
       if (!m2) continue;
@@ -252,34 +276,55 @@ export function ambientConductance(model, T, Ta) {
   return gA;
 }
 
-/** Jacobi-preconditioned conjugate gradient on (G + diag(d)) T = b. */
+/** Neighbours before and after every node, once per model: both sweeps of the preconditioner run over plain arrays. */
+function sweeps(model) {
+  const {rowPtr, colIdx, gval, nNodes: n} = model, lp = new Int32Array(n + 1), up = new Int32Array(n + 1);
+  for (let i = 0; i < n; i++) { let a = 0; for (let p = rowPtr[i]; p < rowPtr[i + 1]; p++) if (colIdx[p] < i) a++; lp[i + 1] = lp[i] + a; up[i + 1] = up[i] + rowPtr[i + 1] - rowPtr[i] - a; }
+  const lc = new Int32Array(lp[n]), lg = new Float64Array(lp[n]), uc = new Int32Array(up[n]), ug = new Float64Array(up[n]), later = new Float64Array(n);
+  for (let i = 0, a = 0, b = 0; i < n; i++) for (let p = rowPtr[i]; p < rowPtr[i + 1]; p++) if (colIdx[p] < i) { lc[a] = colIdx[p]; lg[a++] = gval[p]; } else { uc[b] = colIdx[p]; ug[b++] = gval[p]; later[i] += gval[p]; }
+  const v = () => new Float64Array(n);
+  return {lp, lc, lg, up, uc, ug, later, diag: v(), D: v(), r: v(), z: v(), p: v(), Ap: v()};
+}
+/**
+ * Conjugate gradient on (G + diag(d)) T = b with a modified incomplete Cholesky preconditioner (no fill, only its diagonal is
+ * worked out). Same solution as with the plain diagonal, in a small part of the steps. Nothing is allocated between the steps.
+ */
 function pcg(model, d, b, x, tol = 1e-7, maxIt = 6000) {
-  const {rowPtr, colIdx, gval, gsum, nNodes: n} = model;
-  const Ax = v => {
-    const out = new Float64Array(n);
+  const {gsum, nNodes: n} = model, {lp, lc, lg, up, uc, ug, later, diag, D, r, z, p, Ap} = model.sweeps ??= sweeps(model);
+  for (let i = 0; i < n; i++) {
+    let v = diag[i] = gsum[i] + d[i];
+    for (let q = lp[i]; q < lp[i + 1]; q++) { const j = lc[q], g = lg[q]; v -= g / D[j] * (g + .96 * (later[j] - g)); }
+    D[i] = v > .05 * diag[i] ? v : diag[i];
+  }
+  const mul = (v, out) => {
     for (let i = 0; i < n; i++) {
-      let s = (gsum[i] + d[i]) * v[i];
-      for (let p = rowPtr[i]; p < rowPtr[i + 1]; p++) s -= gval[p] * v[colIdx[p]];
+      let s = diag[i] * v[i];
+      for (let q = lp[i]; q < lp[i + 1]; q++) s -= lg[q] * v[lc[q]];
+      for (let q = up[i]; q < up[i + 1]; q++) s -= ug[q] * v[uc[q]];
       out[i] = s;
     }
-    return out;
   };
-  const Minv = new Float64Array(n);
-  for (let i = 0; i < n; i++) Minv[i] = 1 / (gsum[i] + d[i]);
-  const r = Ax(x); for (let i = 0; i < n; i++) r[i] = b[i] - r[i];
-  const z = new Float64Array(n); for (let i = 0; i < n; i++) z[i] = Minv[i] * r[i];
-  const p = Float64Array.from(z);
-  let rz = 0, bn = 0; for (let i = 0; i < n; i++) { rz += r[i] * z[i]; bn += b[i] * b[i]; }
+  const precondition = () => {
+    for (let i = 0; i < n; i++) { let s = r[i]; for (let q = lp[i]; q < lp[i + 1]; q++) s += lg[q] * z[lc[q]]; z[i] = s / D[i]; }
+    for (let i = n - 1; i >= 0; i--) { let s = 0; for (let q = up[i]; q < up[i + 1]; q++) s += ug[q] * z[uc[q]]; z[i] += s / D[i]; }
+  };
+  mul(x, Ap);
+  let rz = 0, bn = 0, rn = 0;
+  for (let i = 0; i < n; i++) { r[i] = b[i] - Ap[i]; bn += b[i] * b[i]; rn += r[i] * r[i]; }
   bn = Math.sqrt(bn) || 1;
+  if (Math.sqrt(rn) / bn < tol) return 0;
+  precondition();
+  for (let i = 0; i < n; i++) { p[i] = z[i]; rz += r[i] * z[i]; }
   let it = 0;
   for (; it < maxIt; it++) {
-    const Ap = Ax(p);
+    mul(p, Ap);
     let pAp = 0; for (let i = 0; i < n; i++) pAp += p[i] * Ap[i];
     const alpha = rz / pAp;
-    let rn = 0;
+    rn = 0;
     for (let i = 0; i < n; i++) { x[i] += alpha * p[i]; r[i] -= alpha * Ap[i]; rn += r[i] * r[i]; }
     if (Math.sqrt(rn) / bn < tol) break;
-    let rz2 = 0; for (let i = 0; i < n; i++) { z[i] = Minv[i] * r[i]; rz2 += r[i] * z[i]; }
+    precondition();
+    let rz2 = 0; for (let i = 0; i < n; i++) rz2 += r[i] * z[i];
     const beta = rz2 / rz; rz = rz2;
     for (let i = 0; i < n; i++) p[i] = z[i] + beta * p[i];
   }

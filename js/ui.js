@@ -474,6 +474,19 @@ function changeHead(d){
  $(prefix+'-count').textContent='2 × '+d.nLed+' LEDs';
  $(prefix+'-watts').textContent=w.toFixed(1)+' W';
 }
+/**
+ * High Rendering: one switch for all 3D views. The view on screen changes over as soon as its programs are built; a hidden one does it
+ * when it is opened.
+ */
+async function setHighRendering(on) {
+  const box = $('chk-high'), label = box.closest('label');
+  const show = state => { label.classList.toggle('is-loading', state === 'loading'); label.setAttribute('aria-busy', String(state === 'loading')); };
+  box.checked = on; show(on ? 'loading' : 'off');
+  headPanel?.syncHigh(on, state => { if (['optics', 'thermal'].includes(appState.activeTab)) show(state); });
+  try { await appState.sceneView?.setHighRendering(on); }
+  catch (error) { console.error('KinoCam: High Rendering could not be started', error); if (on) { setHighRendering(false); return; } }
+  if (!['optics', 'thermal'].includes(appState.activeTab)) show('ready');
+}
 function setAdvancedMode(enabled) {
   if (enabled && !appState.advancedMode && !headPanel?.isUnlocked()) {
     if (dom.chkAdvancedMode) dom.chkAdvancedMode.checked = false;
@@ -486,7 +499,7 @@ function setAdvancedMode(enabled) {
   document.documentElement.dataset.mode = appState.advancedMode ? 'advanced' : 'simple';
   if (dom.chkAdvancedMode) dom.chkAdvancedMode.checked = appState.advancedMode;
   appState.sceneView?.setSimpleHud?.(!appState.advancedMode);
-  paintSpeed(sim.metrics.speed_mm_s);
+  updateReadouts(sim.metrics);                              // plain words for clients, the terms of the engineers in Advanced
   if (!appState.advancedMode) {
     ledOpticsCtrl?.leaveAdvanced?.();
     thermalCtrl?.leaveAdvanced?.();
@@ -591,6 +604,7 @@ function switchTab(tabName) {
   dom.panelStudio.hidden = !isStudio;
   dom.panelMatrix.classList.toggle('is-active', isMatrix);
   dom.panelMatrix.hidden = !isMatrix;
+  document.body.classList.toggle('view-scope', isMatrix);
   if (dom.panelOptics) {
     dom.panelOptics.classList.toggle('is-active', isOptics);
     dom.panelOptics.hidden = !isOptics;
@@ -807,7 +821,9 @@ async function runExport(first, job) {
     reportStatus('Export failed: ' + (err?.message || err));
   }
 }
-const exportName = (what, kind) => `KinoCam_${what}_${new Date().toISOString().slice(0, 10)}.${kind === 'xlsx' ? 'xlsx' : 'pdf'}`;
+/** Today on the clock of the reader, for file names. */
+const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const exportName = (what, kind) => `KinoCam_${what}_${today()}.${kind === 'xlsx' ? 'xlsx' : 'pdf'}`;
 /** Pictures without the example mounting frame. */
 function shootWithoutFrame(view, shots, options) {
   const had = Boolean(view.isFrameVisible?.());
@@ -914,7 +930,7 @@ async function exportStudy(kind) {
     const {pdf, xlsx} = buildReport({data: lab.data, choice: ledOpticsCtrl.getChoice(), beltMm: m.belt_width_mm, presetId: lab.presetId,
       filterT: lab.filter ? lab.filterT : null, filter: {on: Boolean(lab.filter), label: filterLabel(), band: lab.band}, filterFor: ledOpticsCtrl.filterFor,
       powerW: thermalCtrl?.state?.powerW ?? HEAD_W, dims: dimsCtrl?.allTables?.() || [], thermal, pc, metrics: m, snapshots, notes});
-    const day = new Date().toISOString().slice(0, 10);
+    const day = today();
     download(kind === 'xlsx' ? xlsx : pdf, `KinoCam_earlier_24_LED_study_${day}.${kind === 'xlsx' ? 'xlsx' : 'pdf'}`);
     if (status) status.textContent = (kind === 'xlsx' ? 'Excel workbook' : 'PDF') + ' saved to your downloads.';
   } catch (err) {
@@ -1193,7 +1209,7 @@ function updateReadouts(m) {
   }
   paintSpeed(m.speed_mm_s);
   $('motion-dy').textContent = 'Δy  ' + fmtMm(m.dy_mm);
-  $('motion-pitch').textContent = fmtMm(m.step_mm);
+  $('motion-pitch').textContent = $('motion-step').textContent = fmtMm(m.step_mm);
   $('motion-fps').textContent = (1/m.period_s).toFixed(1)+' fps';
   $('motion-gap').textContent = m.unsampled_mm > 0 ? fmtMm(m.unsampled_mm)+' unscanned' : 'Continuous coverage';
   $('motion-gap').classList.toggle('has-gap', m.unsampled_mm > 0);
@@ -1219,12 +1235,13 @@ function updateReadouts(m) {
     dom.simpleStepVal.textContent = fmtMm(m.step_mm);
   }
   if (dom.simpleStatusVal) {
-    dom.simpleStatusVal.textContent = m.unsampled_mm > 0 ? 'Gaps detected' : 'Contiguous';
+    dom.simpleStatusVal.textContent = m.unsampled_mm > 0 ? fmtMm(m.unsampled_mm) + ' not seen' : 'None';
     dom.simpleStatusVal.className = `kpi-line__val ${m.unsampled_mm > 0 ? 'is-bad' : 'is-ok'}`;
   }
   if (dom.telemetrySimple) {
     dom.telemetrySimple.textContent =
-      `${Math.round(m.belt_width_mm)} mm · ${(m.speed_mm_s / 10).toFixed(2)} cm/s · Δy ${fmtMm(m.dy_mm)}`;
+      appState.advancedMode ? `${Math.round(m.belt_width_mm)} mm · ${(m.speed_mm_s / 10).toFixed(2)} cm/s · Δy ${fmtMm(m.dy_mm)}`
+        : `Belt ${Math.round(m.belt_width_mm)} mm · ${(m.speed_mm_s / 10).toFixed(2)} cm/s · a line every ${fmtMm(m.step_mm)}`;
   }
 
   // Advanced Optical Metrology Rows
@@ -2266,6 +2283,7 @@ function wireControls() {
   dom.chkAdvancedMode?.addEventListener('change', () => {
     setAdvancedMode(dom.chkAdvancedMode.checked);
   });
+  $('chk-high').addEventListener('change', () => setHighRendering($('chk-high').checked));
   // Leica Icon Rail & Collapsible Single Context Drawer
   for (const btn of dom.railBtns) {
     btn.addEventListener('click', () => {
@@ -2281,6 +2299,7 @@ function wireControls() {
   dom.btnRailCollapse?.addEventListener('click', () => setDrawerCollapsed(!appState.drawerCollapsed));
   dom.btnRailLab?.addEventListener('click', () => switchTab('optics'));
   dom.btnStageOpenLab?.addEventListener('click', () => switchTab('optics'));
+  $('btn-open-study')?.addEventListener('click', () => switchTab('optics'));
   $('btn-stage-line-focus')?.addEventListener('click', () => motionView('belt'));
   $('btn-exit-detail')?.addEventListener('click', () => motionView('isometric'));
 

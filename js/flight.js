@@ -56,14 +56,15 @@ export function createFlight(camera, controls) {
       dt = Math.min(dt, .06);
       const aim = controls.target, now = polar(camera.position, aim), to = polar(goal.position, goal.aim);
       const size = Math.exp(to[0]);
-      let rest = Math.abs(camera.fov - goal.fov) < .004 && Math.abs(vel[7]) < .02;
+      // landed when the rest of the way is less than about a third of a pixel: the still picture (stage.js) can begin
+      let rest = Math.abs(camera.fov - goal.fov) < .015 && Math.abs(vel[7]) < .09;
       for (const [i, k] of [[0, 'x'], [1, 'y'], [2, 'z']]) {
-        rest &&= Math.abs(aim[k] - goal.aim[k]) < 2e-4 * size && Math.abs(vel[i]) < 1.5e-3 * size;
+        rest &&= Math.abs(aim[k] - goal.aim[k]) < 2.6e-4 * size && Math.abs(vel[i]) < 2.6e-3 * size;
         aim[k] = damp(aim[k], goal.aim[k], vel, i, smooth, dt);
       }
       const turn = to[1] + wrap(now[1] - to[1]);             // the short way round
       const p = [damp(now[0], to[0], vel, 3, smooth, dt), damp(turn, to[1], vel, 4, smooth, dt), damp(now[2], to[2], vel, 5, smooth, dt)];
-      for (let i = 0; i < 3; i++) rest &&= Math.abs(p[i] - to[i]) < 2.5e-4 && Math.abs(vel[3 + i]) < 2e-3;
+      for (let i = 0; i < 3; i++) rest &&= Math.abs(p[i] - to[i]) < 3.5e-4 && Math.abs(vel[3 + i]) < 3e-3;
       camera.fov = damp(camera.fov, goal.fov, vel, 7, smooth, dt);
       if (rest) { land(); return; }
       const r = Math.exp(p[0]), s = Math.sin(p[2]);

@@ -8,7 +8,7 @@
 import {turbo} from './colormaps.js';
 
 const DIR = {rodlens: '../assets/uvhead/', rodfan: '../assets/uvhead-fan/'};
-const at = (file, kind) => new URL(DIR[kind] + file + '?v=uvh3', import.meta.url).href;
+const at = (file, kind) => new URL(DIR[kind] + file + '?v=uvh4', import.meta.url).href;
 export const HEAD_T_END = 7200;                         // the big heatsinks need more than an hour
 /** Length of the warm-up curve in s: the small tubes with fans are warm after about 20 minutes. */
 export const headEnd = kind => kind === 'rodfan' ? 3600 : HEAD_T_END;

@@ -19,7 +19,7 @@ export function createScanFigure(host) {
   const strips = Array.from({length: 12}, (_, i) => add('rect', {class: 'fig-strip', x: (i - 1) * PITCH, y: 62, height: 24}, run));
   const stepText = add('text', {class: 'fig-text', x: 0, y: 100}), gapText = add('text', {class: 'fig-text fig-text--gap', x: W, y: 100, 'text-anchor': 'end'});
   host.replaceChildren(svg);
-  const mm = v => v < 1 ? (v * 1000).toFixed(0) + ' µm' : v.toFixed(2) + ' mm', put = (e, x, w) => { e.style.x = x.toFixed(2) + 'px'; e.style.width = Math.max(0, w).toFixed(2) + 'px'; };
+  const mm = v => v < .1 ? (v * 1000).toFixed(1) + ' µm' : v.toFixed(2) + ' mm', put = (e, x, w) => { e.style.x = x.toFixed(2) + 'px'; e.style.width = Math.max(0, w).toFixed(2) + 'px'; };
   let last = '';
   return {
     update(m, moving = true) {

@@ -1,6 +1,8 @@
 /** KinoCam overlay primitives. Local scan geometry uses mm, parent transforms use metres. */
 import * as T from 'three';
 import {OPTICS} from './physics_engine.js';
+import {lightGLSL, highAware} from './look.js';
+import {LIGHT} from './bench.js';
 
 const MM = 0.001;
 const vertex = /* glsl */`
@@ -11,10 +13,10 @@ const vertex = /* glsl */`
   }`;
 
 function effect(fragmentShader, uniforms, vertexShader = vertex) {
-  return new T.ShaderMaterial({
+  return highAware(new T.ShaderMaterial({
     uniforms, vertexShader, fragmentShader, transparent: true, depthWrite: false,
     side: T.DoubleSide, forceSinglePass: true, toneMapped: false,
-  });
+  }), 'effect');
 }
 const uniform = value => ({value});
 const color = hex => uniform(new T.Color(hex));
@@ -54,19 +56,21 @@ const raisedVertex = /* glsl */`
 const fanFragment = /* glsl */`
   varying vec2 vUV;
   varying float vFacing;
+  varying vec2 vPlace;                                      // way from the middle, half width of the sheet here
   uniform vec3 tint;
   uniform float power;
   uniform float lighting;
   void main() {
-    float x = abs(2. * vUV.x - 1.);
-    float edge = smoothstep(1.-max(.013,1.3*fwidth(x)),1.,x);
+    float x = abs(vPlace.x) / max(vPlace.y, 1e-4);
+    // the bright rim lies one pixel inside the border and fades out on it: smooth edges without help from the graphics chip
+    float px = min(fwidth(x), .5), edge = smoothstep(1. - px - max(.013, 1.3 * px), 1. - px, x) * (1. - smoothstep(1. - px, 1., x));
     float intensity = mix(.135+.065*vUV.y, .054+.025*(1.-vUV.y), lighting);
     float alpha = intensity + edge * mix(.65,.22,lighting);
     // The sheet dissolves into the lit line instead of draping over the
     // flour relief (the footprint on the flour is drawn by the strips).
     alpha *= smoothstep(0., .28, vUV.y);
     // Seen from its edge the sheet is thinner than a pixel and would only flicker. The cone of the aperture shows the beam then.
-    alpha *= smoothstep(.03, .17, vFacing);
+    alpha *= smoothstep(.03, .17, vFacing) * (1. - smoothstep(1. - px, 1., x));
     gl_FragColor = vec4(mix(tint,vec3(1.),.14*edge),alpha*power);
     #include <colorspace_fragment>
   }`;
@@ -80,20 +84,24 @@ const coneFragment = /* glsl */`
   void main() {
     float rim = pow(1.-vUV.y,18.);
     float side = abs(sin(6.2831853 * vUV.x));
-    float a = .022 + .078 * pow(side,16.) + .14 * rim;
+    // a cone only a few pixels wide shows the mean of its bright lines: the lines themselves would break up into dots
+    float a = .022 + .078 * mix(pow(side,16.), .196, smoothstep(.015, .06, fwidth(vUV.x))) + .14 * rim;
     gl_FragColor = vec4(tint, a*power);
     #include <colorspace_fragment>
   }`;
 
 function fan(parent, name, uniforms, lighting) {
-  const geo = new T.PlaneGeometry(1,1,48,1), upright = uniform(new T.Vector3(0,1,0));
-  const mesh = new T.Mesh(geo,effect(fanFragment,{...uniforms,lighting:uniform(+lighting),upright},
+  const geo = new T.PlaneGeometry(1,1,48,1), upright = uniform(new T.Vector3(0,1,0)), spread = uniform(new T.Vector2(1,1));
+  const mesh = new T.Mesh(geo,effect(fanFragment,{...uniforms,lighting:uniform(+lighting),upright,spread},
     `${bedGLSL}
      varying vec2 vUV;
      varying float vFacing;
+     varying vec2 vPlace;
      uniform vec3 upright;
+     uniform vec2 spread;
      void main(){
        vUV=uv;
+       vPlace=vec2(position.x,mix(spread.x,spread.y,uv.y));
        vec4 p=modelViewMatrix*vec4(position,1.);
        vFacing=abs(dot(normalize(normalMatrix*upright),normalize(p.xyz)));
        gl_Position=projectionMatrix*p;
@@ -105,6 +113,7 @@ function fan(parent, name, uniforms, lighting) {
   return (z, y, topWidth, bottomWidth) => {
     const pos = geo.attributes.position, t = topWidth/2, b = bottomWidth/2;
     upright.value.set(0,z-.2,-y).normalize();                // square to the sheet
+    spread.value.set(b,t);
     for(let i=0;i<=48;i++){
       const u=i/24-1;
       pos.setXYZ(i,t*u,y,z);
@@ -160,6 +169,7 @@ const stripFragment = /* glsl */`
       alpha = mix(alpha,min(1.,alpha+.24),line);
     }
     gl_FragColor = vec4(vInk,alpha);
+    /*HIGH_OVER*/
     #include <colorspace_fragment>
   }`;
 
@@ -1176,105 +1186,75 @@ export function createLedOpticsOverlay(yStationMm = 0, {bed} = {}) {
   };
 }
 
-// A closed moving product bed with PBR real-time shadows + GTAO-compatible geometry.
-// Built in true physical mm (40 mm base width scaled by width/40) so GTAO depth/normal
-// passes see the exact belt footprint while the PBR pass displaces the moving flour relief.
-export function createBeltDetail(center,length,thickness=16){
+/**
+ * The moving flour: a closed layer in true mm (40 mm wide in the geometry, scaled to the belt), with the relief of the measured
+ * surface in the vertex shader and the grain of the powder in the pixels. light: plane light of the stage at the height of the flour.
+ * axes: where across and along the belt point in the plane light, [[x, y], [x, y]] per world unit.
+ */
+export function createBeltDetail(center,length,thickness=16,light=null){
   const BASE_W = 40;
   const bed=uniform(new T.Vector3(0,length,5));
-  const sharedUniforms={bed, station:uniform(center), sizeMM:uniform(new T.Vector2(BASE_W,length)),
-    travel:uniform(0), thickness:uniform(thickness),
+  const shared={...LIGHT, bed, station:uniform(center), sizeMM:uniform(new T.Vector2(BASE_W,length)),
+    travel:uniform(0), thickness:uniform(thickness), ...(light?.uniforms),
     // Printed test card instead of the flour (targets.js), tile in mm.
     targetMap:uniform(null), targetOn:uniform(0), targetSize:uniform(new T.Vector2(50,100))};
   const group=new T.Group();
   group.position.set(0,center*MM,0);
   group.scale.setScalar(MM);
   group.name='Moving_flour';
+  group.userData.stage='moving';
 
   function makeFlourMaterial(side) {
-    const mat = new T.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.93,
-      metalness: 0.0,
-      envMapIntensity: 0.32,
-      side: T.DoubleSide,
-    });
-    const uSide = uniform(side);
-    mat.onBeforeCompile = shader => {
-      Object.assign(shader.uniforms, sharedUniforms, { side: uSide });
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', `#include <common>
-          ${bedGLSL}
-          uniform vec2 sizeMM;
-          uniform float thickness;
-          uniform float side;
-          varying vec3 vFlourPos;
-          varying vec3 vFlourNorm;`)
-        .replace('#include <beginnormal_vertex>', `
-          vec2 flourXY = vec2(position.x * (sizeMM.x / 40.0), position.y);
-          vec3 flourH = relief(flourXY);
-          vec3 objectNormal = side > 0.5 ? normal : normalize(vec3(-flourH.y * (sizeMM.x / 40.0), -flourH.z, 1.0));
-          vFlourNorm = side > 0.5 ? normal : normalize(vec3(-flourH.yz, 1.0));`)
-        .replace('#include <begin_vertex>', `
-          float flourZ = position.z < -0.5 ? -thickness : flourH.x;
-          vec3 transformed = vec3(position.x, position.y, flourZ);
-          vFlourPos = vec3(flourXY, flourZ);`);
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>
-          varying vec3 vFlourPos;
-          varying vec3 vFlourNorm;
-          uniform vec2 sizeMM;
-          uniform float travel;
-          uniform float side;
-          uniform sampler2D targetMap;
-          uniform float targetOn;
-          uniform vec2 targetSize;
-          float fHash(vec2 p){
-            vec3 p3=fract(p.xyx*vec3(.1031,.11369,.13787));
-            p3+=dot(p3,p3.yzx+19.19);
-            return fract((p3.x+p3.y)*p3.z);
-          }
-          float fPowder(vec2 s){
-            vec2 i=floor(s),f=fract(s);
-            f=f*f*(3.-2.*f);
-            return mix(mix(fHash(i),fHash(i+vec2(1,0)),f.x),
-                       mix(fHash(i+vec2(0,1)),fHash(i+1.),f.x),f.y)-.5;
-          }`)
-        .replace('#include <color_fragment>', `#include <color_fragment>
-          vec2 fp = vFlourPos.xy - vec2(0., travel);
-          if(side > .5) fp = abs(vFlourNorm.x) > .5 ? vec2(vFlourPos.z, fp.y) : vec2(fp.x, vFlourPos.z);
-          float faa = max(length(dFdx(fp)), length(dFdy(fp)));
-          float ffleck = fPowder(fp * 8.5) * (1. - smoothstep(.05, .24, faa));
-          float fcrumb = fPowder(fp * 2.8) * (1. - smoothstep(.20, .65, faa));
-          float fdust  = fPowder(fp * .72) * (1. - smoothstep(.65, 1.9, faa));
-          float fedge = sizeMM.x * .5 - abs(vFlourPos.x);
-          float ftrough = 1. - .22 * exp(-abs(fedge) * .85);
-          float frib = abs(mod(fp.y + abs(fedge - 1.6) * .8 + 10., 20.) - 10.);
-          float fstripe = (1. - smoothstep(.14, .46 + faa, frib)) * (1. - smoothstep(1., 3., fedge)) * (1. - side);
-          float fgrain = 1.0 + .16 * ffleck + .13 * fcrumb + .08 * fdust;
-          fgrain *= ftrough * (1. - .34 * fstripe * (1. - smoothstep(.6, 2., faa)));
-          fgrain *= mix(1., .56 + .28 * smoothstep(-16., 3., vFlourPos.z), side);
-          vec3 flourAlbedo = vec3(.78, .66, .48) * fgrain;
-          if(targetOn > .5){
-            vec2 fq = vFlourPos.xy - vec2(0., travel);
-            if(side < .5){
+    return highAware(new T.ShaderMaterial({
+      name:'Flour', side:T.DoubleSide, uniforms:{...shared, side:uniform(side)},
+      vertexShader: /* glsl */`
+        ${bedGLSL}
+        uniform vec2 sizeMM; uniform float thickness, side;
+        varying vec3 vPos, vSlope, vWorld, vAcross, vAlong, vUp;
+        void main(){
+          vec2 xy=vec2(position.x*(sizeMM.x/40.),position.y); vec3 h=relief(xy);
+          vPos=vec3(xy,position.z<-.5?-thickness:h.x); vSlope=side>.5?normal:vec3(-h.yz,1.);
+          mat3 m=mat3(modelMatrix); vAcross=normalize(m[0]); vAlong=normalize(m[1]); vUp=normalize(m[2]);
+          vec4 w=modelMatrix*vec4(position.xy,vPos.z,1.); vWorld=w.xyz; gl_Position=projectionMatrix*viewMatrix*w;
+        }`,
+      fragmentShader: /* glsl */`
+        #include <common>
+        varying vec3 vPos, vSlope, vWorld, vAcross, vAlong, vUp;
+        uniform vec2 sizeMM, targetSize; uniform vec3 bed; uniform float travel, side, targetOn; uniform sampler2D uGrain, targetMap;
+        ${lightGLSL}
+        ${light?light.glsl:'vec2 planeLight(vec2 p){return vec2(1.);}'}
+        /*HIGH_PARS*/
+        void main(){
+          vec2 q=vPos.xy-vec2(0.,travel);
+          if(side>.5) q=abs(vSlope.x)>.5?vec2(vPos.z,q.y):vec2(q.x,vPos.z);
+          // three sizes of the powder: grains, crumbs, drifts. Their pictures get blurred with the distance, so nothing flickers
+          vec4 a=texture2D(uGrain,q*.083)-.5, b=texture2D(uGrain,q*.021+.37)-.5, c=texture2D(uGrain,q*.0057+.11)-.5;
+          vec3 s=normalize(vSlope), albedo=vec3(.800,.758,.690)*(1.+.26*a.a+.22*b.a+.16*c.a);
+          float low=0.;
+          if(targetOn>.5){
+            if(side<.5){
               // Seen from above, the print reads the right way round. The texture repeats by itself: a fract() here would
               // draw a dotted line across the card where the pattern starts again.
-              vec2 tuv = vec2(.5 - vFlourPos.x / targetSize.x, -fq.y / targetSize.y);
-              vec3 print = texture2D(targetMap, tuv).rgb;    // plain texture, see setBeltTarget()
-              flourAlbedo = mix(pow((print + .055) / 1.055, vec3(2.4)), print / 12.92, step(print, vec3(.04045))) * 0.92;
-            } else {
-              flourAlbedo = vec3(.76, .74, .70) * mix(1., .56 + .28 * smoothstep(-16., 3., vFlourPos.z), side);
-            }
+              vec3 print=texture2D(targetMap,vec2(.5-vPos.x/targetSize.x,-q.y/targetSize.y)).rgb;    // plain texture, see setBeltTarget()
+              albedo=mix(pow((print+.055)/1.055,vec3(2.4)),print/12.92,step(print,vec3(.04045)))*.88;
+            } else albedo=vec3(.72,.70,.66);
+          } else {
+            s=normalize(s+vec3(a.xy*1.5+b.xy*1.7+c.xy*.35,0.));
+            /*HIGH_GRAIN*/
+            low=clamp(.5-vPos.z/max(bed.z,.01),0.,1.);                       // valleys see less of the sky
           }
-          diffuseColor.rgb = flourAlbedo;`)
-        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-          if (targetOn < .5) {
-            normal = normalize(normal + vec3(ffleck * .26 + fcrumb * .14, fdust * .08 - fcrumb * .16, 0.));
-          }`);
-    };
-    mat.customProgramCacheKey = () => 'kinocam-pbr-flour-' + side;
-    return mat;
+          vec3 N=normalize(vAcross*s.x+vAlong*s.y+vUp*s.z); if(side>.5&&!gl_FrontFacing) N=-N;
+          vec2 l=planeLight(vec2(dot(vWorld,vAcross),dot(vWorld,vAlong)));
+          float edge=sizeMM.x*.5-abs(vPos.x), sky=l.x*(1.-.24*low)*(1.-.16*exp(-max(edge,0.)*1.1));
+          if(side>.5){ float up=smoothstep(-3.,1.5,vPos.z); sky*=.35+.45*up; l.y*=.35+.6*up; }
+          float nl=dot(N,uSunDir), soft=clamp((nl+.18)/1.18,0.,1.);          // light goes a little way into the powder
+          vec3 col=albedo*(skyLight(N)*(sky*(.72+.28*sky))+uSunColor*soft*l.y);
+          /*HIGH_FLOUR*/
+          gl_FragColor=vec4(col,1.);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    }), 'flour');
   }
 
   function buildSkirtGeo(stepsX, stepsY) {
@@ -1297,16 +1277,15 @@ export function createBeltDetail(center,length,thickness=16){
 
   const topMat = makeFlourMaterial(0);
   const sideMat = makeFlourMaterial(1);
-  const topMesh = new T.Mesh(new T.PlaneGeometry(BASE_W, length, 48, 560), topMat);
+  const topMesh = new T.Mesh(new T.PlaneGeometry(BASE_W, length, 36, 380), topMat);      // the shortest wave is 6.8 mm long: over four points per wave
   topMesh.name = 'Flour_Top';
   topMesh.frustumCulled = false;
-  topMesh.receiveShadow = true;
-  topMesh.castShadow = false;
-  const skirtMesh = new T.Mesh(buildSkirtGeo(48, 560), sideMat);
+  const skirtMesh = new T.Mesh(buildSkirtGeo(36, 380), sideMat);
   skirtMesh.name = 'Flour_Skirt';
   skirtMesh.frustumCulled = false;
-  skirtMesh.receiveShadow = true;
-  skirtMesh.castShadow = false;
+  // room that the flour can fill while it moves: the still picture is left open there (stage.js)
+  topMesh.userData.hole = new T.BoxGeometry(BASE_W+.1,length+.1,thickness+2.75).translate(0,0,(2.75-thickness)/2);
+  skirtMesh.userData.hole = null;
   group.add(topMesh, skirtMesh);
 
   let isHighRes = false;
@@ -1317,165 +1296,21 @@ export function createBeltDetail(center,length,thickness=16){
       const hi = Boolean(on);
       if (hi === isHighRes) return;
       isHighRes = hi;
-      const nx = hi ? 96 : 48, ny = hi ? 840 : 560;
+      const nx = hi ? 80 : 36, ny = hi ? 840 : 380;
       const oldTop = topMesh.geometry, oldSkirt = skirtMesh.geometry;
       topMesh.geometry = new T.PlaneGeometry(BASE_W, length, nx, ny);
       skirtMesh.geometry = buildSkirtGeo(nx, ny);
       oldTop.dispose(); oldSkirt.dispose();
     },
     setTarget(texture,sizeMM=[50,100]){
-      sharedUniforms.targetMap.value=texture||null;
-      sharedUniforms.targetOn.value=texture?1:0;
-      sharedUniforms.targetSize.value.set(sizeMM[0],sizeMM[1]);
+      shared.targetMap.value=texture||null;
+      shared.targetOn.value=texture?1:0;
+      shared.targetSize.value.set(sizeMM[0],sizeMM[1]);
     },
     update(width,travel,sigma){
-      sharedUniforms.sizeMM.value.set(width,length);
-      sharedUniforms.travel.value=travel%14000;
+      shared.sizeMM.value.set(width,length);
+      shared.travel.value=travel%14000;
       topMesh.scale.x = skirtMesh.scale.x = width / BASE_W;
       bed.value.set(travel%length,length,sigma);
     }};
 }
-
-
-export function createStudioEnvironment(renderer, highRes = false) {
-  const room = new T.Scene();
-  room.background = new T.Color(.12, .145, .185);
-  const panel = new T.PlaneGeometry();
-  function box(pos, w, h, col, intensity) {
-    const material = new T.MeshBasicMaterial({color: new T.Color(col).multiplyScalar(intensity)});
-    const m = new T.Mesh(panel, material);
-    m.position.fromArray(pos);
-    m.lookAt(0, 0, 0);
-    m.scale.set(w, h, 1);
-    room.add(m);
-  }
-  const boost = highRes ? 1.12 : 1.0;
-  // Overhead warm studio softbox (key)
-  box([2.2, -1.8, 3.2], 4.0, 3.4, 0xfff5e8, 5.4 * boost);
-  // Wide cool architectural rim strip (separates matte-black housings from dark slate background)
-  box([-2.2, 1.4, 1.8], 5.6, .95, 0xc0ddff, 7.6 * boost);
-  // Right-side specular strip (highlights beveled CNC edges & anodized chamfers)
-  box([2.6, 2.2, 1.2], 2.2, 4.4, 0xe8f2ff, 3.2 * boost);
-  // Front-left architectural fill strip (brightens KinoCam decals & objective knurling cleanly)
-  box([2.4, -0.2, 0.75], 1.4, 3.2, 0xf2f7ff, 2.4 * boost);
-  // Rear-left accent rim
-  box([-1.2, -3.0, 0.6], .75, 3.8, 0xc2dfff, 4.6 * boost);
-  // Overhead fill diffuser
-  box([0, 0.2, 4.2], 4.5, 4.5, 0xdce8fa, 1.35 * boost);
-  // Warm bench indirect bounce card (true studio GI underfill)
-  box([0, 0, -2.8], 8.5, 8.5, 0x3b485c, (highRes ? 0.95 : 0.68));
-  const pmrem = new T.PMREMGenerator(renderer);
-  const env = pmrem.fromScene(room, highRes ? .020 : .028, .1, 12, {size: highRes ? 512 : 256});
-  pmrem.dispose();
-  panel.dispose();
-  for (const m of room.children) m.material.dispose();
-  return env;
-}
-
-/** Dynamic analytic contact shadows matching active rig hardware (gantry, Phase 2 T-Link, remote water cooler). */
-export function studioFloor(dim, stationSpacing) {
-  const mid = stationSpacing / 2;
-  const c = document.createElement('canvas');
-  c.width = c.height = 1024;
-  const ctx = c.getContext('2d');
-  let texture = null;
-  const shadowUniform = uniform(null);
-
-  let curState = { frameOn: true, phase2: false, waterOn: false, twoBoxes: true, highRes: false };
-
-  function redraw(next = {}) {
-    const prev = curState;
-    curState = { ...curState, ...next };
-    const wantSize = curState.highRes ? 2048 : 1024;
-    const resized = !texture || c.width !== wantSize;
-    if (!resized && curState.frameOn === prev.frameOn && curState.phase2 === prev.phase2 &&
-        curState.waterOn === prev.waterOn && curState.twoBoxes === prev.twoBoxes && curState.highRes === prev.highRes && c._drawn) {
-      return;
-    }
-    if (resized) c.width = c.height = wantSize;
-    c._drawn = true;
-    const scale = wantSize / 512;
-    ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    ctx.clearRect(0, 0, 512, 512);
-    const extent = dim.conveyor.end_allowance_mm;
-    function contact(x, y, rx, ry, opacity) {
-      ctx.save();
-      ctx.translate(256 + x * .32, 256 + (mid - y) * .32);
-      ctx.scale(rx * .32, ry * .32);
-      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-      g.addColorStop(0, 'rgba(0,0,0,' + opacity + ')');
-      g.addColorStop(.55, 'rgba(0,0,0,' + opacity * .56 + ')');
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(-1, -1, 2, 2);
-      ctx.restore();
-    }
-    const pc = dim.pc_indus, t = dim.t_light;
-    const pcY = stationSpacing + extent + pc.clearance_from_outlet_mm + pc.width_y_mm / 2;
-    const driverY = -extent - t.clearance_from_inlet_mm - Math.max(t.width_y_mm, dim.t_link.width_y_mm) / 2;
-    const xStep = t.pitch_x_mm;
-    // Conveyor body & feet
-    contact(-16, mid, 108, mid + extent + 95, .60);
-    for (const s of [-1, 1]) contact(0, mid + s * (mid + extent - 56), 103, 37, .88);
-    // Industrial PC & monitor pole foot
-    contact(pc.center_x_mm, pcY, pc.depth_x_mm * .92, pc.width_y_mm * .88, .87);
-    // Both leads on a head share one B01 driver enclosure.
-    // The new UV head has two T-Lights, one per bar.
-    if (curState.twoBoxes) for (const i of [0, 1]) contact(t.center_x_mm + i * xStep, driverY, 66, 82, .90);
-    for (const i of curState.twoBoxes ? [2.5] : [.5, 2.5]) {
-      const x = t.center_x_mm + i * xStep;
-      contact(x, driverY, 139, 91, .90);
-      contact(x + 54, driverY + 101, 19, 10, .80);
-    }
-    // Suggested mounting frame feet (ONLY drawn when frame is visible!)
-    if (curState.frameOn) {
-      for (const s of [-1, 1]) {
-        contact(-dim.gantry.backset_mm, mid + s * (mid + dim.gantry.post_outset_mm), 78, 52, .87);
-      }
-    }
-    // Phase 2 T-Link sync hub (ONLY drawn when Phase 2 is active!)
-    if (curState.phase2) {
-      const xLink = t.center_x_mm - xStep;
-      contact(xLink, driverY, dim.t_link.depth_x_mm * .96, dim.t_link.width_y_mm * .88, .90);
-    }
-    // Remote liquid cooler behind gantry (ONLY drawn when Water cooling is active!)
-    if (curState.waterOn) {
-      contact(-dim.gantry.backset_mm - 200, mid, 92, 118, .84);
-    }
-    // WebGL2 allocates CanvasTexture storage immutably via texStorage2D; replace
-    // the texture whenever the backing canvas dimensions change (High Res toggle).
-    if (resized) {
-      const old = texture;
-      texture = new T.CanvasTexture(c);
-      texture.minFilter = T.LinearMipmapLinearFilter;
-      texture.magFilter = T.LinearFilter;
-      texture.generateMipmaps = true;
-      shadowUniform.value = texture;
-      if (old) old.dispose();
-    } else {
-      texture.needsUpdate = true;
-    }
-  }
-  redraw();
-
-  const material = new T.ShaderMaterial({
-    uniforms: { shadow: shadowUniform }, vertexShader: vertex, toneMapped: false,
-    fragmentShader: /* glsl */`
-      varying vec2 vUV;
-      uniform sampler2D shadow;
-      void main() {
-        vec2 st = (vUV - .5) * 3.6;
-        float halo = exp(-dot(st, st) * 2.5);
-        float occlusion = texture2D(shadow, st + .5).a;
-        vec3 col = mix(vec3(.007, .010, .017), vec3(.072, .092, .124), halo);
-        gl_FragColor = vec4(col * (1. - .92 * occlusion), 1.);
-        #include <colorspace_fragment>
-      }`
-  });
-  const floor = new T.Mesh(new T.PlaneGeometry(5.76, 5.76), material);
-  floor.name = 'Studio_floor';
-  floor.position.set(0, mid * MM, dim.conveyor.floor_z_mm * MM - .0001);
-  floor.userData.updateState = redraw;
-  return floor;
-}
-

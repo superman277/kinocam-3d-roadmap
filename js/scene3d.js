@@ -16,22 +16,22 @@
  * params, simulation, preset, maxPixelRatio, adaptiveResolution, autoStart.
  */
 import {getBar,disposeBar} from '../bar/js/bar.js';
+import {blowerRun} from '../bar/js/blower.js';
 import {getUvHead,isMount} from '../bar/js/uvhead.js';
 import {isHead,isFan,UV_DESIGN,NIR_DESIGN} from '../bar/js/lens_config.js';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
-import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
-import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
-import {SMAAPass} from 'three/addons/postprocessing/SMAAPass.js';
-import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {ConveyorSimulation, projectSlit} from './physics_engine.js';
 import {HEAD_W, wallPlugEfficiency} from './led_sources.js';
 import {createHeatsinkAssembly, createRemoteCooler} from './heatsink3d.js';
 import {holderEnvelope} from './holder.js';
-import {createOpticalPath, createBeltDetail, createLedOpticsOverlay, studioFloor, createStudioEnvironment} from './shaders.js';
+import {createOpticalPath, createBeltDetail, createLedOpticsOverlay} from './shaders.js';
+import {installLook, createStudioLight, U, extra} from './look.js';
+import {createStage, createPlaneLight, createPass} from './stage.js';
+import {createBench, createBackdrop} from './bench.js';
+import {refine, refineAll} from './finishes.js';
+import {weld, partsOf} from './weld.js';
 import {createFlight, smoothWheel} from './flight.js';
 import {createWipe} from './wipe.js';
 
@@ -375,7 +375,7 @@ function annotations(canvas, camera) {
       last='';
     },
     draw(s,W,end,inlet){
-      const signature=[W,s.dy_mm,s.ruler_mm,s.fov_x_mm,camera.fov,width,height,inset,simpleHud,mode,quiet,dimsVersion].join('|');
+      const signature=[W,s.dy_mm,s.step_mm,s.ruler_mm,s.fov_x_mm,camera.fov,width,height,inset,simpleHud,mode,quiet,dimsVersion].join('|');
       if(last===signature && matrix.equals(camera.matrixWorld)) return;
       last=signature; matrix.copy(camera.matrixWorld);
       ctx.clearRect(0,0,width,height);
@@ -445,7 +445,8 @@ function annotations(canvas, camera) {
         line(start,stop,dark,3.6);line(start,stop,yellow,1.6);
         arrow(u,direction+(ext?0:Math.PI),yellow);
         arrow(v,direction+(ext?Math.PI:0),yellow);
-        const value=s.dy_mm<.1 ? +(s.dy_mm*1000).toPrecision(4)+' µm' : +s.dy_mm.toPrecision(4)+' mm';
+        // clients read how far apart the lines are, engineers the travel during one exposure
+        const value=simpleHud ? (s.step_mm<.1 ? (s.step_mm*1000).toFixed(1)+' µm' : s.step_mm.toFixed(2)+' mm') : s.dy_mm<.1 ? +(s.dy_mm*1000).toPrecision(4)+' µm' : +s.dy_mm.toPrecision(4)+' mm';
         const mx=(u[0]+v[0])/2,my=(u[1]+v[1])/2;
         if(!free([mx,my])) return;
         let ly=my>height-36 ? my-24 : my+24;
@@ -453,7 +454,7 @@ function annotations(canvas, camera) {
         const clash=y=>chipLog.some(r=>Math.abs(r[0]-mx)<(r[2]+96)/2 && Math.abs(r[1]-y)<(r[3]+24)/2);
         for(let k=0;k<4 && clash(ly);k++) ly+=(my>height-36?-1:1)*26;
         line([mx,my],[mx,ly],yellow);
-        chip(mx,ly,'Δy  '+value,yellow,'rgba(245,196,81,.55)');
+        chip(mx,ly,(simpleHud?'Step  ':'Δy  ')+value,yellow,'rgba(245,196,81,.55)');
       }
       })();
       drawDims();
@@ -462,143 +463,13 @@ function annotations(canvas, camera) {
   };
 }
 
-// Finish detail in object space. Mipmaps filter the grain below one pixel,
-// so a wide shot does not shimmer when the camera or gantry moves.
-function brushedFinish(){
-  const grain=new Uint8Array(256*256*4);
-  let seed=8731;
-  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
-  for(let y=0;y<256;y++){
-    const line=rand()*21;
-    for(let x=0;x<256;x++){
-      const n=(y*256+x)*4;
-      grain[n]=Math.floor(167+rand()*74);
-      grain[n+1]=Math.floor(177+line+55*rand());
-      grain[n+2]=240;grain[n+3]=255;
-    }
-  }
-  const tex=new T.DataTexture(grain,256,256);
-  tex.wrapS=tex.wrapT=T.RepeatWrapping;
-  tex.generateMipmaps=true;
-  tex.minFilter=T.LinearMipmapLinearFilter;tex.magFilter=T.LinearFilter;
-  tex.anisotropy=4;tex.needsUpdate=true;
-  return tex;
-}
-function applyTextureAnisotropy(root, level) {
-  if (!root) return;
-  root.traverse(o => {
-    if (!o.isMesh) return;
-    for (const mat of [o.material].flat()) if (mat) {
-      for (const tex of [mat.map, mat.roughnessMap, mat.normalMap, mat.metalnessMap, mat.bumpMap, mat.emissiveMap]) {
-        if (!tex) continue;
-        tex.anisotropy = level;
-        tex.generateMipmaps = true;
-        tex.minFilter = T.LinearMipmapLinearFilter;
-        tex.needsUpdate = true;
-      }
-    }
-  });
-}
-
-function prepare(root, { anisotropy = 8 } = {}) {
-  let grain;
-  const converted=new Map();
+/** Finish of the real parts (finishes.js), sharp prints. */
+function prepare(root, {anisotropy = 8} = {}) {
+  refineAll(root);
   root.traverse(o=>{
     if(!o.isMesh)return;
-    const mat=o.material;
-    o.castShadow=!mat.transparent && !mat.transmission;
-    o.receiveShadow=o.castShadow;
-    for(const tex of [mat.map,mat.roughnessMap,mat.normalMap,mat.metalnessMap]){
-      if(!tex)continue;
-      tex.anisotropy=anisotropy;tex.generateMipmaps=true;tex.minFilter=T.LinearMipmapLinearFilter;
-      tex.needsUpdate=true;
-    }
-    if(mat.map && /T-Light|T-Link/i.test(mat.name)){
-      // Matte print on the horizontal lids needs less direct glare.
-      mat.roughness=.74;mat.metalness=.025;mat.envMapIntensity=.46;
-      mat.onBeforeCompile=shader=>{
-        shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',
-          '#include <map_fragment>\n diffuseColor.rgb=pow(diffuseColor.rgb,vec3(1.38))*.72;');
-      };
-    }
-    if(!mat.map && !mat.normalMap && !mat.roughnessMap && !mat.transmission &&
-       /anodized|Lens black|aluminium|Ground steel|Graphite|knurled|jacket|PU \|/i.test(mat.name)){
-      const geo=o.geometry;
-      const {position:p,normal:n}=geo.attributes;
-      const uv=new Float32Array(p.count*2);
-      for(let j=0;j<p.count;j++){
-        const alongZ=Math.abs(n.getZ(j))>.7;
-        uv[2*j]=(Math.abs(n.getX(j))>.65?p.getY(j):p.getX(j))*32;
-        uv[2*j+1]=(alongZ?p.getY(j):p.getZ(j))*56;
-      }
-      geo.setAttribute('uv',new T.BufferAttribute(uv,2));
-      if(!mat.roughnessMap){
-        mat.roughnessMap=grain??=brushedFinish();
-        mat.roughness=Math.min(1,mat.roughness*1.22);
-        mat.bumpMap=grain;mat.bumpScale=.000028;
-      }
-    }
-    if(mat.transmission>0) {
-      if(!converted.has(mat)) {
-        const glass=new T.MeshStandardMaterial({name:mat.name, color:mat.color, metalness:.26,
-          roughness:.18, transparent:true, opacity:.48, depthWrite:false});
-        converted.set(mat,glass);
-      }
-      o.material=converted.get(mat);
-    }
+    for(const mat of [o.material].flat()) if(mat.map){mat.map.anisotropy=anisotropy;mat.map.generateMipmaps=true;mat.map.minFilter=T.LinearMipmapLinearFilter;mat.map.needsUpdate=true;}
   });
-  for (const old of converted.keys()) old.dispose();
-}
-
-/**
- * Merge rigid, static meshes that share a material into one draw call, in the
- * frame of their rigid parent. Morph-target meshes, the LED heads, hangers
- * and ports (swapped, hidden or recoloured at run time) are left untouched.
- * Pixels are identical; only the number of draw calls and state changes drops.
- */
-function batchStatic(root, skip=/^(LED_Mount_|Bar_Hanger_|Cooling_Port_|Z_Slide|Gantry_Cable_Ties|Slide$|Arm$|Hanger$|Cam_Cables_|Speed_IO_|TLink_.*Cable)/) {
-  if(!root) return 0;
-  root.updateMatrixWorld(true);
-  const inv=new T.Matrix4().copy(root.matrixWorld).invert();
-  const groups=new Map();
-  (function walk(o){
-    for(const c of o.children){
-      if(skip.test(c.name)) continue;
-      if(c.isMesh && !c.isInstancedMesh && !c.isSkinnedMesh && !c.morphTargetInfluences &&
-         !Array.isArray(c.material) && c.visible && c.renderOrder===0){
-        const g=c.geometry, attrs=Object.keys(g.attributes).sort().join(',');
-        const key=[c.material.uuid,attrs,c.castShadow,c.receiveShadow,g.index?1:0].join('|');
-        if(!groups.has(key)) groups.set(key,[]);
-        groups.get(key).push(c);
-      }
-      walk(c);
-    }
-  })(root);
-  let removed=0;
-  const m=new T.Matrix4();
-  for(const meshes of groups.values()){
-    if(meshes.length<2) continue;
-    const geos=meshes.map(o=>{
-      const g=o.geometry.clone();
-      m.multiplyMatrices(inv,o.matrixWorld);
-      g.applyMatrix4(m);
-      if(m.determinant()<0 && g.index){       // mirrored part: keep front faces outward
-        const ix=g.index.array;
-        for(let i=0;i<ix.length;i+=3){const t=ix[i+1];ix[i+1]=ix[i+2];ix[i+2]=t;}
-      }
-      return g;
-    });
-    const merged=mergeGeometries(geos,false);
-    for(const g of geos) g.dispose();
-    if(!merged) continue;
-    const mesh=new T.Mesh(merged,meshes[0].material);
-    mesh.name=root.name+'_batch';
-    mesh.castShadow=meshes[0].castShadow;mesh.receiveShadow=meshes[0].receiveShadow;
-    root.add(mesh);
-    for(const o of meshes){o.removeFromParent();o.geometry.dispose();removed++;}
-    removed--;
-  }
-  return removed;
 }
 
 // Preserve the four routed bar leads. Each pair terminates on one supply.
@@ -618,8 +489,8 @@ function fitDrivers(root) {
    const band=i?'NIR':'UV', unit=new T.Group();
    unit.name='Driver_'+band;unit.position.lerpVectors(a.position,b.position,.5);root.add(unit);
    const p=(x,y,z)=>new T.Vector3(x*mm,y*mm,z*mm);
-   const shell=new T.MeshStandardMaterial({color:0x282f38,roughness:.48,metalness:.44});
-   const trim=new T.MeshStandardMaterial({color:0x11151c,roughness:.62});
+   const shell=refine(new T.MeshStandardMaterial({name:'Midnight | hard anodized'}));
+   const trim=refine(new T.MeshStandardMaterial({name:'Gasket'}));
    function add(geo,mat,x,y,z){
      let ob=new T.Mesh(geo,mat);ob.position.copy(p(x,y,z));unit.add(ob);ob.castShadow=true;ob.receiveShadow=true;return ob;
    }
@@ -652,12 +523,7 @@ function indexRig(scene,d) {
   const carriage=get('Gantry_Z_Carriage');
   const mounts=LIGHTS.map(k=>get('LED_Mount_'+k));
   const rollers=[get('Roller_In'),get('Roller_Out')];
-  const phase=get('Phase2_Group'), materials=new Set();
-  phase.traverse(o=>{ if(o.isMesh) {
-    o.material.transparent=true;
-    o.material.forceSinglePass=true;
-    materials.add(o.material);
-  }});
+  const phase=get('Phase2_Group');
   const morphs=[],spans=[],rails=[];
   scene.traverse(o=>{
     for(const [control,i] of Object.entries(o.morphTargetDictionary||{})) {
@@ -700,19 +566,20 @@ function indexRig(scene,d) {
   }
   function setGlbHeatsinkHidden(hidden){glbHeatsinkHidden=Boolean(hidden);setHeatsinksVisible(heatsinksOn);}
   refreshEmitters();
-  return {mounts,refreshEmitters,setHeatsinksVisible,setGlbHeatsinkHidden,update(h,w,fade,s,uvScale=1,nirScale=1) {
+  return {mounts,refreshEmitters,setHeatsinksVisible,setGlbHeatsinkHidden,update(h,w,second,s,uvScale=1,nirScale=1) {
     carriage.position.z=h*mm;
     for(const mount of mounts) {
       if(mount.userData.mount_mode==='gantry_high')
         mount.rotation.x=Math.atan2(-mount.position.y,h*mm+mount.position.z);
     }
-    for(const {o,i,travel,from,to} of morphs)
-      o.morphTargetInfluences[i]=clamp(((travel?h:w)-from)/(to-from),0,1);
+    for(const {o,i,travel,from,to} of morphs){
+      const k=o.morphTargetInfluences[i]=clamp(((travel?h:w)-from)/(to-from),0,1);
+      if(travel)U.uMorph.value.x=k;else U.uMorph.value.y=k;
+    }
     for(const o of spans) o.scale.x=w/d.belt_width_mm;
     for(const [o,x] of rails) o.position.x=x+o.userData.rail*(w-d.belt_width_mm)*mm/2;
     for(const o of rollers)o.rotation.x=-s.belt_mm/(d.conveyor.roller_diameter_mm/2+d.conveyor.belt_thickness_mm);
-    phase.visible=fade>0;
-    for(const m of materials) m.opacity=fade;
+    phase.visible=second;
     const energy=s.phase===1?2.45:s.exposure_open?1.3+3.1*Math.exp(-4*s.sweep_mm/s.dy_mm):.055;
     for(const mat of nirEmitters) mat.emissiveIntensity=2.2*nirScale;
     for(const mat of emitters) {
@@ -720,25 +587,6 @@ function indexRig(scene,d) {
       mat.emissiveIntensity=energy*uvScale;
     }
   }};
-}
-
-/** Rectangle on the plane z covered by the light's orthographic shadow frustum. */
-function shadowFootprint(light,z) {
-  light.updateMatrixWorld(true);light.target.updateMatrixWorld(true);
-  const cam=light.shadow.camera;
-  cam.position.copy(light.position);cam.lookAt(light.target.position);
-  cam.updateMatrixWorld(true);cam.updateProjectionMatrix();
-  const dir=light.target.position.clone().sub(light.position).normalize();
-  let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
-  for(let k=0;k<8;k++){
-    const p=vec(k&1?1:-1,k&2?1:-1,k&4?1:-1).unproject(cam);
-    const t=(z-p.z)/dir.z;
-    p.addScaledVector(dir,t);
-    x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y);
-  }
-  const geo=new T.PlaneGeometry(x1-x0,y1-y0);
-  geo.translate((x0+x1)/2,(y0+y1)/2,0);
-  return geo;
 }
 
 function presetName(name) {
@@ -911,6 +759,9 @@ function offsetPoseForSafeRect(pose, aspect, rect) {
   return { aim, position, fov: pose.fov };
 }
 
+/** Tiny geometry with the vertex data of a welded mesh. */
+function weldSample(){const g=new T.BoxGeometry(1e-6,1e-6,1e-6);for(const k of ['color','mr','fx','travel'])g.setAttribute(k,new T.BufferAttribute(new Uint8Array(4*g.attributes.position.count),4,true));return g;}
+
 let current = null;
 
 /** Last mounted viewport, or use instance.getCameraState() for multiple views. */
@@ -938,32 +789,13 @@ export async function createScene3D(element,options={}) {
   if(!gl) throw new Error('The KinoCam viewport requires WebGL2');
   const renderer=new T.WebGLRenderer({canvas,context:gl,antialias:true});
   const maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy() || 8);
-  renderer.toneMapping=T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure=1.04;
+  installLook(renderer);
+  renderer.toneMappingExposure=1;
   renderer.outputColorSpace=T.SRGBColorSpace;
-  renderer.shadowMap.enabled=true;
-  renderer.shadowMap.type=T.PCFSoftShadowMap;
-  renderer.shadowMap.autoUpdate=false;
-  renderer.shadowMap.needsUpdate=true;
   const scene=new T.Scene();
-  scene.background=new T.Color(.006,.009,.016);
-  let env=createStudioEnvironment(renderer,false);
-  scene.environment=env.texture;
-  scene.environmentIntensity=.96;
-  const key=new T.DirectionalLight(0xfff0dc,2.45);
-  const rim=new T.DirectionalLight(0xbcdcff,2.10);
-  const fill=new T.DirectionalLight(0xdcebff,0.68);
-  const hemi=new T.HemisphereLight(0xe4eeff,0x708096,.40);
-  key.position.set(.66,-.48,1.42);
-  key.target.position.set(-.04,.08,.08);
-  key.castShadow=true;
-  Object.assign(key.shadow.camera,{left:-.69,right:.69,top:.64,bottom:-.64,near:.25,far:2.55});
-  key.shadow.camera.updateProjectionMatrix();
-  key.shadow.mapSize.set(2048,2048);
-  key.shadow.bias=-.00018;key.shadow.normalBias=.00046;key.shadow.radius=2.8;
-  rim.position.set(-1.12,.58,.96);
-  fill.position.set(1.35,-.15,.65);
-  scene.add(key,key.target,rim,fill,hemi);
+  let studio=createStudioLight(renderer);
+  U.uMm.value=1000;U.uRoom.value.set(-.04,.08,.10,1.15);U.uEnvGain.value=.84;
+  const sun={dir:vec(.62,-.60,1.22),color:new T.Color(1.30,1.26,1.20),spread:.135,blur:.0026};
 
   // The files of the machine, one after the other: 0 to 1 for a progress bar.
   let filesDone=0;
@@ -974,7 +806,7 @@ export async function createScene3D(element,options={}) {
       const file=d.assets?.modules?.[i] || name;
       let root;
       try {
-        root=(await loader.loadAsync(new URL(file,baseUrl).href)).scene;
+        root=(await loader.loadAsync(new URL(file+'?v=uvh4',baseUrl).href)).scene;
         for(const node of required) if(!root.getObjectByName(node))
           throw new Error('Missing required GLB node '+node);
         prepare(root,{anisotropy:aniso});
@@ -991,14 +823,23 @@ export async function createScene3D(element,options={}) {
       return root;
     }));
     fitDrivers(loaded[2]);
-    let batched=0;
-    for(const root of loaded){
-      for(const name of ['Gantry_Base','Gantry_Z_Carriage','External_PC_Group','TLight_1','TLight_1_Aux','TLight_2','TLight_2_Aux','Phase2_Group']) {
-        const sub = root.name === name ? root : root.getObjectByName(name);
-        if(sub) batched += batchStatic(sub);
-      }
-    }
-    return { assets: loaded, batched };
+    return { assets: loaded };
+  }
+
+  /** Parts that always move and switch together become one mesh each. */
+  function weldRig() {
+    const at=n=>scene.getObjectByName(n), carriage=at('Gantry_Z_Carriage'), frame=/^(Gantry_Cable_Ties|Slide|Arm|Hanger|Z_Slide)$/, inFrame=[];
+    weld(at('Gantry_Base'),at('Gantry_Base').children.filter(o=>o.isMesh),{name:'Frame_Base'});
+    carriage.traverse(o=>{if(frame.test(o.name))inFrame.push(...partsOf(o));});
+    const held=weld(carriage,inFrame,{name:'Frame_Carriage'});
+    weld(carriage,partsOf(carriage,frame),{name:'Cameras'});
+    weld(at('Conveyor_Assembly'),partsOf(at('Conveyor_Assembly'),/^(Roller_In|Roller_Out|Flour_Bed)$/),{name:'Conveyor'});
+    for(const n of ['Roller_In','Roller_Out'])weld(at(n),partsOf(at(n)),{name:n+'_Weld'});
+    // the painted picture of the monitor lies behind the live screen
+    at('PC_Monitor_Hypercube').traverse(o=>{if(o.isMesh&&/^(LCD|Spectrum|Control)/.test(o.material.name)){o.userData.welded=true;o.layers.mask=0;}});
+    weld(at('External_PC_Group'),partsOf(at('External_PC_Group'),/^PC_Live_Screen$/),{name:'Computer'});
+    for(const n of ['TLight_1','TLight_1_Aux','Driver_NIR','Phase2_Group'])if(at(n))weld(at(n),partsOf(at(n)),{name:n+'_Weld'});
+    return held;
   }
 
   let highRes = false;
@@ -1013,20 +854,20 @@ export async function createScene3D(element,options={}) {
   tierCache.standard = stdSet.assets;
   let activeAssets = stdSet.assets;
   scene.add(...activeAssets);
-  scene.userData.batchedDrawCalls = stdSet.batched;
 
-  let rig = indexRig(scene, d);
+  let rig = indexRig(scene, d), heldFrame = weldRig();
   const spacing=scene.getObjectByName('Station2_NIR').position.y/mm;
   const inlet=-scene.getObjectByName('Roller_In').position.y/mm;
   const end=scene.getObjectByName('Roller_Out').position.y/mm;
   const dims={...d,station_spacing_mm:spacing};
-  const floor=studioFloor(dims,spacing);
-  const shadowFloor=new T.Mesh(shadowFootprint(key,floor.position.z),new T.ShadowMaterial({opacity:.18,depthWrite:false}));
-  shadowFloor.position.z=floor.position.z+.000028;
-  shadowFloor.receiveShadow=true;
-  const belt=createBeltDetail((end-inlet)/2,end+inlet-8,d.conveyor.flour_thickness_mm);
+  const floorZ=d.conveyor.floor_z_mm;
+  const flourLight=createPlaneLight({z:.0004,box:[-.034,-(inlet+14)*mm,.034,(end+14)*mm],size:[48,448],blur:.002});
+  const benchLight=createPlaneLight({z:floorZ*mm,box:[-.80,-.72,.62,1.02],size:[568,696],blur:.011});
+  const bench=createBench({z:(floorZ-.1)*mm,light:benchLight,middle:[-.05,.10]}), backdrop=createBackdrop();
+  const belt=createBeltDetail((end-inlet)/2,end+inlet-8,d.conveyor.flour_thickness_mm,flourLight);
   scene.getObjectByName('Flour_Bed').visible=false;
-  scene.add(floor,shadowFloor,belt.mesh);
+  scene.add(backdrop.mesh,bench,belt.mesh);
+  for(const n of ['Roller_In','Roller_Out'])scene.getObjectByName(n).userData.stage='moving';
   const paths=LIGHTS.map((k,i)=>{
     const m=rig.mounts[i];
     const isClose=(m.userData.mount_mode || d.led_bar?.mount_mode || 'belt_close')==='belt_close';
@@ -1036,11 +877,13 @@ export async function createScene3D(element,options={}) {
       offset_y_mm: isClose ? (d.led_bar?.offset_y_mm ?? -14.63) : m.position.y/mm,
       drop_from_pupil_mm: isClose ? (d.led_bar?.drop_from_pupil_mm ?? 179.47) : -m.position.z/mm,
     },belt.bed);
+    optical.root.userData.stage='glow';
     scene.add(optical.root);
     return optical;
   });
   // The lab draws its heatmap and rays on the very same moving flour bed.
   const ledOverlay=createLedOpticsOverlay(0,{bed:belt.bed});
+  ledOverlay.root.userData.stage='glow';
   scene.add(ledOverlay.root);
   // Peak-to-valley flour height (mm). Old configs stored an RMS sigma instead.
   const c0=d.conveyor;
@@ -1064,7 +907,7 @@ export async function createScene3D(element,options={}) {
     });
     supports = []; harness = [];
     scene.traverse(o => {
-      if (/^(Gantry_Cable_Ties|Slide|Arm|Hanger)$/.test(o.name)) supports.push(o);
+      if (/^(Gantry_Cable_Ties|Slide|Arm|Hanger|Frame_Carriage)$/.test(o.name)) supports.push(o);
       if (/^(SPI_Power_Cables|Cam_Cables_T1_T2|Speed_IO_Cable|TLink_24V_Cable|TLink_Trig_Cables)$/.test(o.name)) harness.push(o);
     });
     const fb = scene.getObjectByName('Flour_Bed');
@@ -1102,6 +945,7 @@ export async function createScene3D(element,options={}) {
   controls.zoomSpeed=.96;
   controls.screenSpacePanning=true;
   const hud=annotations(overlay,camera);
+  const stage=createStage({renderer,scene,camera,sun,planes:[flourLight,benchLight],onRatio:()=>clip()});
 
   let dirty=true,width=1,height=1,raf=0,previous=0,disposed=false,suspended=false;
   let frameWipe=null,headWipe=null;
@@ -1109,16 +953,14 @@ export async function createScene3D(element,options={}) {
   let hsSpec=null,cooler=null,beltTexture=null,filterGroup=null,ghostOn=false;
   let uvScale=1, nirScale=1, uvFit=null, uvKit=null;
   const holderGhosts=new Map(), holderHidden=new Set(), ghosted=new Map();
-  let state=sim.snapshot(),h=state.height_mm,wide=state.belt_width_mm,blend=state.phase-1;
+  let state=sim.snapshot(),h=state.height_mm,wide=state.belt_width_mm;
+  const phaseWipe=createWipe({low:(d.conveyor.floor_z_mm-6)*mm,high:()=>.12,seconds:.7,tint:0xffa322,edge:.006});
   let preset=null,frameTime=0,sampleCount=0;
   const flight=createFlight(camera,controls),wheel=smoothWheel(canvas,camera,controls,()=>manual());
   let safeRect={left:0,right:0,top:0,bottom:0};
   // Width (px) at the left that the side panel covers, now and when it has stopped moving.
   let inset=0,insetGoal=0;
   const freeWidth=()=>Math.max(60,width-insetGoal);
-  let cap=1,dpr=0,minimum=1,stable=0,ceiling=Infinity,ceilingUntil=0,resting=false;
-  // Budget the raster surface independently of the high-DPI measuring layer: as sharp as the graphics chip can draw smoothly.
-  const adaptive=options.adaptiveResolution!==false;
   function safeFitAspect() {
     const fw=Math.max(.24,1-(safeRect.left||0)-(safeRect.right||0));
     const fh=Math.max(.32,1-(safeRect.top||0)-(safeRect.bottom||0));
@@ -1129,11 +971,15 @@ export async function createScene3D(element,options={}) {
     if(inset>.5) camera.setViewOffset(width,height,-inset/2,0,width,height);
     else {camera.clearViewOffset();camera.aspect=width/height;}
     camera.updateProjectionMatrix();
-    renderer.setScissor(Math.floor(inset),0,width,height);
-    renderer.setScissorTest(inset>.5);
+    clip();
+    stage.setInset(inset);
+    backdrop.uniforms.at.value.x=inset/width;backdrop.uniforms.aspect.value=width/height;
     hud.setInset(inset);
     dirty=true;
   }
+  /** Nothing is drawn under the side panel. The renderer keeps this area in real pixels, so it is set again with every new ratio. */
+  let shooting=false;                                       // pictures of a report have no panel at the left
+  function clip(){if(shooting){renderer.setScissorTest(false);return;}renderer.setScissor(Math.floor(inset),0,width,height);renderer.setScissorTest(inset>.5);}
   function setInset(now,end=now) {
     const moved=Math.abs(end-insetGoal)>.5;
     if(!moved && Math.abs(now-inset)<.05) return;
@@ -1201,67 +1047,17 @@ export async function createScene3D(element,options={}) {
   function resetView(){setPreset('isometric');}
   canvas.addEventListener('dblclick',resetView);
 
-  let composer=null, renderPass=null, gtaoPass=null, outputPass=null, smaaPass=null;
-  function syncComposerSize() {
-    if (!composer) return;
-    composer.setPixelRatio(dpr);
-    composer.setSize(width, height);
-  }
-  function ensureComposer() {
-    if (composer) return composer;
-    const rt = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType });
-    composer = new EffectComposer(renderer, rt);
-    renderPass = new RenderPass(scene, camera);
-    gtaoPass = new GTAOPass(scene, camera, 1, 1);
-    gtaoPass.output = GTAOPass.OUTPUT.Default;
-    gtaoPass.blendIntensity = 0.56;
-    gtaoPass.updateGtaoMaterial({
-      radius: 0.022,
-      distanceExponent: 1.6,
-      thickness: 0.032,
-      scale: 1.0,
-      samples: 16,
-      distanceFallOff: 0.85,
-    });
-    gtaoPass.updatePdMaterial({
-      lumaPhi: 8,
-      depthPhi: 2,
-      normalPhi: 3,
-      radius: 4,
-      radiusExponent: 1,
-      rings: 2,
-      samples: 16,
-    });
-    // Keep non-solid optical overlays (fans, volumetric ray-density quad, heatmap, filter plate)
-    // out of GTAOPass's normal/depth prepass so AO only hugs solid hardware and the flour bed.
-    const origGtaoRender = gtaoPass.render.bind(gtaoPass);
-    gtaoPass.render = (r, writeBuf, readBuf, delta, mask) => {
-      const hidden = [];
-      for (const obj of [...paths.map(p => p.root), ledOverlay.root, filterGroup, shadowFloor]) {
-        if (obj && obj.visible) { obj.visible = false; hidden.push(obj); }
-      }
-      try {
-        origGtaoRender(r, writeBuf, readBuf, delta, mask);
-      } finally {
-        for (const obj of hidden) obj.visible = true;
-      }
-    };
-    outputPass = new OutputPass();
-    smaaPass = new SMAAPass();
-    composer.addPass(renderPass);
-    composer.addPass(gtaoPass);
-    composer.addPass(outputPass);
-    composer.addPass(smaaPass);
-    syncComposerSize();
-    return composer;
-  }
-
-  let sizeKey='';
+  let sizeKey='',asleep=0;
   function resize() {
     const rect=canvas.getBoundingClientRect();
     const parent=container.getBoundingClientRect();
     suspended=rect.width<1 || rect.height<1;
-    if(suspended) return;                                  // the tab is hidden: keep picture and buffers
+    clearTimeout(asleep);
+    if(ready&&!suspended&&highWanted&&!highView)setHighRendering(true);
+    if(suspended) {                                        // another tab is open: after a moment the memory of the pictures is given back
+      asleep=setTimeout(()=>{if(!suspended||disposed)return;renderer.setPixelRatio(1);renderer.setSize(2,2,false);stage.sleep();sizeKey='';},2500);
+      return;
+    }
     const key=[rect.width,rect.height,rect.left-parent.left,rect.top-parent.top,window.devicePixelRatio,highRes,lightingMode].join();
     if(key===sizeKey) {dirty=true;return;}                 // same size: nothing to rebuild, a flight goes on
     sizeKey=key;
@@ -1271,23 +1067,11 @@ export async function createScene3D(element,options={}) {
       left:(rect.left-parent.left-container.clientLeft+container.scrollLeft)+'px',
       top:(rect.top-parent.top-container.clientTop+container.scrollTop)+'px',
     });
-    const baseDpr = highRes
-      ? clamp(Math.max(1.5, window.devicePixelRatio || 1), 1.5, 2.0)
-      : Math.min(Math.max(lightingMode==='raytraced'?1:1.45,window.devicePixelRatio||1),options.maxPixelRatio||2);
-    const pixels=freeWidth()*height;
-    cap=(adaptive && !highRes)
-      ? Math.min(baseDpr,Math.max(1,Math.sqrt((lightingMode==='raytraced'?1050000:2950000)/pixels)))
-      : baseDpr;
-    minimum=Math.min(cap, highRes ? 1.5 : .9);
-    dpr=highRes ? cap : clamp(dpr||cap,minimum,cap);
-    stable=sampleCount=frameTime=0;
-    resting=false;
-    renderer.setPixelRatio(dpr);
     renderer.setSize(width,height,false);
+    stage.resize(width,height,inset);
     camera.aspect=width/height;
     hud.resize(width,height);
     applyInset();
-    syncComposerSize();
     reframe(true);
   }
   let ready=false;
@@ -1300,49 +1084,9 @@ export async function createScene3D(element,options={}) {
   inset=insetGoal=options.inset||0;
   resize();
 
-  function adapt(dt) {
-    if (!adaptive || highRes || dt<=0 || dt>.15) return;
-    frameTime+=Math.min(.08,dt);
-    if(++sampleCount<30) return;
-    const avg=frameTime/sampleCount,now=performance.now();
-    stable=avg<.0172 ? stable+1 : 0;
-    let next=dpr;
-    if(avg>.0195) {                                        // too slow: down in one step, and not back up for a while
-      next=dpr*clamp(Math.sqrt(.0172/avg),.72,.95);
-      ceiling=dpr*.96;ceilingUntil=now+45000;
-    } else if(stable>=8) {
-      if(now>ceilingUntil) ceiling=Infinity;
-      next=Math.min(dpr*1.06,ceiling);
-    }
-    setRatio(next);
-    sampleCount=frameTime=0;
-  }
-  function setRatio(next) {
-    next=clamp(next,minimum,cap);
-    if(Math.abs(next-dpr)<=.02) return;
-    usePixels(dpr=next);
-    stable=0;
-  }
-  /** Pixels per screen point. The renderer keeps the clip area in real pixels, so it has to be set again. */
-  function usePixels(ratio) {
-    renderer.setPixelRatio(ratio);
-    renderer.setScissor(Math.floor(inset),0,width,height);
-    dirty=true;                                            // a new drawing buffer starts blank, also while paused
-  }
-  /** A few timed pictures behind the loading screen, so that a slow graphics chip starts at the right sharpness at once. */
-  function calibrate() {
-    if(!adaptive || highRes || suspended || document.hidden) return;
-    const gl=renderer.getContext(),px=new Uint8Array(4);
-    const look=()=>{render(0);gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);};
-    look();look();
-    const start=performance.now();
-    look();look();look();
-    setRatio(dpr*Math.sqrt(15/((performance.now()-start)/3)));
-  }
-  function render(dt) {
-    if(disposed) return;
-    if(cooler?.root.visible) cooler.tick(Math.min(.1,dt));
-    const prevH=h,prevBlend=blend,prevW=wide;
+  /** Puts every part where it belongs at this moment. changing: something is on its way or was exchanged. */
+  function pose(dt) {
+    const prevH=h,prevPhase=phaseWipe.shown,prevW=wide;
     const s=dt>0?sim.step(dt,true):sim.snapshot();
     const f=1-Math.exp(-7*dt);
     if(closeUp&&!preset&&camera.position.distanceTo(controls.target)>.8){closeUp=false;hud.setQuiet(false)}
@@ -1351,15 +1095,14 @@ export async function createScene3D(element,options={}) {
     wide=lerp(wide,s.belt_width_mm,f);
     if(Math.abs(wide-s.belt_width_mm)<.02) wide=s.belt_width_mm;
     const w=wide;
-    blend=clamp(blend+dt*(s.phase===2?3.5:-3.5),0,1);
-    const fade=blend*blend*(3-2*blend);
+    phaseWipe.set(s.phase===2,!sceneFrames);
     const projection=h===s.height_mm?s:projectSlit(h,s.belt_width_mm);
     if (projection!==s) Object.assign(s,projection,{
       dx_mm:projection.fov_x_mm/s.spatial_px,dy_eff_mm:s.dy_mm+projection.dy_slit_mm,
       unsampled_mm:Math.max(0,s.gap_mm-projection.dy_slit_mm)
     });
     state=s;
-    rig.update(h,w,fade,s,uvScale,nirScale);
+    rig.update(h,w,phaseWipe.shown,s,uvScale,nirScale);
     barPairs.forEach((pair,i)=>{
       if(!pair)return;
       if(pair.parent!==rig.mounts[i])rig.mounts[i].add(pair);
@@ -1368,10 +1111,15 @@ export async function createScene3D(element,options={}) {
       if(ports[i])ports[i].visible=false;
       if(!i)pair.traverse(o=>{if(o.material?.name==='die'||o.material?.name==='led_chip'){o.material.emissive.set(s.active_uv_color);o.material.emissiveIntensity=s.phase===1?1.5:s.exposure_open?2.45:.06}});
     });
-    const wiping=[frameWipe,headWipe].map(x=>x?.step(dt)).some(Boolean);
+    const wiping=[frameWipe,headWipe,phaseWipe].map(x=>x?.step(dt)).some(Boolean);
     if(headWipe)paths[0].setVeil(headWipe.amount);
-    if(prevH!==h||prevBlend!==blend||prevW!==w||wiping)renderer.shadowMap.needsUpdate=true;
-    if((prevBlend>0.01)!==(blend>0.01)) syncFloorShadow();
+    return {s,w,f,projection,changing:prevH!==h||prevPhase!==phaseWipe.shown||prevW!==w||wiping};
+  }
+  function render(dt) {
+    if(disposed) return;
+    if(cooler?.root.visible) cooler.tick(Math.min(.1,dt));
+    const {s,w,f,projection,changing}=pose(dt);
+    if(changing)stage.touch(true);
     pvNow=Math.abs(pvNow-pv)<.01?pv:lerp(pvNow,pv,dt>0?f:1);        // the flour levels out or rises softly
     belt.update(w,s.belt_mm,pvNow);
     for(const path of paths)if(path.root.visible)path.update(s,projection,w);
@@ -1392,57 +1140,26 @@ export async function createScene3D(element,options={}) {
       applyLightingMode();
     }
     if(ledOverlay.root.visible)ledOverlay.prepareDensity(renderer,camera,installed[labBand==='nir'?1:0]);
-    if(highRes && composer && lightingMode!=='thermal') {
-      gtaoPass.enabled = true;
-      gtaoPass.blendIntensity = lightingMode === 'raytraced' ? 0.36 : 0.56;
-      composer.render();
-    } else {
-      renderer.render(scene,camera);
-    }
+    stage.draw(dt,!changing);
     hud.draw(state,w,end,inlet);
     sceneFrames++;
     options.onFrame?.(state);
   }
-  let lastRendered=false, sceneFrames=0;
-  // A chip that cannot draw the full sharpness 60 times a second draws lighter pictures while something moves. As soon as the
-  // view rests, only belt and monitor go on: then every second picture is enough, at twice the pixels.
-  let lastMove=0,restGain=1.42,restTime=0,restCount=0;
-  const moves=()=>{lastMove=performance.now();};
-  controls.addEventListener('change',moves);
-  function setResting(on) {
-    if(resting===on) return;
-    resting=on;restTime=restCount=0;
-    usePixels(on?Math.min(cap,dpr*restGain):dpr);
-  }
+  let sceneFrames=0;
   function loop(now) {
     raf=requestAnimationFrame(loop);
     if(suspended || document.hidden) {previous=0;return;}
     const dt=previous?Math.max(0,(now-previous)/1000):0;
-    if(flight.goal || wheel.busy || turning || frameWipe?.moving || headWipe?.moving || h!==sim.metrics.height_mm || pvNow!==pv ||
-       wide!==sim.metrics.belt_width_mm || blend!==sim.metrics.phase-1 || Math.abs(inset-insetGoal)>.5) moves();
-    const calm=now-lastMove>320;
-    if(!calm) setResting(false);
-    else if(adaptive && !highRes && dpr<cap*.96) {
-      setResting(true);
-      if(previous && dt<.0295) return;                     // time goes on, the next picture makes the bigger step
-      restTime+=Math.min(.2,dt);
-      if(++restCount>=24) {
-        if(restTime/restCount>.044 && restGain>1.05) {restGain=Math.max(1,restGain*.86);usePixels(Math.min(cap,dpr*restGain));}
-        restTime=restCount=0;
-      }
-    }
     previous=now;
-    if(sim.animated || !calm || dirty || controls.update(0) || customHS.some(a=>a?.animated && a.root.visible) || cooler?.root.visible) {
-      // Frame times only mean something on frames that render (not while paused).
-      if(!resting) adapt(lastRendered?dt:0);
-      dirty=false;
+    if(sim.animated || dirty || stage.busy || flight.goal || wheel.busy || turning || frameWipe?.moving || headWipe?.moving || phaseWipe.moving || h!==sim.metrics.height_mm || pvNow!==pv ||
+       wide!==sim.metrics.belt_width_mm || Math.abs(inset-insetGoal)>.5 || controls.update(0) || customHS.some(a=>a?.animated && a.root.visible) || cooler?.root.visible) {
+      dirty=false;                                          // what turns dirty while it is drawn (the controls report every camera step) is drawn with the next picture
       render(dt);
-      lastRendered=true;
-      if(dirty && !resting){dirty=false;render(0);}         // the buffer was resized by adapt()
-    } else lastRendered=false;
+    }
   }
   const invalidate=()=>{dirty=true;};
   controls.addEventListener('change',invalidate);
+  renderer.domElement.addEventListener('webglcontextrestored',()=>{stage.renew();dirty=true;});
   function start(){if(!raf && !disposed) {previous=0;dirty=true;raf=requestAnimationFrame(loop);}}
   function stop(){cancelAnimationFrame(raf);raf=0;}
   function setParams(patch) {
@@ -1499,6 +1216,7 @@ export async function createScene3D(element,options={}) {
   function fitWiring(i){
     const pair=barPairs[i],band=LIGHTS[i],fresh=isHead(barConfigs[i]),fan=isFan(barConfigs[i]);
     if(!pair)return;
+    const key=fresh?'fresh':'b01';
     // new head: one T-Light per bar. B01: one box for both bars.
     const box=scene.getObjectByName('Driver_'+band),a=scene.getObjectByName('TLight_'+(i+1)),b=scene.getObjectByName('TLight_'+(i+1)+'_Aux');
     if(box)box.visible=!fresh;
@@ -1512,7 +1230,8 @@ export async function createScene3D(element,options={}) {
       lead?.traverse(o=>{
         if(!o.isMesh)return;
         if(/jacket/i.test(o.material.name))jacket=o.material;
-        const store=o.userData.runs??={full:o.geometry},key=fresh?'fresh':'b01';
+        if(o.userData.isWeld)return;
+        const store=o.userData.runs??={full:o.geometry};
         if(!store[key]){
           const g=store.full.clone(),p=g.attributes.position,src=store.full.index,n=src?src.count:p.count,keep=[];
           for(let k=0;k<n;k+=3){
@@ -1526,6 +1245,9 @@ export async function createScene3D(element,options={}) {
         o.geometry=store[key];
       });
       if(!jacket)continue;
+      const done=lead.userData.done??={};
+      if(!done[key]){lead.traverse(o=>{if(!o.userData.isWeld)o.userData.welded=false;});done[key]=weld(lead,partsOf(lead),{name:'Lead_'+key});}
+      for(const k in done)done[k].visible=k===key;
       const path=fan
         ?[[-136.6,42*s,30],[-134.4,41*s,48],[-131,36*s,64],[-122,26*s,76],[-110,20.5*s,81],[-98,19.5*s,82]]
         :fresh
@@ -1559,7 +1281,7 @@ export async function createScene3D(element,options={}) {
       body.scale.setScalar(mm);mount.scale.setScalar(mm);
       mount.name='FixedRailMount';mount.visible=frameWipe?.shown??frameOn;mount.traverse(o=>{o.userData.noBox=true});
       pair.add(body,mount,plugs(isFan(d)));
-      lib.onTexture.add(()=>{dirty=true});
+      lib.onTexture.add(()=>{stage.touch();dirty=true});
     }else for(let sign of [-1,1]){
       const part=assemble(d),a=35*Math.PI/180;
       part.rotation.x=-a;part.scale.set(mm,mm,mm);
@@ -1571,6 +1293,7 @@ export async function createScene3D(element,options={}) {
         pair.add(part);
       }
     }
+    if(!fresh&&d.sink==='duct'){const run=blowerRun(d);run.scale.setScalar(mm);pair.add(run);}
     // The machined yoke locates the nominal pair only. A changed aim needs a new hole pattern.
     if(!fresh&&Math.abs(d.L-34)<.001){
       const adapter=assemble(d,0,true);
@@ -1582,14 +1305,18 @@ export async function createScene3D(element,options={}) {
     if(barPairs[idx])disposeBar(barPairs[idx]);
     pair.position.z=-rig.mounts[idx].position.z;
     barPairs[idx]=pair;rig.mounts[idx].add(pair);
+    refineAll(pair);
+    const mounted=pair.getObjectByName('FixedRailMount');
+    weld(pair,partsOf(pair,/^FixedRailMount$/).filter(o=>idx||!/^(die|led_chip)$/.test(o.material.name)),{name:'Head_Weld'});      // the UV chips change colour in phase 2
+    if(mounted)weld(mounted,partsOf(mounted),{name:'Mount_Weld'});
     if(installed[idx])installed[idx].visible=false;
     if(ports[idx])ports[idx].visible=false;
     const tilt=d.tilt*Math.PI/180;
     paths[idx].setLedGeometry(d.L*Math.cos(tilt),-d.L*Math.sin(tilt),true);
-    fitWiring(idx);syncFloorShadow();
+    fitWiring(idx);
     if(frameWipe){frameWipe.dress(pair.getObjectByName('FixedRailMount'));if(!idx)dressHead();}
     if(preset==='led')reframe();
-    renderer.shadowMap.needsUpdate=dirty=true;
+    stage.touch(true);dirty=true;
   }
   await Promise.all(barConfigs.map(cfg => setBarDesign(cfg))).catch(() => {});
   const serial = [0,0];
@@ -1599,15 +1326,6 @@ export async function createScene3D(element,options={}) {
   // Suggested mounting frame (posts, rails, Z slide, camera arms and plates,
   // LED hangers). Keep the same user setting across all three views.
   let gantryBase=scene.getObjectByName('Gantry_Base'), zSlide=scene.getObjectByName('Z_Slide');
-  function syncFloorShadow() {
-    floor.userData.updateState?.({
-      frameOn,
-      phase2: blend > 0.01 || sim.metrics.phase === 2,
-      waterOn: Boolean(cooler?.root.visible),
-      twoBoxes: isHead(barConfigs[0]),
-      highRes,
-    });
-  }
   // The frame builds itself up from the floor and dissolves again. The near head does the same for the line close-up.
   frameWipe=createWipe({low:(d.conveyor.floor_z_mm-6)*mm,high:()=>(h+232)*mm,seconds:.9,onEnd:()=>applyFrame()});
   headWipe=createWipe({low:(d.conveyor.floor_z_mm-6)*mm,high:()=>.194,seconds:.62,tint:0x9a7bff,edge:.005,onEnd:()=>applyLightingMode()});
@@ -1622,7 +1340,7 @@ export async function createScene3D(element,options={}) {
     headWipe.dress(barPairs[0]);
     for(const row of ['A','B']) headWipe.dress(scene.getObjectByName('LED_Power_UV_'+row));
   }
-  dressFrame();dressHead();
+  dressFrame();dressHead();phaseWipe.dress(scene.getObjectByName('Phase2_Group'));
   function applyFrame(){
     const show=frameWipe.shown;
     if(gantryBase) for(const c of gantryBase.children) if(c.isMesh) c.visible=show;
@@ -1633,8 +1351,8 @@ export async function createScene3D(element,options={}) {
       const mount=barPairs[i]?.getObjectByName('FixedRailMount');
       if(mount)mount.visible=show;
     }
-    syncFloorShadow();
-    renderer.shadowMap.needsUpdate=true;
+    
+    stage.touch(true);
     dirty=true;
   }
 
@@ -1664,7 +1382,7 @@ export async function createScene3D(element,options={}) {
     }
     ledOverlay.root.visible=lab;
     hud.setMode(lightingMode);
-    renderer.shadowMap.needsUpdate=dirty=true;
+    stage.touch(true);dirty=true;
   }
   function setLightingMode(mode) {
     lightingMode=['raytraced','thermal'].includes(mode)?mode:'simple';
@@ -1754,7 +1472,7 @@ export async function createScene3D(element,options={}) {
   // Remote liquid cooler on the bench behind the gantry, shared by both heads.
   function updateCooler(){
     const on=hsSpec?.cooling==='water' && customHS.every(a=>a?.hasWater);
-    if(!on){ if(cooler) cooler.root.visible=false; syncFloorShadow(); return; }
+    if(!on){ if(cooler) cooler.root.visible=false;  return; }
     if(!cooler){
       cooler=createRemoteCooler({floorZ:d.conveyor.floor_z_mm,back:d.gantry.backset_mm,outset:d.gantry.post_outset_mm,spacing});
       cooler.root.traverse(o=>{if(o.isMesh){o.castShadow=false;o.receiveShadow=true;}});
@@ -1763,8 +1481,8 @@ export async function createScene3D(element,options={}) {
     scene.updateMatrixWorld(true);
     cooler.setHoses(customHS.map((a,i)=>a.fittings.map(f=>({...f,pos:f.pos.clone().applyMatrix4(installed[i].matrixWorld)}))));
     cooler.root.visible=true;
-    syncFloorShadow();
-    renderer.shadowMap.needsUpdate=true;
+    
+    stage.touch(true);
   }
   /**
    * Fit a holder design (holder.js) to both LED heads:
@@ -1911,8 +1629,7 @@ export async function createScene3D(element,options={}) {
         new T.MeshStandardMaterial({color:0x303442,roughness:.55}));
       const die=new T.MeshStandardMaterial({name:'UV emitter',color:0x9582e0,roughness:.26,emissive:0x8054ff});
       part('LED_Die_Core_UV',box(1.25,1.25,.04,base+.022),die);
-      const lens=new T.MeshPhysicalMaterial({color:0xd9d3ff,roughness:.12,transparent:true,opacity:.46,
-        clearcoat:1,depthWrite:false,envMapIntensity:1.75,side:T.DoubleSide});
+      const lens=new T.MeshStandardMaterial({color:0xd9d3ff,roughness:.12,transparent:true,opacity:.46,depthWrite:false,side:T.DoubleSide});
       const cap=dome ? new T.SphereGeometry(1.45,highRes?36:24,highRes?18:12,0,2*Math.PI,0,Math.PI/2)
         .rotateX(Math.PI/2).translate(0,0,base) : box(2.64,2.64,.30,.95);
       part(dome?'UV_Silicone_Dome':'UV_Flat_Window',cap,lens);
@@ -1933,8 +1650,7 @@ export async function createScene3D(element,options={}) {
     if(!on || !tm){dirty=true;return;}
     filterGroup=new T.Group();
     filterGroup.name='Excitation_Filter_UV';
-    const mat=new T.MeshPhysicalMaterial({color:0x604aff,emissive:0x281473,metalness:.18,roughness:.16,transparent:true,opacity:emitter?.vf ? .44 : .78,
-      iridescence:.65,iridescenceIOR:1.85,iridescenceThicknessRange:[180,420],depthWrite:false,side:T.DoubleSide,name:'UV excitation plate'});
+    const mat=new T.MeshStandardMaterial({color:0x604aff,emissive:0x281473,metalness:.18,roughness:.16,transparent:true,opacity:emitter?.vf ? .44 : .78,depthWrite:false,side:T.DoubleSide,name:'UV excitation plate'});
     const [ax,az]=tm.a,F=[tm.F1[0],tm.F1[1]-liftMm];
     const isReflector = family === 'side_ellipse' || family === 'side_facet' ||
       /^(side_ellipse|cat_facet)/.test(presetId || '');
@@ -1963,31 +1679,48 @@ export async function createScene3D(element,options={}) {
     dirty=true;
   }
 
+  /* ---------------- High Rendering: a second, richer picture (high.js) with finer models */
+  let highWanted=false,highTicket=0,highView=null;
+  /** Everything bright close to the parts: they light their surroundings and are mirrored in metal. */
+  function brightThings(){
+    const out=[],s=state,lamp=(y,colour,k)=>out.push({at:vec(0,y*mm,.0012),u:vec(wide/2*mm,0,0),w:vec(0,.002,0),colour:new T.Color(colour).multiplyScalar(k)});
+    if(paths[0].root.visible)lamp(0,'#5f78ff',s?.phase===2&&!s.exposure_open?.4:5.5);      // flour shines blue under UV
+    if(paths[1].root.visible)lamp(spacing,'#ff3a1c',2.4);
+    const m=scene.getObjectByName('PC_Live_Screen');
+    if(m){const w=dims.pc_indus.monitor_width_mm*mm*.46,h2=dims.pc_indus.monitor_height_mm*mm*.44,n=vec(1,0,0).transformDirection(m.parent.matrixWorld).setZ(0).normalize(),across=vec(0,0,1).cross(n);out.push({at:new T.Vector3().setFromMatrixPosition(m.matrixWorld).addScaledVector(n,.002),u:across.multiplyScalar(w),w:vec(0,0,h2),colour:new T.Color(.20,.25,.52)});}
+    return out;
+  }
+  /** Programs for everything that can be seen. Hidden parts wait: their programs are built when they are first shown. */
+  function buildPrograms(){
+    const unseen=[];
+    scene.traverse(o=>{if(!o.isMesh)return;let q=o;while(q&&q.visible)q=q.parent;if(q||o.userData.welded)unseen.push(o);});
+    for(const o of unseen)o.isMesh=false;
+    const built=renderer.compileAsync(scene,camera).catch(()=>{});
+    for(const o of unseen)o.isMesh=true;
+    return built;
+  }
+  /** on: loads it, builds its programs while the standard picture goes on, then changes over. off: gives everything back. */
+  async function setHighRendering(on){
+    highWanted=Boolean(on);const ticket=++highTicket;
+    if(!highWanted){if(highView){stage.setHigh(null);highView.dispose();highView=null;}await setHighRes(false);dirty=true;return false;}
+    if(suspended||highView)return Boolean(highView);        // another tab is open: when this one is seen again
+    const {createHigh}=await import('./high.js');
+    if(ticket!==highTicket||disposed)return false;
+    const h=createHigh({renderer,createPass,up:'z',flour:{light:flourLight,z:()=>0,rect:()=>[-wide/2*mm,-inlet*mm,wide/2*mm,end*mm]},bench:{light:benchLight,z:()=>(floorZ-.1)*mm},areas:brightThings});
+    const back=renderer.getRenderTarget();extra.on=true;renderer.setRenderTarget(h.sheet);const built=buildPrograms();renderer.setRenderTarget(back);extra.on=false;
+    await built;
+    if(ticket!==highTicket||disposed){h.dispose();return false;}
+    extra.on=true;highView=h;stage.setHigh(h);dirty=true;
+    await setHighRes(true);
+    return ticket===highTicket;
+  }
+
   let highResSerial = 0;
   async function setHighRes(enabled) {
     const on = Boolean(enabled);
     if (on === highRes) return true;
     const ticket = ++highResSerial;
     highRes = on;
-
-    // 1. Rebuild Studio GI PMREM environment (512px HD vs 256px Standard) & studio lighting
-    const oldEnv = env;
-    env = createStudioEnvironment(renderer, on);
-    scene.environment = env.texture;
-    scene.environmentIntensity = on ? 1.16 : 0.96;
-    oldEnv.dispose();
-    key.intensity = on ? 2.60 : 2.45;
-    rim.intensity = on ? 2.38 : 2.10;
-    fill.intensity = on ? 0.88 : 0.68;
-    hemi.intensity = on ? 0.48 : 0.40;
-
-    // 2. Upgrade/restore Shadow Map resolution (4096x4096 PCFSoft in High Res vs 2048x2048)
-    const sSize = on ? 4096 : 2048;
-    key.shadow.mapSize.set(sSize, sSize);
-    key.shadow.bias = on ? -0.00014 : -0.00018;
-    key.shadow.normalBias = on ? 0.00040 : 0.00046;
-    key.shadow.radius = on ? 2.4 : 2.8;
-    if (key.shadow.map) { key.shadow.map.dispose(); key.shadow.map = null; }
 
     // 3. Upgrade procedural flour mesh subdivision (96x840 vs 48x560) & floor shadows
     belt.setHighRes(on);
@@ -2031,7 +1764,7 @@ export async function createScene3D(element,options={}) {
       activeAssets = nextAssets;
       scene.add(...activeAssets);
       collectRigRefs();
-      rig = indexRig(scene, d);
+      rig = indexRig(scene, d);heldFrame = weldRig();
       gantryBase = scene.getObjectByName('Gantry_Base');
       zSlide = scene.getObjectByName('Z_Slide');
       original = rig.mounts.map((o, i) => o.getObjectByName('LED_Bar_' + LIGHTS[i]));
@@ -2068,18 +1801,18 @@ export async function createScene3D(element,options={}) {
     }
 
     // 5. Apply max anisotropic filtering (up to 16x) across every texture in the scene
-    applyTextureAnisotropy(scene, on ? maxAniso : Math.min(8, maxAniso));
     if (beltTexture) { beltTexture.anisotropy = on ? maxAniso : Math.min(8, maxAniso); beltTexture.needsUpdate = true; }
 
     // 6. Enable HDR EffectComposer (GTAO ambient occlusion + SMAA anti-aliasing + supersampled DPR)
-    if (on) ensureComposer();
     applyLightingMode();
     ghostOptics(lightingMode === 'raytraced');
-    syncFloorShadow();
+    
+    // the finer models are not kept: they come back from the browser's store when they are asked for again
+    if (!on && tierCache.hd) { for (const a of tierCache.hd) release(a); tierCache.hd = null; }
     resize();
-    renderer.shadowMap.needsUpdate = true;
+    stage.touch(true);
     dirty = true;
-    render(0);
+    if (!suspended) render(0);
     return true;
   }
   /** Place across the free part of the stage, -1 to 1. */
@@ -2155,7 +1888,6 @@ export async function createScene3D(element,options={}) {
     if(disposed) return;
     disposed=true; stop(); observer.disconnect();
     controls.removeEventListener('change',invalidate);
-    controls.removeEventListener('change',moves);
     controls.removeEventListener('start',drag);
     wheel.dispose();
     canvas.removeEventListener('dblclick',resetView);
@@ -2169,8 +1901,7 @@ export async function createScene3D(element,options={}) {
     for (const tier of Object.values(tierCache)) {
       if (tier && tier !== activeAssets) for (const a of tier) release(a);
     }
-    if (composer) { gtaoPass?.dispose?.(); composer.dispose(); }
-    release(scene);key.shadow.dispose();env.dispose();renderer.dispose();
+    highTicket++;release(scene);stage.dispose();highView?.dispose();studio.dispose();renderer.dispose();
     overlay.remove();
     if(!supplied) canvas.remove();
     else ['style','width','height'].forEach((key,i)=>{
@@ -2184,7 +1915,7 @@ export async function createScene3D(element,options={}) {
     canvas,scene,camera,renderer,controls,simulation:sim,fallbackModules,
     setParams,setState:setParams,setPreset,setCameraPreset:setPreset,fitRulerToDy,
     setBarDesign,resetView,setAnimated,swapLEDBar,setUvPackage,setLedOpticsOverlay,setHeatsinksVisible,setLedOpticalGeometry,
-    setLightingMode,setSimpleHud,setTurntable,isTurning:()=>turning,setHighRes,isHighRes:()=>highRes,start,stop,resize,dispose,
+    setLightingMode,setSimpleHud,setTurntable,isTurning:()=>turning,setHighRendering,isHigh:()=>Boolean(highView),setHighRes,isHighRes:()=>highRes,start,stop,resize,dispose,
     setDimensions(list){hud.setDims(list);dirty=true;},
     setCornerReadout(box){hud.setCorner(box);dirty=true;},
     /** Fly to a box (mm, world), seen from dir (default 3/4 view). */
@@ -2239,17 +1970,16 @@ export async function createScene3D(element,options={}) {
       // Objects left out of the shots (for example the PC beside a station).
       const hidden=hide.map(n=>scene.getObjectByName(n)).filter(o=>o?.visible);
       for(const o of hidden) o.visible=false;
-      renderer.shadowMap.needsUpdate=true;
+      stage.touch(true);
       // A fixed 16:9 drawing buffer for the shots (the CSS size never changes,
       // and everything is restored in the same task, before the next paint).
-      resting=false;
-      const saved={position:camera.position.clone(),target:controls.target.clone(),fov:camera.fov,
-        ratio:dpr,size:renderer.getSize(new T.Vector2())};
+      const saved={position:camera.position.clone(),target:controls.target.clone(),fov:camera.fov,size:renderer.getSize(new T.Vector2())};
       const height=Math.round(width*9/16), out=[];
-      renderer.setScissorTest(false);
+      shooting=true;clip();
       camera.clearViewOffset();
-      renderer.setPixelRatio(1);
       renderer.setSize(width,height,false);
+      stage.resize(width,height,0,1);
+      backdrop.uniforms.at.value.x=0;backdrop.uniforms.aspect.value=width/height;
       camera.aspect=width/height;camera.updateProjectionMatrix();
       // Points on every visible mesh: a tight frame from any direction.
       const meshCorners=objs=>{
@@ -2259,7 +1989,7 @@ export async function createScene3D(element,options={}) {
           if(typeof obj==='string') obj=scene.getObjectByName(obj);
           obj?.updateMatrixWorld(true);
           obj?.traverse(o=>{
-            if(!o.isMesh || !shown(o) || /Airflow|Coolant_Flow|Fan_Blur/.test(o.name)) return;
+            if(!o.isMesh || !shown(o) || o.userData.isWeld || o.userData.isHole || /Airflow|Coolant_Flow|Fan_Blur/.test(o.name)) return;
             const pos=o.geometry.attributes.position;
             if(o.isInstancedMesh || !pos){
               // Instances: the corners of the instanced bounds.
@@ -2290,16 +2020,17 @@ export async function createScene3D(element,options={}) {
         camera.near=clamp(camera.position.distanceTo(controls.target)*.035,.00025,.1);camera.updateProjectionMatrix();
         camera.updateMatrixWorld();
         if(ledOverlay.root.visible)ledOverlay.prepareDensity(renderer,camera,installed[labBand==='nir'?1:0]);
-        renderer.render(scene,camera);
-        out.push({name,url:canvas.toDataURL('image/jpeg',.88)});
+        stage.perfect();
+        out.push({name,url:canvas.toDataURL('image/jpeg',.9)});
       }
-      renderer.setPixelRatio(saved.ratio);
+      shooting=false;
       renderer.setSize(saved.size.x,saved.size.y,false);
+      stage.resize(saved.size.x,saved.size.y,inset);
       camera.position.copy(saved.position);controls.target.copy(saved.target);camera.lookAt(saved.target);camera.fov=saved.fov;
       for(const o of hidden) o.visible=true;
       if(wasCut){cutaway=true;applyLightingMode(true);}
       applyInset();
-      renderer.shadowMap.needsUpdate=true;
+      stage.touch(true);
       dirty=true;render(0);
       return out;
     },
@@ -2330,17 +2061,21 @@ export async function createScene3D(element,options={}) {
     getLedHardware(channel='UV'){const i=LIGHTS.indexOf(channel);return {mount:rig.mounts[i],bar:barPairs[i]||installed[i],heatsink:customHS[i]};},
     setHeatsinkDesign,
     invalidate(){dirty=true;},
-    stats(){return {...renderer.info.render,sceneFrames,pixelRatio:renderer.getPixelRatio()};},
+    stats(){return {...renderer.info.render,sceneFrames,pixelRatio:renderer.getPixelRatio(),stage:stage.info()};},
+    stage,
     isBeltCutaway(){return cutaway;},
     getCameraState:cameraState,getRenderState,getState:()=>state,
     renderFrame(seconds=0){render(seconds);return state;},
   };
   current=api;
   // The graphics card builds its programs in the background. Doing it with the first picture would freeze the page.
-  await renderer.compileAsync(scene,camera).catch(()=>{});
+  await Promise.all([buildPrograms(),stage.warm()]);
   ready=true;
+  // the cut versions of the parts are compiled while nobody waits for them
+  setTimeout(()=>{if(disposed)return;const box=new T.BoxGeometry(1e-6,1e-6,1e-6),room=new T.Scene();for(const m of new Set([frameWipe,headWipe,phaseWipe].flatMap(w=>w.samples())))room.add(new T.Mesh(m.vertexColors?weldSample():box,m));renderer.compileAsync(room,camera).catch(()=>{});},2600);
+  pose(0);                                                  // what is not part of this version is hidden before the first shadows are drawn
+  stage.prime();
   setPreset(options.preset||'isometric',true);
-  calibrate();
   arrive();
   if(options.autoStart!==false) start();
   return api;

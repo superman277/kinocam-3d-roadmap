@@ -1,15 +1,23 @@
 // 0.5 mm voxel heat model of one bar (half, x >= 0) off the main thread: build, steady state, then 60 min warm-up.
-import {buildModel, steady, transient} from './thermal_core.js';
-import {thermalGeometry} from './lens_config.js';
-import {makeLoads} from './loads.js';
+import {buildModel, steady, transient} from './thermal_core.js?v=uvh4';
+import {thermalGeometry} from './lens_config.js?v=uvh4';
+import {makeLoads} from './loads.js?v=uvh4';
 
-import {quickHeat} from './quick_heat.js';
+import {quickHeat} from './quick_heat.js?v=uvh4';
+
+let kept = null;
+/** The model of a bar is kept: another room temperature or more air only changes how the heat leaves it. */
+function modelOf(design, h) {
+  const {fan, ...shape} = thermalGeometry(design, h), key = JSON.stringify([shape, Boolean(fan)]);
+  if (kept?.key === key) kept.model.g.fan = fan; else kept = {key, model: buildModel({...shape, fan})};
+  return kept.model;
+}
 
 self.onmessage = (e) => {
   const {id, design, trace, h, tEnd = 3600} = e.data;
   try {
     const t0 = performance.now();
-    const model = buildModel(thermalGeometry(design, h));
+    const model = modelOf(design, h);
     const loads = makeLoads(design, trace, model);
     const nodeInfo = {nx: model.nx, nu: model.nu, nw: model.nw, h: model.h, uMin: model.uMin, wMin: model.wMin,
       nNodes: model.nNodes, plateStart: model.plateStart, ledX: model.ledX, xEnd: model.g.xEnd};

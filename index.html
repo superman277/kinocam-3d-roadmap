@@ -6,10 +6,10 @@
   <link rel="icon" href="assets/kinocam_visualizer.ico">
   <title>KinoCam — Hyperspectral 3D Instrument Console</title>
   <meta name="description" content="KinoCam dual-station VIS + NIR inline inspection 3D studio and optical lighting lab.">
-  <link rel="stylesheet" href="css/style.css?v=uvh3">
+  <link rel="stylesheet" href="css/style.css?v=uvh4">
   <style>
     #head-panel{display:block;width:100%;height:100%;border:0;min-height:0;flex:1;background:#101116}
-    #head-panel[hidden],.view-head #panel-optics,.view-head #panel-thermal,.view-head #menu-view,.view-head #btn-pause,.view-head .hires-toggle{display:none!important}
+    #head-panel[hidden],.view-head #panel-optics,.view-head #panel-thermal,.view-head #menu-view,.view-head #btn-pause{display:none!important}
     #access-pin {background:#17191f;color:#eee;border:1px solid #444;border-radius:8px;max-width:330px;margin:auto;padding:16px}
     #access-pin::backdrop{background:#070709b0} #access-pin .fold__body{padding:10px}
     #access-code{font-size:19px;text-align:center;letter-spacing:.35em}
@@ -20,62 +20,70 @@
   "imports": {
     "three": "./vendor/cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
     "three/addons/": "./vendor/cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
-    "./js/band_solver.js": "./js/band_solver.js?v=uvh3",
-    "./js/dims.js": "./js/dims.js?v=uvh3",
-    "./js/drawer_follow.js": "./js/drawer_follow.js?v=uvh3",
-    "./js/effi_section.js": "./js/effi_section.js?v=uvh3",
-    "./js/filters.js": "./js/filters.js?v=uvh3",
-    "./js/flight.js": "./js/flight.js?v=uvh3",
-    "./js/floating_windows.js": "./js/floating_windows.js?v=uvh3",
-    "./js/head_panel.js": "./js/head_panel.js?v=uvh3",
-    "./js/heatsink3d.js": "./js/heatsink3d.js?v=uvh3",
-    "./js/holder.js": "./js/holder.js?v=uvh3",
-    "./js/ink.js": "./js/ink.js?v=uvh3",
-    "./js/led_optics_ui.js": "./js/led_optics_ui.js?v=uvh3",
-    "./js/led_sources.js": "./js/led_sources.js?v=uvh3",
-    "./js/machine_report.js": "./js/machine_report.js?v=uvh3",
-    "./js/morph.js": "./js/morph.js?v=uvh3",
-    "./js/num_field.js": "./js/num_field.js?v=uvh3",
-    "./js/pc_panel.js": "./js/pc_panel.js?v=uvh3",
-    "./js/pc_screen.js": "./js/pc_screen.js?v=uvh3",
-    "./js/physics_engine.js": "./js/physics_engine.js?v=uvh3",
-    "./js/report.js": "./js/report.js?v=uvh3",
-    "./js/rod_heat.js": "./js/rod_heat.js?v=uvh3",
-    "./js/rod_lab.js": "./js/rod_lab.js?v=uvh3",
-    "./js/rod_markup.js": "./js/rod_markup.js?v=uvh3",
-    "./js/rod_mesh.js": "./js/rod_mesh.js?v=uvh3",
-    "./js/rod_trace.js": "./js/rod_trace.js?v=uvh3",
-    "./js/rod_view.js": "./js/rod_view.js?v=uvh3",
-    "./js/scan_figure.js": "./js/scan_figure.js?v=uvh3",
-    "./js/scan_preview.js": "./js/scan_preview.js?v=uvh3",
-    "./js/scene3d.js": "./js/scene3d.js?v=uvh3",
-    "./js/shaders.js": "./js/shaders.js?v=uvh3",
-    "./js/targets.js": "./js/targets.js?v=uvh3",
-    "./js/thermal.js": "./js/thermal.js?v=uvh3",
-    "./js/thermal_ui.js": "./js/thermal_ui.js?v=uvh3",
-    "./js/thermal_view.js": "./js/thermal_view.js?v=uvh3",
-    "./js/wipe.js": "./js/wipe.js?v=uvh3",
-    "./bar/js/bar.js": "./bar/js/bar.js?v=uvh3",
-    "./bar/js/colormaps.js": "./bar/js/colormaps.js?v=uvh3",
-    "./bar/js/density.js": "./bar/js/density.js?v=uvh3",
-    "./bar/js/flour_spectrum.js": "./bar/js/flour_spectrum.js?v=uvh3",
-    "./bar/js/flow.js": "./bar/js/flow.js?v=uvh3",
-    "./bar/js/fluorescence.js": "./bar/js/fluorescence.js?v=uvh3",
-    "./bar/js/head_dims.js": "./bar/js/head_dims.js?v=uvh3",
-    "./bar/js/lens_config.js": "./bar/js/lens_config.js?v=uvh3",
-    "./bar/js/loads.js": "./bar/js/loads.js?v=uvh3",
-    "./bar/js/optics_core.js": "./bar/js/optics_core.js?v=uvh3",
-    "./bar/js/presets.js": "./bar/js/presets.js?v=uvh3",
-    "./bar/js/quick_heat.js": "./bar/js/quick_heat.js?v=uvh3",
-    "./bar/js/scene.js": "./bar/js/scene.js?v=uvh3",
-    "./bar/js/split.js": "./bar/js/split.js?v=uvh3",
-    "./bar/js/stack.js": "./bar/js/stack.js?v=uvh3",
-    "./bar/js/thermal_core.js": "./bar/js/thermal_core.js?v=uvh3",
-    "./bar/js/uvhead.js": "./bar/js/uvhead.js?v=uvh3",
-    "./bar/js/uvhead_heat.js": "./bar/js/uvhead_heat.js?v=uvh3",
-    "./bar/js/uvhead_optics.js": "./bar/js/uvhead_optics.js?v=uvh3",
-    "./bar/js/uvhead_scene.js": "./bar/js/uvhead_scene.js?v=uvh3",
-    "./bar/js/voxel_surface.js": "./bar/js/voxel_surface.js?v=uvh3"
+    "./js/bench.js": "./js/bench.js?v=uvh4",
+    "./js/corners.js": "./js/corners.js?v=uvh4",
+    "./js/finishes.js": "./js/finishes.js?v=uvh4",
+    "./js/look.js": "./js/look.js?v=uvh4",
+    "./js/stage.js": "./js/stage.js?v=uvh4",
+    "./js/weld.js": "./js/weld.js?v=uvh4",
+    "./js/band_solver.js": "./js/band_solver.js?v=uvh4",
+    "./js/dims.js": "./js/dims.js?v=uvh4",
+    "./js/drawer_follow.js": "./js/drawer_follow.js?v=uvh4",
+    "./js/effi_section.js": "./js/effi_section.js?v=uvh4",
+    "./js/filters.js": "./js/filters.js?v=uvh4",
+    "./js/flight.js": "./js/flight.js?v=uvh4",
+    "./js/floating_windows.js": "./js/floating_windows.js?v=uvh4",
+    "./js/head_panel.js": "./js/head_panel.js?v=uvh4",
+    "./js/heatsink3d.js": "./js/heatsink3d.js?v=uvh4",
+    "./js/high.js": "./js/high.js?v=uvh4",
+    "./js/holder.js": "./js/holder.js?v=uvh4",
+    "./js/ink.js": "./js/ink.js?v=uvh4",
+    "./js/led_optics_ui.js": "./js/led_optics_ui.js?v=uvh4",
+    "./js/led_sources.js": "./js/led_sources.js?v=uvh4",
+    "./js/machine_report.js": "./js/machine_report.js?v=uvh4",
+    "./js/morph.js": "./js/morph.js?v=uvh4",
+    "./js/num_field.js": "./js/num_field.js?v=uvh4",
+    "./js/pc_panel.js": "./js/pc_panel.js?v=uvh4",
+    "./js/pc_screen.js": "./js/pc_screen.js?v=uvh4",
+    "./js/physics_engine.js": "./js/physics_engine.js?v=uvh4",
+    "./js/report.js": "./js/report.js?v=uvh4",
+    "./js/rod_heat.js": "./js/rod_heat.js?v=uvh4",
+    "./js/rod_lab.js": "./js/rod_lab.js?v=uvh4",
+    "./js/rod_markup.js": "./js/rod_markup.js?v=uvh4",
+    "./js/rod_mesh.js": "./js/rod_mesh.js?v=uvh4",
+    "./js/rod_trace.js": "./js/rod_trace.js?v=uvh4",
+    "./js/rod_view.js": "./js/rod_view.js?v=uvh4",
+    "./js/scan_figure.js": "./js/scan_figure.js?v=uvh4",
+    "./js/scan_preview.js": "./js/scan_preview.js?v=uvh4",
+    "./js/scene3d.js": "./js/scene3d.js?v=uvh4",
+    "./js/shaders.js": "./js/shaders.js?v=uvh4",
+    "./js/targets.js": "./js/targets.js?v=uvh4",
+    "./js/thermal.js": "./js/thermal.js?v=uvh4",
+    "./js/thermal_ui.js": "./js/thermal_ui.js?v=uvh4",
+    "./js/thermal_view.js": "./js/thermal_view.js?v=uvh4",
+    "./js/wipe.js": "./js/wipe.js?v=uvh4",
+    "./bar/js/bar.js": "./bar/js/bar.js?v=uvh4",
+    "./bar/js/blower.js": "./bar/js/blower.js?v=uvh4",
+    "./bar/js/colormaps.js": "./bar/js/colormaps.js?v=uvh4",
+    "./bar/js/density.js": "./bar/js/density.js?v=uvh4",
+    "./bar/js/flour_spectrum.js": "./bar/js/flour_spectrum.js?v=uvh4",
+    "./bar/js/flow.js": "./bar/js/flow.js?v=uvh4",
+    "./bar/js/fluorescence.js": "./bar/js/fluorescence.js?v=uvh4",
+    "./bar/js/head_dims.js": "./bar/js/head_dims.js?v=uvh4",
+    "./bar/js/lens_config.js": "./bar/js/lens_config.js?v=uvh4",
+    "./bar/js/loads.js": "./bar/js/loads.js?v=uvh4",
+    "./bar/js/optics_core.js": "./bar/js/optics_core.js?v=uvh4",
+    "./bar/js/presets.js": "./bar/js/presets.js?v=uvh4",
+    "./bar/js/quick_heat.js": "./bar/js/quick_heat.js?v=uvh4",
+    "./bar/js/scene.js": "./bar/js/scene.js?v=uvh4",
+    "./bar/js/split.js": "./bar/js/split.js?v=uvh4",
+    "./bar/js/stack.js": "./bar/js/stack.js?v=uvh4",
+    "./bar/js/thermal_core.js": "./bar/js/thermal_core.js?v=uvh4",
+    "./bar/js/uvhead.js": "./bar/js/uvhead.js?v=uvh4",
+    "./bar/js/uvhead_heat.js": "./bar/js/uvhead_heat.js?v=uvh4",
+    "./bar/js/uvhead_optics.js": "./bar/js/uvhead_optics.js?v=uvh4",
+    "./bar/js/uvhead_scene.js": "./bar/js/uvhead_scene.js?v=uvh4",
+    "./bar/js/voxel_surface.js": "./bar/js/voxel_surface.js?v=uvh4"
   }
 }
 </script>
@@ -118,11 +126,11 @@
       <div class="topbar__center">
         <div class="phase-seg" role="group" aria-label="Delivery Phase">
           <button id="btn-phase-1" class="phase-seg__btn is-active" type="button" data-phase-select="1" aria-pressed="true"
-                  title="Phase 1 (Mid-Feb): VIS 365 nm CW + NIR 980 nm">
+                  title="Phase 1 (mid-February): UV light at 365 nm and near infrared at 980 nm">
             Phase 1
           </button>
           <button id="btn-phase-2" class="phase-seg__btn" type="button" data-phase-select="2" aria-pressed="false"
-                  title="Phase 2 (TBD): T-Link pulsed 4-UV (365–395 nm) + NIR">
+                  title="Phase 2 (date open): four pulsed UV colours (365–395 nm) and near infrared">
             Phase 2
           </button>
         </div>
@@ -147,16 +155,16 @@
           </summary>
           <div class="tb-menu__pop" role="menu">
             <div class="tb-menu__group">Camera</div>
-            <button type="button" class="tb-menu__item is-active" data-cam-preset="isometric" data-cam-key="0">Isometric Overview<kbd>0</kbd></button>
-            <button type="button" class="tb-menu__item" data-cam-preset="front" data-cam-key="1">Front Optics<kbd>1</kbd></button>
-            <button type="button" class="tb-menu__item" data-cam-preset="camera" data-cam-key="2">KinoCam Detail<kbd>2</kbd></button>
-            <button type="button" class="tb-menu__item" data-cam-preset="power" data-cam-key="3">Drivers &amp; Sync<kbd>3</kbd></button>
+            <button type="button" class="tb-menu__item is-active" data-cam-preset="isometric" data-cam-key="0">Whole machine<kbd>0</kbd></button>
+            <button type="button" class="tb-menu__item" data-cam-preset="front" data-cam-key="1">From the front<kbd>1</kbd></button>
+            <button type="button" class="tb-menu__item" data-cam-preset="camera" data-cam-key="2">KinoCam close-up<kbd>2</kbd></button>
+            <button type="button" class="tb-menu__item" data-cam-preset="power" data-cam-key="3">LED drivers<kbd>3</kbd></button>
             <button type="button" class="tb-menu__item adv-only" data-cam-preset="belt" data-cam-key="4">Belt Δy Cutaway<kbd>4</kbd></button>
-            <button type="button" class="tb-menu__item" data-cam-preset="led" data-cam-key="5">Illuminator Close-Up<kbd>5</kbd></button>
-            <button type="button" class="tb-menu__item" data-cam-preset="top" data-cam-key="6">Top Plan<kbd>6</kbd></button>
-            <button type="button" class="tb-menu__item" data-cam-preset="screen" data-cam-key="7">PC Screen (live image)<kbd>7</kbd></button>
-            <button id="btn-turntable" type="button" class="tb-menu__item" aria-pressed="false" data-cam-key="8">Slow Turn<kbd>8</kbd></button>
-            <button id="btn-reset-3d" type="button" class="tb-menu__item">Reset Camera</button>
+            <button type="button" class="tb-menu__item" data-cam-preset="led" data-cam-key="5">Light close-up<kbd>5</kbd></button>
+            <button type="button" class="tb-menu__item" data-cam-preset="top" data-cam-key="6">From above<kbd>6</kbd></button>
+            <button type="button" class="tb-menu__item" data-cam-preset="screen" data-cam-key="7">Computer screen<kbd>7</kbd></button>
+            <button id="btn-turntable" type="button" class="tb-menu__item" aria-pressed="false" data-cam-key="8">Slow turn<kbd>8</kbd></button>
+            <button id="btn-reset-3d" type="button" class="tb-menu__item">Reset view</button>
             <div class="tb-menu__divider"></div>
             <div class="tb-menu__group">Links</div>
             <a id="header-sheet-link" class="tb-menu__item"
@@ -213,6 +221,13 @@
 
         <span class="topbar__sep" aria-hidden="true"></span>
 
+        <!-- High Rendering: a richer picture for computers with a graphics card. Its files are loaded when it is switched on, not before -->
+        <label class="adv-toggle hires-toggle" title="Richer light, reflections and glass. Made for computers with a graphics card">
+          <input id="chk-high" type="checkbox" autocomplete="off">
+          <span class="adv-toggle__track" aria-hidden="true"></span>
+          <span class="adv-toggle__label"><span class="tb-long">High Rendering</span><span class="tb-short">High</span></span>
+        </label>
+
         <!-- Global Advanced Mode Toggle (OFF by default — client view vs. engineering view) -->
         <label class="adv-toggle" title="Show optical and thermal engineering controls">
           <input id="chk-advanced-mode" type="checkbox" autocomplete="off">
@@ -222,10 +237,10 @@
 
 
         <!-- Minimal status indicator dot (Cycles bridge health in tooltip) -->
-        <span id="backend-status-badge" class="status-led" title="Checking local Cycles bridge…">
+        <span class="adv-only"><span id="backend-status-badge" class="status-led" title="Checking local Cycles bridge…">
           <span class="status-led__dot" aria-hidden="true"></span>
           <span id="backend-status-text" class="sr-only">Raster 60 fps</span>
-        </span>
+        </span></span>
       </div>
     </header>
 
@@ -238,7 +253,7 @@
         <!-- 52 px Monochrome Left Icon Rail -->
         <aside class="leica-rail" aria-label="Tool rail">
           <div class="leica-rail__top">
-            <button class="rail-btn is-active" type="button" data-drawer="rig" title="Rig & Phase Setup" aria-pressed="true">
+            <button class="rail-btn is-active" type="button" data-drawer="rig" title="Belt width, camera height, delivery phase" aria-pressed="true">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
                 <rect x="3" y="3" width="14" height="5" rx="1"/>
                 <line x1="6" y1="8" x2="6" y2="17"/>
@@ -248,7 +263,7 @@
               <span>Rig</span>
             </button>
 
-            <button class="rail-btn" type="button" data-drawer="motion" title="Conveyor Speed &amp; Exposure" aria-pressed="false">
+            <button class="rail-btn" type="button" data-drawer="motion" title="Belt speed and exposure time" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
                 <circle cx="5.5" cy="13.5" r="2.5"/>
                 <circle cx="14.5" cy="13.5" r="2.5"/>
@@ -259,7 +274,7 @@
               <span>Motion</span>
             </button>
 
-            <button class="rail-btn" type="button" data-drawer="metrics" title="Scan Summary &amp; Optical Data" aria-pressed="false">
+            <button class="rail-btn" type="button" data-drawer="metrics" title="What the camera covers" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
                 <path d="M4 16V9M8.5 16V5M13 16V11M17.5 16V7"/>
                 <line x1="2.5" y1="16" x2="18.5" y2="16"/>
@@ -267,7 +282,7 @@
               <span>Data</span>
             </button>
 
-            <button class="rail-btn" type="button" data-drawer="target" title="Test target on the belt and true image resolution" aria-pressed="false">
+            <button class="rail-btn" type="button" data-drawer="target" title="Put a test picture on the belt" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
                 <rect x="3" y="3" width="14" height="14" rx="1"/>
                 <path d="M3 10h14M10 3v14"/>
@@ -295,14 +310,14 @@
           </div>
 
           <div class="leica-rail__bottom">
-            <button id="btn-rail-lab" class="rail-btn rail-btn--accent" type="button" title="Open Window 2: Lighting Lab">
+            <button id="btn-rail-lab" class="rail-btn rail-btn--accent" type="button" title="Open the Lighting Lab">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
                 <path d="M4 15L10 5l6 10H4z"/>
                 <line x1="10" y1="5" x2="10" y2="15"/>
               </svg>
               <span>Lab</span>
             </button>
-            <button id="btn-rail-collapse" class="rail-btn" type="button" title="Toggle control drawer">
+            <button id="btn-rail-collapse" class="rail-btn" type="button" title="Show or hide the panel">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
                 <path d="M12.5 5.5L8 10l4.5 4.5"/>
               </svg>
@@ -448,7 +463,7 @@
                 <div class="fold__body">
                   <div class="ctrl">
                     <div class="ctrl__row">
-                      <label class="ctrl__label" for="sp-exp">Exposure (t<sub>exp</sub>)</label>
+                      <label class="ctrl__label" for="sp-exp">Exposure<span class="simple-only"> time</span><span class="adv-only"> (t<sub>exp</sub>)</span></label>
                       <div class="num-wrap">
                         <input id="sp-exp" class="num-input" type="number" lang="en" min="0.05" max="500" step="any" value="10.000">
                         <span class="num-unit">ms</span>
@@ -476,16 +491,16 @@
                 <div class="fold__body">
                   <div id="scan-figure" class="scan-figure"></div>
                   <div class="kpi-line">
-                    <span class="kpi-line__lbl">Belt Coverage</span>
+                    <span class="kpi-line__lbl">Belt covered</span>
                     <strong id="simple-coverage-val" class="kpi-line__val">86.3%</strong>
                   </div>
                   <div class="kpi-line">
-                    <span class="kpi-line__lbl">Along-Belt Step</span>
+                    <span class="kpi-line__lbl">A line every</span>
                     <strong id="simple-step-val" class="kpi-line__val">0.30 mm</strong>
                   </div>
                   <div class="kpi-line">
-                    <span class="kpi-line__lbl">Scan Continuity</span>
-                    <strong id="simple-status-val" class="kpi-line__val is-ok">Contiguous</strong>
+                    <span class="kpi-line__lbl">Gaps between lines</span>
+                    <strong id="simple-status-val" class="kpi-line__val is-ok">None</strong>
                   </div>
                 </div>
               </details>
@@ -699,7 +714,8 @@
               <button type="button" id="scan-close" aria-label="Close line scan preview">×</button></header>
             <div class="scan-body">
               <div class="scan-linescan">
-                <div class="kv-row"><span>Travel per frame</span><strong class="motion-dy" id="motion-dy"></strong></div>
+                <div class="kv-row simple-only"><span>A line every</span><strong class="motion-dy" id="motion-step"></strong></div>
+                <div class="kv-row adv-only"><span>Travel per frame</span><strong class="motion-dy" id="motion-dy"></strong></div>
                 <div class="kv-row adv-only"><span>Across-belt pitch (Δx)</span><strong class="mono-val" id="motion-dx"></strong></div>
                 <div class="kv-row adv-only"><span>Line pitch</span><strong class="mono-val" id="motion-pitch"></strong></div>
                 <div class="kv-row adv-only"><span id="motion-gap"></span><strong class="mono-val" id="motion-fps"></strong></div>
@@ -734,9 +750,9 @@
                 </select>
               </div>
               <canvas width="960" height="576" id="scan-image" aria-label="Sampled test pattern on the belt"></canvas>
-              <table aria-label="Object plane sampling"><thead><tr><th>Axis</th><th>Pitch</th><th>Field</th></tr></thead>
-                <tbody><tr><th>Δx</th><td id="scan-dx"></td><td id="scan-fovx"></td></tr>
-                <tr><th>Δy</th><td id="scan-dy"></td><td id="scan-fovy"></td></tr></tbody></table>
+              <table aria-label="Object plane sampling"><thead><tr><th><span class="simple-only">Direction</span><span class="adv-only">Axis</span></th><th><span class="simple-only">One point</span><span class="adv-only">Pitch</span></th><th><span class="simple-only">Picture</span><span class="adv-only">Field</span></th></tr></thead>
+                <tbody><tr><th><span class="simple-only">Across</span><span class="adv-only">Δx</span></th><td id="scan-dx"></td><td id="scan-fovx"></td></tr>
+                <tr><th><span class="simple-only">Along</span><span class="adv-only">Δy</span></th><td id="scan-dy"></td><td id="scan-fovy"></td></tr></tbody></table>
               <div id="scan-caption"></div>
             </div>
           </aside>
@@ -786,7 +802,7 @@
           <div class="stage-top-right">
             <button id="btn-stage-line-focus" class="float-pill" type="button" hidden>Line close-up</button>
             <button id="btn-exit-detail" class="float-pill" type="button" hidden>Full rig</button>
-            <button id="btn-stage-open-lab" class="float-pill" type="button" title="Switch to Lighting Lab">
+            <button id="btn-stage-open-lab" class="float-pill" type="button" title="The light heads in detail">
               <span class="float-pill__dot" aria-hidden="true"></span>
               Lighting Lab ↗
             </button>
@@ -794,7 +810,7 @@
 
           <!-- Minimal 1-Line Bottom-Left Telemetry Strip -->
           <div class="stage-telemetry">
-            <span id="telemetry-simple">40 mm · 3.0 cm/s · Δy 0.30 mm</span>
+            <span id="telemetry-simple">Belt 40 mm · 3.00 cm/s</span>
             <span id="viewport-hud-status" class="adv-only"></span>
           </div>
         </section>
@@ -1297,6 +1313,6 @@
       </div>
     </form>
   </dialog>
-  <script type="module" src="js/ui.js?v=uvh3"></script>
+  <script type="module" src="js/ui.js?v=uvh4"></script>
 </body>
 </html>

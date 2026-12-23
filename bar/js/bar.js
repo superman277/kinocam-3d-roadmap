@@ -1,7 +1,28 @@
 import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import eff from '../../js/effi_section.js';
+import {refine} from '../../js/finishes.js';
 const at=file=>new URL('../assets/'+file,import.meta.url);
+/**
+ * The file of the bar has no normals. Round parts get smooth ones, edges of more than 35 degrees stay sharp.
+ */
+function smooth(source){
+ const p=source.attributes.position,idx=source.index,n=idx?idx.count:p.count,at=k=>idx?idx.getX(k):k,ids=new Map(),spot=new Int32Array(n),v=new T.Vector3();
+ for(let k=0;k<n;k++){v.fromBufferAttribute(p,at(k));const key=Math.round(v.x*2e3)+','+Math.round(v.y*2e3)+','+Math.round(v.z*2e3);let i=ids.get(key);if(i===undefined)ids.set(key,i=ids.size);spot[k]=i}
+ const F=n/3,area=new Float32Array(n),unit=new Float32Array(n),a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3();
+ for(let f=0;f<F;f++){a.fromBufferAttribute(p,at(3*f));b.fromBufferAttribute(p,at(3*f+1)).sub(a);c.fromBufferAttribute(p,at(3*f+2)).sub(a);b.cross(c).toArray(area,3*f);b.normalize().toArray(unit,3*f)}
+ const start=new Int32Array(ids.size+1);for(const s of spot)start[s+1]++;for(let i=0;i<ids.size;i++)start[i+1]+=start[i];const fill=start.slice(),faces=new Int32Array(n);for(let k=0;k<n;k++)faces[fill[spot[k]]++]=k/3|0;
+ const P=[],N=[],I=new Uint32Array(n),made=new Map(),edge=Math.cos(35*Math.PI/180);
+ for(let k=0;k<n;k++){
+  const f=3*(k/3|0),s=spot[k];let x=0,y=0,z=0;
+  for(let q=start[s];q<start[s+1];q++){const g=3*faces[q];if(unit[g]*unit[f]+unit[g+1]*unit[f+1]+unit[g+2]*unit[f+2]>edge){x+=area[g];y+=area[g+1];z+=area[g+2]}}
+  const l=Math.hypot(x,y,z)||1;x/=l;y/=l;z/=l;const key=s+','+Math.round(x*200)+','+Math.round(y*200)+','+Math.round(z*200);let i=made.get(key);
+  if(i===undefined){made.set(key,i=P.length/3);v.fromBufferAttribute(p,at(k));P.push(v.x,v.y,v.z);N.push(x,y,z)}
+  I[k]=i;
+ }
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(P,3));g.setAttribute('normal',new T.Float32BufferAttribute(N,3));g.setIndex(new T.BufferAttribute(P.length/3<65536?new Uint16Array(I):I,1));g.computeBoundingBox();g.computeBoundingSphere();
+ return g;
+}
 let library;
 export function getBar(){
  return library??=Promise.all([new GLTFLoader().loadAsync(at('bar.glb?v=mount1').href),fetch(at('groups.json?v=mount1')).then(r=>r.json())]).then(([g,keys])=>{
@@ -11,12 +32,10 @@ export function getBar(){
   const name=obj.userData.name||obj.name,key=keys[name];
   if(!key)throw Error('Missing component '+name);
   const old=obj.material,mat=new T.MeshStandardMaterial({name:old.name,color:old.color,metalness:old.metalness,roughness:old.roughness});
-  if(old.name==='lens')Object.assign(mat,{transparent:true,opacity:.66,depthWrite:false,roughness:.16,metalness:.1});
-  if(old.name==='filter')Object.assign(mat,{transparent:true,opacity:.84,depthWrite:false});
+  refine(mat);
   if(old.name==='die'){mat.emissive.set(0xae75ff);mat.emissiveIntensity=1.35;}
-  if(!obj.geometry.attributes.normal){mat.flatShading=true}
-  if(old.name==='alu'||old.name==='graphite') { mat.metalness=.38;mat.color.multiplyScalar(1.7); }
-  if(old.name==='ink') { mat.color.setHex(0x2f3744); mat.metalness=.42; mat.roughness=.46; mat.side=T.DoubleSide; }
+  if(!obj.geometry.attributes.normal){const flat=obj.geometry;obj.geometry=smooth(flat);flat.dispose()}
+  if(old.name==='ink')mat.side=T.DoubleSide;
   let mesh=new T.Mesh(obj.geometry,mat);mesh.name=name;mesh.castShadow=mesh.receiveShadow=true;assets.push([mesh,key])
  });
  return function assemble(d,explode=0,mountOnly=false){
@@ -96,4 +115,4 @@ export function getBar(){
  };
  });
 }
-export function disposeBar(root){root.traverse(o=>{if(o.userData.ownGeometry)o.geometry?.dispose();if(o.userData.ownGeometry||o.userData.ownMaterial)for(const m of [o.material].flat())m?.dispose()});root.removeFromParent()}
+export function disposeBar(root){root.traverse(o=>{if(o.userData.ownGeometry)o.geometry?.dispose();if(o.userData.ownGeometry||o.userData.ownMaterial)for(const m of [o.material].flat())if(!m?.userData.keep)m?.dispose()});root.removeFromParent()}

@@ -6,9 +6,10 @@
  */
 import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {refine} from '../../js/finishes.js';
 
 const DIR = {rodlens: 'uvhead/', rodfan: 'uvhead-fan/'};
-const at = (file, kind = 'rodlens') => new URL('../assets/' + DIR[kind] + file + '?v=uvh3', import.meta.url).href;
+const at = (file, kind = 'rodlens') => new URL('../assets/' + DIR[kind] + file + '?v=uvh4', import.meta.url).href;
 const RAD = Math.PI / 180;
 /** Unit vectors of a bar in the head frame: along its light and across it. */
 function axes(tilt) { const S = Math.sin(tilt * RAD), C = Math.cos(tilt * RAD); return {S, C, LIGHT: {P: [0, -S, -C], N: [0, S, -C]}, ACROSS: {P: [0, C, -S], N: [0, C, S]}}; }
@@ -151,7 +152,7 @@ function makeLibrary(root, data) {
     if (opacity) Object.assign(m, {transparent: true, opacity, depthWrite: false, side: T.DoubleSide, envMapIntensity: 1.6});
     if (key === 'led_chip') { m.emissive.set(0x9a66ff); m.emissiveIntensity = 2.2; }
     if (key === 'led_glass') { m.emissive.set(0x7d4dff); m.emissiveIntensity = .5; }
-    return m;
+    return refine(m);                                       // the finish of the real part (js/finishes.js)
   }
 
   /** All parts for n LEDs per bar. */
@@ -174,14 +175,12 @@ function makeLibrary(root, data) {
     return group;
   }
 
-  /** Few meshes, one per material: for the machine view. The light there is strong, so the black parts are toned down. */
+  /** Few meshes, one per material: for the machine view. */
   function buildMerged(n, filter = () => true) {
     const group = new T.Group(), by = new Map(); group.name = 'UV_line_head';
     for (const u of list(n)) if (filter(u)) { if (!by.has(u.mat)) by.set(u.mat, []); by.get(u.mat).push(u.geo); }
     for (const [key, geos] of by) {
       const m = new T.Mesh(key.startsWith('print') ? joinPrint(geos) : join(geos), material(key));
-      if (/^(anod_black|anod_black2|sheet_black|steel_black|fan_black|fan_rotor)$/.test(key)) { m.material.color.multiplyScalar(.36); m.material.roughness = .5; }
-      if (key === 'violet') m.material.color.multiplyScalar(.62);
       m.name = 'uvhead_' + key; m.userData.ownGeometry = m.userData.ownMaterial = true;
       m.castShadow = !isGlass(key); m.receiveShadow = true; if (isGlass(key)) m.renderOrder = 2;
       group.add(m);
@@ -254,7 +253,7 @@ export function disposeHead(root) {
   root.traverse(o => {
     if (!o.isMesh) return;
     if (o.userData.ownGeometry) o.geometry.dispose();
-    if (o.userData.ownMaterial) for (const m of [o.material].flat()) m.dispose();
+    if (o.userData.ownMaterial) for (const m of [o.material].flat()) if (!m.userData.keep) m.dispose();
   });
   root.removeFromParent();
 }

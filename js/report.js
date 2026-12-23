@@ -8,6 +8,9 @@
 export const DISCLAIMER = 'ESTIMATES ONLY - not final or verified values. Every number comes from simulation (Monte Carlo ray tracing, ' +
   '2D finite-volume heat conduction) and from the parametric 3D model. Confirm against the final CAD, the component datasheets and measurements on the built instrument before use.';
 
+/** Date and time on the clock of the reader, 2026-12-23 10:08. */
+const clock = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16).replace('T', ' '); };
+
 /* ------------------------------------------------------------------ */
 /* Text helpers                                                        */
 /* ------------------------------------------------------------------ */
@@ -156,7 +159,7 @@ class PdfDoc {
     }
     const pid = add(`<< /Type /Pages /Kids [${pageIds.map(i => i + ' 0 R').join(' ')}] /Count ${pageIds.length} >>`);
     const cat = add(`<< /Type /Catalog /Pages ${pid} 0 R >>`);
-    const info = add(`<< /Title ${pdfStr(this.title)} /Producer (KinoCam viewer) /CreationDate (D:${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}) >>`);
+    const info = add(`<< /Title ${pdfStr(this.title)} /Producer (KinoCam viewer) /CreationDate (D:${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}Z) >>`);
     if (pid !== pagesId) throw new Error('PDF object numbering');
     push('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n');
     objs.forEach((o, i) => {
@@ -267,7 +270,7 @@ const MACHINE_NOTE = 'CALCULATED VALUES, nothing has been measured yet. Light: r
  * snapshots: [{url, caption, maxH}], notes}. Returns {pdf, xlsx}.
  */
 export function buildMachineReport({heads, scan, dims, pc, metrics: m, snapshots = [], notes = []}) {
-  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  const stamp = clock();
   const d = new PdfDoc('KinoCam machine report');
   d.text('KinoCam', {size: 20, bold: true});
   d.text(`Machine report · ${stamp}`, {size: 9.5, color: '0.35 g'});
@@ -303,7 +306,7 @@ export function buildMachineReport({heads, scan, dims, pc, metrics: m, snapshots
  * metrics, snapshots: [{url, caption}]}.
  */
 export function buildReport(ctx) {
-  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  const stamp = clock();
   const fl = ctx.filter;      // {on, label, band} | null
   const optics = opticsRows(ctx.data, ctx.choice, ctx.beltMm, fl?.on ? ctx.filterFor : null);
   const m = ctx.metrics, pc = ctx.pc;
@@ -388,7 +391,7 @@ const dn5 = v => Math.floor(Math.round(v * 100) / 500 + 1e-9) * 5;  // lower bou
  * rows: [{part, x, y, z, zFrom, zTo, note}] in mm (exact; rounded here).
  */
 export function buildDimsReport({rows, snapshots = [], notes = [], heightMm}) {
-  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  const stamp = clock();
   const fmtR = (v, r) => v == null ? '–' : String(r?.exact ? Math.round(v) : up5(v));
   const zr = r => r.zFrom == null ? '–' : `${dn5(r.zFrom)} → ${up5(r.zTo)}`;
   const d = new PdfDoc('KinoCam dimensions');

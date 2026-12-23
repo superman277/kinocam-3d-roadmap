@@ -1051,7 +1051,9 @@ button { cursor: pointer; }
   font-weight: 500;
   color: var(--ink);
 }
+.float-pill { white-space: nowrap; }
 .float-pill:hover { border-color: var(--accent); }
+.view-scope #btn-pause { display: none; }          /* no belt to stop in the Scope table */
 .float-pill.is-active {
   border-color: var(--accent);
   background: #38201b;
@@ -1866,6 +1868,12 @@ button { cursor: pointer; }
   .lab-map-window:not(.is-resized) { width: min(300px, calc(100vw - var(--rail-w) - 24px)); }
   .tb-menu__pop { position: fixed; top: calc(var(--topbar-h) + 4px); right: 8px; left: auto; max-width: calc(100vw - 16px); }
 }
+/* Tablets held upright and small windows: short names, so the top bar keeps its one line (or two, below 760). */
+@media (min-width: 521px) and (max-width: 900px) {
+  #btn-pause-label, .tb-btn .tb-caret { display: none; }
+  [data-mode="advanced"] .tb-long { display: none; }
+  [data-mode="advanced"] .tb-short { display: inline; }
+}
 /* Phones: windows on the first line of the top bar, everything else on the second. */
 @media (max-width: 760px) {
   :root { --topbar-h: 82px; }
@@ -1902,6 +1910,7 @@ button { cursor: pointer; }
 }
 @media (max-width: 520px) {
   :root { --rail-w: 44px; }
+  .topbar .hires-toggle { display: none; }      /* made for computers with a graphics card, and there is no room for it */
   .stage-telemetry { font-size: 10px; }
   /* all buttons of the second line fit, also with the Computer menu of the Advanced mode */
   .topbar__right { gap: 4px; }
@@ -1909,6 +1918,9 @@ button { cursor: pointer; }
   .tb-btn .tb-long { display: none; }
   .tb-btn .tb-short { display: inline; }
   [data-mode="advanced"] .adv-toggle__label { display: none; }
+}
+@media (max-width: 350px) {
+  .topbar .phase-seg__btn, .topbar .tb-btn { padding-left: 4px; padding-right: 4px; }
 }
 @media (max-width: 420px) {
   .topbar__right { gap: 4px; }

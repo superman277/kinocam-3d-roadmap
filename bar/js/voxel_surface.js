@@ -5,7 +5,7 @@ export function voxelSurface(info, nodeOf, mat, {iCut = Infinity, withPlate = tr
   const nxc = Math.min(nx, iCut);
   const id = (i, j, k) => (k * nu + j) * nx + i;
   const solid = (i, j, k) => i >= 0 && i < nxc && j >= 0 && j < nu && k >= 0 && k < nw && nodeOf[id(i, j, k)] >= 0;
-  let count = 0;
+  let count = 0, plateFrom;
   for (let pass = 0; pass < 2; pass++) {
     var pos = pass ? new Float32Array(count * 12) : null, node = pass ? new Int32Array(count) : null, mt = pass ? new Uint8Array(count) : null;
     let f = 0;
@@ -25,6 +25,7 @@ export function voxelSurface(info, nodeOf, mat, {iCut = Infinity, withPlate = tr
       if (!solid(i, j, k + 1)) quad([X0, U0, W1], [X1, U0, W1], [X1, U1, W1], [X0, U1, W1], n, m);
       if (!solid(i, j, k - 1)) quad([X0, U0, W0], [X0, U1, W0], [X1, U1, W0], [X1, U0, W0], n, m);
     }
+    plateFrom = f;
     if (withPlate && nodeU) {
       const xa = info.xEnd, xb = info.xEnd + plateT;
       for (let p = info.plateStart; p < info.nNodes; p++) {
@@ -35,5 +36,5 @@ export function voxelSurface(info, nodeOf, mat, {iCut = Infinity, withPlate = tr
     }
     count = f;
   }
-  return {pos, node, mat: mt, n: count};
+  return {pos, node, mat: mt, n: count, plateFrom};
 }

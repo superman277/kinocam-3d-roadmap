@@ -53,6 +53,9 @@ let opticsWorker,listWorker;
 
 /* ---------------- scene ---------------- */
 const scene = createScene($('lab-viewport-stage'));
+let highOn=false;                                          // High Rendering, switched on the main page
+scene.onHigh(state=>{if(window!==parent)parent.postMessage({kind:'highState',state},location.origin)});
+window.KinoCamHead = scene;                               // for checks from outside, like KinoCamApp on the main page
 scene.setDesign(state.d);
 scene.setMode('optics');
 for(const id of ['lab-status','th-status'])$(id).textContent='Loading the 3D head…';
@@ -66,7 +69,7 @@ scene.onLight(on=>{
 /** Temperatures and outlines of a new head: loaded when it is first chosen, then every setting is worked out at once. */
 const headData={},headAsked={},headMemo=new Map();
 function fetchHead(kind){
-  headAsked[kind]??=Promise.all([loadHeat(kind),fetch(new URL('../assets/'+(kind==='rodfan'?'uvhead-fan':'uvhead')+'/uvhead.json?v=uvh3',import.meta.url)).then(r=>r.json())]).then(([heat,shape])=>{
+  headAsked[kind]??=Promise.all([loadHeat(kind),fetch(new URL('../assets/'+(kind==='rodfan'?'uvhead-fan':'uvhead')+'/uvhead.json?v=uvh4',import.meta.url)).then(r=>r.json())]).then(([heat,shape])=>{
     headData[kind]={heat,geo:shape.geo};
     if(state.lm){if(state.d.optic===kind)renderLabKpis();renderList();if(state.tab==='optics')drawMap()}
     if(state.d.optic!==kind)return;
@@ -162,6 +165,19 @@ function syncRightWindows() {
     ? (activeWin.offsetWidth || 350)
     : (state.tab === 'optics' && flOpen ? (fl.offsetWidth || 350) : 0);
   scene.setRightDockWidth(dockW);
+  placeSection();
+}
+for (const id of ['lab-viewport-stage', 'thermal-viewport-stage']) new ResizeObserver(() => placeSection()).observe($(id));
+/** The section panel moves beside an open window that it would cover, so the buttons of both stay within reach. */
+function placeSection() {
+  const panel = $('section-panel'); if (!panel || panel.hidden) return;
+  panel.style.right = '';
+  const stage = panel.parentElement.getBoundingClientRect(), box = panel.getBoundingClientRect(), drawer = panel.closest('.studio-layout').querySelector('.leica-drawer').getBoundingClientRect(); let shift = 0;
+  for (const id of ['fl-window', 'lab-map-window', 'th-map-window']) {
+    const w = $(id), r = w?.getBoundingClientRect();
+    if (r?.width && w.parentElement === panel.parentElement && r.top < box.bottom + 4 && r.bottom > box.top && r.left < box.right && r.right > box.left) shift = Math.max(shift, stage.right - r.left + 8);
+  }
+  if (shift && stage.right - shift - box.width > drawer.right + 8) panel.style.right = shift + 'px';
 }
 function wireRail(attr, prefix, titleEl, titles) {
   for (const b of document.querySelectorAll(`[${attr}]`)) b.addEventListener('click', () => {
@@ -217,7 +233,7 @@ function syncSectionUi(s) {
   const hint = $('sec-hint');
   if (hint) {
     hint.hidden = s.placed && !s.picking;
-    hint.textContent = s.picking ? 'Click any 3D surface to set the cut plane' : '';
+    hint.textContent = s.picking ? 'Click on any surface to cut there' : '';
   }
   const controlsBox = $('sec-controls');
   if (controlsBox) controlsBox.hidden = !s.placed;
@@ -230,6 +246,7 @@ function syncSectionUi(s) {
   }
   if ($('sec-flip')) $('sec-flip').classList.toggle('is-active', s.flipped);
   if ($('sec-gizmo')) $('sec-gizmo').checked = s.showGizmo;
+  placeSection();
 }
 scene.onSectionChange(s=>{syncSectionUi(s);if(state.tab==='thermal'&&isHead(state.d))paintThermal(true)});
 for (const b of document.querySelectorAll('[data-section-btn]')) {
@@ -249,6 +266,7 @@ $('sec-depth-num')?.addEventListener('input', e => {
   const v = Number(e.target.value);
   if (Number.isFinite(v)) scene.setSectionDepth(v);
 });
+$('sec-depth-num')?.addEventListener('blur', e => { e.target.value = secState.depth.toFixed(1); });   // 200 typed, 100 possible: say 100
 for (const b of document.querySelectorAll('[data-sec-axis]')) {
   b.addEventListener('click', e => { e.stopPropagation(); scene.setSectionAxis(b.dataset.secAxis); });
 }
@@ -295,6 +313,7 @@ function toggleDrawer(){
   $('btn-drawer').setAttribute('aria-pressed',String(on));
   markViews(on?'':'closeup');
   scene.setDrawer(on);
+  if(on)$('lab-status').textContent='Light off: a drawer is out';      // also when the light was off before, in the exploded view
 }
 $('btn-drawer').onclick=toggleDrawer;
 for(const b of document.querySelectorAll('[data-turn]'))b.onclick=()=>scene.setTurn(!scene.turning());
@@ -418,12 +437,12 @@ function syncControls() {
   for(const label of document.querySelectorAll('.channel-readout')){
     label.hidden=!head;if(!head)continue;
     const over=string.watts>CHANNEL_W+.05;
-    label.classList.toggle('is-bad',over);
+    label.classList.toggle('is-bad',over);label.classList.toggle('expert',!over);
     label.textContent=string.watts.toFixed(1)+' of '+CHANNEL_W+' W per T-Light channel'+(over?' · too much':'');
   }
   document.querySelector('.rl-title').textContent=head?(fan?'UV head with fans · 365 nm':'New UV head · 365 nm'):nir?'B01 · NIR 980':'B01 · UV 365';
-  $('split-seal').textContent=head?'Rod, filter and lens sit in one drawer. One thumb screw opens it.':nir?'Open NIR seat · no dust barrier':'ZWB2 between two pads · seal untested';
-  $('split-components').textContent=(nir?'980 nm':'365 nm')+'  ·  '+d.nLed+' LEDs  ·  '+OPTICS[d.optic].short;
+  $('split-seal').textContent=head?'Rod, filter and lens sit in one drawer. One thumb screw opens it.':nir?'This bar is open: nothing keeps dust out.':'UV filter between two pads. The seal has not been tested.';
+  $('split-components').textContent=(nir?'980 nm':'365 nm')+'  ·  '+d.nLed+' LEDs  ·  '+word(OPTICS[d.optic].plain??OPTICS[d.optic].short,OPTICS[d.optic].short);
   $('split-rod').hidden=d.optic!=='rod8';
   $('split-drawing').textContent=head?'Build and service guide ↗':'Mount and seals · Drawing ↗';
   $('split-drawing').href=head?docs+'UV_line_head_build_and_service_guide.pdf':'../docs/B01.pdf?v=mount1#page=8';
@@ -452,7 +471,7 @@ function syncControls() {
 let tOptics = 0, tThermal = 0;
 function changed(kind) {
   const d = state.d;
-  state.th.id++;state.th.worker?.terminate();state.th.busy=false;state.th.info=null;$('btn-th-solve').disabled=true;
+  state.th.id++;dropWorker();state.th.busy=false;state.th.info=null;$('btn-th-solve').disabled=true;
   state.th.steady=null;state.th.snaps=[];state.th.playing=false;
   clearTimeout(tThermal);
   // the old numbers stay, dimmed, until the new ones are there: nothing jumps
@@ -502,7 +521,7 @@ async function runOptics() {
     }
     return;
   }
-  opticsWorker=new Worker(new URL('./optics_worker.js',import.meta.url),{type:'module'});
+  opticsWorker=new Worker(new URL('./optics_worker.js?v=uvh4',import.meta.url),{type:'module'});
   $('lab-status').textContent = 'Tracing rays…';
   opticsWorker.onmessage = e => {
     const m = e.data; if (m.id !== state.optId) return;
@@ -521,11 +540,14 @@ function afterTrace() {
   // solved in the background too, so the Lighting Lab always gives the light of warm LEDs
   if (state.th.stale && !state.th.busy && (state.tab === 'thermal' || !isHead(state.d))) runThermal();
 }
+function rayWords() {
+  $('ray-band').textContent=(isNir()?'NIR':'UV')+(state.smooth?word(' light',' · Ray density'):word(' light on the line',' · Target'));
+}
 function drawRays() {
   const {smooth,showRays,showSpill,nShow}=state;
   $('led-draw-label').textContent=smooth?'Light':'Rays';
   $('ray-key').hidden=!showRays;$('chk-flow').disabled=!showRays;
-  $('ray-band').textContent=(isNir()?'NIR':'UV')+(smooth?' · Ray density':' · Target');
+  rayWords();
   for(const el of $('ray-key').querySelectorAll('span:not(#ray-band)'))el.hidden=smooth||!showSpill;
   for(const el of document.querySelectorAll('[data-ray-count],#ray-count,#ray-value,#ray-uniform')){
     el.disabled=smooth||!showRays;
@@ -558,7 +580,7 @@ function renderLosses() {
   $('loss-facts').innerHTML = [
     row('On the 4 mm line', lm.etaBand, 'is-ok'),
     row('On the belt outside it', Math.max(0, t.flour - lm.etaBand)),
-    isNir()?'':row('Absorbed in the ZWB2', A.filter || 0),
+    isNir()?'':row(word('Absorbed in the UV filter','Absorbed in the ZWB2'), A.filter || 0),
     row(isHead(state.d)?'Blocked by the drawer rails':'Blocked by holder, rod mount', L.apertures + L.walls + L.edges),
     row('Reflected at glass surfaces', L.fresnel + L.tir),
     ...(L.endMirrors>0?[row('Lost at the end mirrors',L.endMirrors)]:[]),
@@ -699,7 +721,7 @@ function runList() {
   const key = JSON.stringify([d.L,d.led, d.nLed, d.current, d.tilt, d.filter, d.filterZ0, d.hFlour, d.bars]);
   if (key === state.listKey) return;
   state.listKey = key; state.list = {};renderList();
-  listWorker?.terminate();listWorker=new Worker(new URL('./optics_worker.js', import.meta.url),{type:'module'});
+  listWorker?.terminate();listWorker=new Worker(new URL('./optics_worker.js?v=uvh4', import.meta.url),{type:'module'});
   listQueue=opticsFor(d.led);
   renderList();
   nextList(key);
@@ -722,8 +744,8 @@ function renderList() {
   if(state.lm&&state.traceKey===opticsKey(d)+state.nRays)state.list[d.optic]={...state.list[d.optic],eta:state.lm.etaBand,clear:checkClearances(d),d};
   if (box.dataset.led !== d.led) {
     box.dataset.led = d.led;
-    box.innerHTML = keys.map(k => `${k === 'ellipse' && d.led !== 'nir' ? '<div class="list-head" role="presentation">Earlier B01 bar, for comparison</div>' : ''}<button type="button" role="option" class="study-bar-row" data-optic="${k}" title="${esc(OPTICS[k].label)}">
-      <span class="study-bar-top"><span class="study-bar-title"><span class="study-bar-name">${esc(OPTICS[k].short)}</span>${k === (d.led === 'nir' ? 'rod8' : 'rodlens') ? '<span class="study-tag study-tag--win">Standard</span>' : k === 'rodfan' ? '<span class="study-tag study-tag--ok">Option</span>' : ''}</span>
+    box.innerHTML = keys.map(k => `${k === 'ellipse' && d.led !== 'nir' ? '<div class="list-head" role="presentation"><span class="plain-only">Earlier light bar, for comparison</span><span class="expert">Earlier B01 bar, for comparison</span></div>' : ''}<button type="button" role="option" class="study-bar-row" data-optic="${k}" title="${esc(OPTICS[k].label)}">
+      <span class="study-bar-top"><span class="study-bar-title"><span class="study-bar-name"><span class="plain-only">${esc(OPTICS[k].plain??OPTICS[k].short)}</span><span class="expert">${esc(OPTICS[k].short)}</span></span>${k === (d.led === 'nir' ? 'rod8' : 'rodlens') ? '<span class="study-tag study-tag--win">Standard</span>' : k === 'rodfan' ? '<span class="study-tag study-tag--ok">Option</span>' : ''}</span>
       <span class="study-bar-val"><b>…</b> <small></small></span></span>
       <span class="study-bar-track"><span class="study-bar-fill"></span></span></button>`).join('');
     for (const b of box.querySelectorAll('[data-optic]')) b.onclick = () => {
@@ -744,7 +766,7 @@ function renderList() {
     b.querySelector('.study-bar-fill').style.width = (100 * vals[i] / mx).toFixed(1) + '%';
   });
   const best = keys.includes('rodlens') && state.list.rodlens && state.list.rod8 ? vals[0] / vals[keys.indexOf('rod8')] : 0;
-  $('list-note').textContent = d.led === 'nir' ? '' : `New heads at ${(isHead(d) ? d.current : UV_DESIGN.current).toFixed(1)} A, B01 at ${(isHead(d) ? B01_DESIGN.current : d.current).toFixed(1)} A per LED` + (best ? `: ${best.toFixed(1)} × the light.` : '.');
+  $('list-note').textContent = d.led === 'nir' ? '' : !state.advanced ? (best ? `The new heads bring ${best.toFixed(1)} × the light of the earlier bar.` : '') : `New heads at ${(isHead(d) ? d.current : UV_DESIGN.current).toFixed(1)} A, B01 at ${(isHead(d) ? B01_DESIGN.current : d.current).toFixed(1)} A per LED` + (best ? `: ${best.toFixed(1)} × the light.` : '.');
 }
 
 /* irradiance map + profiles */
@@ -815,7 +837,7 @@ function drawMap() {
       ? 'linear-gradient(90deg, #1b1214, #6b352c, #ff7850, #ffd8a8)'
       : 'linear-gradient(90deg, #12121b, #4c4680, #9e7aff, #f0e6ff)';
     $('map-legend-max').textContent = `${hits.length} hits (${state.nShow} rays)`;
-    scene.setIrradiance(rayHead, nx, ny, Math.max(1, rayMx));
+    scene.setIrradiance(rayHead, nx, ny, Math.max(1, rayMx), isNir() ? 'nir' : 'uv');
 
     // Crisp dark background + subtle gridlines + discrete ray hit scatter plot
     ctx.fillStyle = '#0b0c10';
@@ -944,19 +966,25 @@ function drawProfiles(k, override = null) {
       }
     }
     ctx.font = '9.5px "JetBrains Mono", monospace';
+    if (ctx.measureText(title + unit).width + 8 > w - pl - pr) title = title.replace(', mm', '');
+    if (ctx.measureText(title + unit).width + 8 > w - pl - pr) unit = '';      // the scale above says it too
     ctx.textAlign = 'left'; ctx.fillStyle = '#c9ccd6'; ctx.fillText(title, x0 + pl, 10);
     ctx.textAlign = 'right'; ctx.fillStyle = '#8b8f9c'; ctx.fillText(unit, x0 + w - pr, 10);
   };
   const xs = Array.from({length: nx}, (_, i) => -xHalf + (i + .5) * xBin), ys = Array.from({length: ny}, (_, i) => -yHalf + (i + .5) * yBin);
-  plot(0, half, xs, along, -xHalf, xHalf, 'Along X, mm', 'W/cm²', [-25, 25], '50 mm');
-  plot(half + 12, half, ys, across, -yHalf, yHalf, 'Across Y, mm', 'W/cm²', [-2, 2], '4 mm');
+  plot(0, half, xs, along, -xHalf, xHalf, word('Along the line, mm', 'Along X, mm'), 'W/cm²', [-25, 25], '50 mm');
+  plot(half + 12, half, ys, across, -yHalf, yHalf, word('Across the line, mm', 'Across Y, mm'), 'W/cm²', [-2, 2], '4 mm');
 }
 
 /* ---------------- thermal ---------------- */
 /** New head: the solved fields of the design, scaled to this setting. Ready at once. */
+/** Plain words for clients, the terms of the engineers in Advanced. */
+function word(plain,expert){return state.advanced?expert:plain}
+/** Stops a heat calculation. A worker that waits for work keeps its model and stays, so the next answer comes sooner. */
+function dropWorker(all=false){const th=state.th;scene.setQuiet(false);if(th.worker&&(all||!th.worker.idle)){th.worker.terminate();th.worker=null}}
 function runHeadHeat(){
   const th=state.th,d=state.d;
-  th.worker?.terminate();clearTimeout(tThermal);
+  dropWorker(true);clearTimeout(tThermal);
   if(!headData[d.optic]){fetchHead(d.optic);setState('Loading heat data…',.2);return}
   const H=headState(d),s=H.steady;
   th.id++;th.busy=false;th.stale=false;th.quick=true;th.info=null;th.key=designKey(d);th.head=H;th.snaps=H.snaps;
@@ -970,14 +998,15 @@ function runThermal(detailed=false) {
   const quick=!(detailed===true&&state.advanced);
   const th = state.th, d = state.d;th.head=null;
   if (!state.trace || state.traceKey !== opticsKey(d) + state.nRays) { clearTimeout(tOptics);setState('Tracing LED loads…',0);runOptics(); th.stale = true; return; }
-  clearTimeout(tThermal);if(th.worker)th.worker.terminate();
-  th.worker = new Worker(new URL('./thermal_worker.js', import.meta.url), {type: 'module'});
+  clearTimeout(tThermal);dropWorker(!quick);
+  th.worker ??= new Worker(new URL('./thermal_worker.js?v=uvh4', import.meta.url), {type: 'module'});th.worker.idle=false;
+  scene.setQuiet(!quick);                                   // a full 3D solve is done in half the time when nothing else is drawn
   const id = ++th.id, key = designKey(d), t0 = performance.now();
   const mesh=quick?1:th.mesh;
   $('btn-th-solve').disabled=!quick;
   $('th-filter-label').textContent='Filter';
   if(state.tab==='thermal')scene.setMode('building');th.info=null;
-  $('th-clock').textContent='Steady';
+  $('th-clock').textContent=word('Warm','Steady');
   busyLook('th',true);
   th.busy = true; th.stale = false; th.snaps = []; th.steady = null; th.key = key;th.quick=quick; th.playing = false;
   $('btn-th-play').textContent = '▶ Play';
@@ -985,21 +1014,21 @@ function runThermal(detailed=false) {
   const tr = state.trace;
   th.worker.onerror=e=>{
     if(id!==th.id)return;
-    $('btn-th-solve').disabled=false;
+    $('btn-th-solve').disabled=false;scene.setQuiet(false);
     th.stale=true;th.busy=false;setState('Thermal calculation failed',0);
   };
   th.worker.onmessage = e => {
     const m = e.data; if (m.id !== th.id) return;
     if (m.stage === 'quick') {
       th.busy=false; th.steady=m.steady;th.snaps=m.snaps;
-      th.worker.terminate();
+      th.worker.idle=true;
       setState('2D cross section · row average',1);busyLook('th',false);
       renderLabKpis();renderList();
       if(state.tab==='thermal')scene.setMode('thermal');else drawMap();
       paintThermal(true);
       return;
     }
-    if(m.stage==='error'){$('btn-th-solve').disabled=false;th.stale=true;setState('Solver error: '+m.error,0);th.busy=false;return}
+    if(m.stage==='error'){scene.setQuiet(false);$('btn-th-solve').disabled=false;th.stale=true;setState('Solver error: '+m.error,0);th.busy=false;return}
     if (m.stage === 'model') {
       th.info = m.nodeInfo; th.nodeOf = m.nodeOf; th.mat = m.mat; th.nodeU = m.nodeU; th.nodeW = m.nodeW;
       scene.setHeatModel(m.nodeInfo, m.nodeOf, m.mat, m.nodeU, m.nodeW, m.plateT, d);
@@ -1015,9 +1044,10 @@ function runThermal(detailed=false) {
       paintThermal(true);
     } else if (m.stage === 'snap') {
       th.snaps[m.i] = {t: m.t, T: m.T, hist: m.hist};
-      paintThermal(m.i % 3 === 0);
+      // while the final state is on screen only the curve grows: colouring the model anew would take its time from the solver
+      if (!th.steadyView) paintThermal(m.i % 3 === 0); else if (m.i % 3 === 0) { drawChart(null); renderThKpis(true, null); }
     } else if (m.stage === 'done') {
-      th.busy = false;th.worker.terminate();$('btn-th-solve').disabled=false;
+      th.busy = false;dropWorker(true);$('btn-th-solve').disabled=false;
       setState(`${(th.info.nNodes / 1000).toFixed(0)} k cells of ${mesh} mm · solved in ${((performance.now() - t0) / 1000).toFixed(0)} s`, 1);
       paintThermal(true);
     }
@@ -1082,13 +1112,13 @@ function paintThermal(force) {
   if (head) scene.colorHead(field, lo, hi); else scene.colorHeat(field, lo, hi, tj);
   timeEl.value = String(Math.round(useSteady ? tEnd() : th.t)); timeEl.style.setProperty('--fill', (100 * (useSteady ? tEnd() : th.t) / tEnd()) + '%');
   $('btn-th-steady').setAttribute('aria-pressed', String(useSteady));
-  $('th-clock').textContent = useSteady ? 'Steady' : 't = ' + fmtClock(th.t) + (th.t > solved + 1 ? ' (solving)' : '');
+  $('th-clock').textContent = useSteady ? word('Warm', 'Steady') : 't = ' + fmtClock(th.t) + (th.t > solved + 1 ? ' (solving)' : '');
   const cls = v => v >= led.tjMax ? 'is-bad' : v >= 85 ? 'is-warn' : '';
   $('th-tj').textContent = tj.toFixed(1) + ' °C'; $('th-tj').className = cls(tj);
   $('th-filter').classList.toggle('is-warn',fmax>=85);
   $('th-filter').textContent = fmax != null ? fmax.toFixed(1) + ' °C' : '–';
   const sinkVal = useSteady ? st?.stats?.heatsink?.mean : st?.tj;
-  if ($('th-third-label')) $('th-third-label').textContent = useSteady ? 'Heatsink' : 'Steady Tj';
+  if ($('th-third-label')) $('th-third-label').textContent = useSteady ? 'Heatsink' : word('LED, warm', 'Steady Tj');
   $('th-steady').textContent = sinkVal != null ? sinkVal.toFixed(1) + ' °C' : '…';
   $('th-steady').className = !useSteady && st ? cls(st.tj) : '';
   const dec = th.scale === 'gradient' ? 1 : 0;
@@ -1111,7 +1141,7 @@ function renderThKpis(useSteady, smp) {
   const s = th.snaps.filter(Boolean);
   if (s.length && t95 === null) { const T0 = s[0].hist.tj, target = T0 + 0.95 * (st.tj - T0); for (const q of s) if (q.hist.tj >= target) { t95 = q.t; break; } }
   const pEl = st.heat.pEl * state.d.nLed, pOpt = st.heat.pOpt * state.d.nLed;
-  $('kpi-led-lbl').textContent = useSteady ? 'Steady LED' : 'LED now';
+  $('kpi-led-lbl').textContent = useSteady ? word('LED, warm', 'Steady LED') : 'LED now';
   $('kpi-led').className = 'lab-kpi__val ' + (tjNow >= LEDS[state.d.led].tjMax ? 'is-bad' : tjNow < 85 ? 'is-ok' : '');
   const glide = useSteady && !th.playing;
   for (const [id, v] of [['kpi-led', tjNow], ['kpi-sink', sink], ['kpi-board', h ? h.boardMax : st.stats.board.max]]) { if (!glide) $(id)._to = undefined; roll($(id), v, 1, ' °C'); }
@@ -1162,7 +1192,7 @@ function drawHeadSection(H, s, lo, hi, tj) {
   if (!fan && (plane === 'uw' && !big || plane === 'xw')) {  // the heatsinks go on above the picture
     const g = ctx.createLinearGradient(0, 0, 0, 16); g.addColorStop(0, '#0c0c0f'); g.addColorStop(1, 'rgba(12,12,15,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, 16);
   }
-  if (plane !== 'uw') { ctx.fillStyle = 'rgba(244,244,246,.8)'; ctx.font = '10px "JetBrains Mono", monospace'; ctx.textAlign = 'left'; ctx.fillText(plane === 'xw' ? 'along the line' : 'ZWB2 filter between its two rails', 6, plane === 'xw' ? HH - 30 : 11); }
+  if (plane !== 'uw') { ctx.fillStyle = 'rgba(244,244,246,.8)'; ctx.font = '10px "JetBrains Mono", monospace'; ctx.textAlign = 'left'; ctx.fillText(plane === 'xw' ? 'along the line' : word('UV filter between its two rails', 'ZWB2 filter between its two rails'), 6, plane === 'xw' ? HH - 30 : 11); }
   sectionFooter(ctx, W, HH, k, best.at ? [ox + best.at[0] * k, oy + best.at[1] * k] : null, best.hot, tj);
 }
 function sectionFooter(ctx, W, H, mmPx, hotXY, hot, tj) {
@@ -1170,7 +1200,7 @@ function sectionFooter(ctx, W, H, mmPx, hotXY, hot, tj) {
   const by = H - 7, sb = 10 * mmPx;
   ctx.font = '10px "JetBrains Mono", monospace'; ctx.textBaseline = 'middle';
   ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(244,244,246,.85)'; ctx.fillText(`hot spot ${hot.toFixed(0)} °C`, 4, by);
-  ctx.textAlign = 'center'; ctx.fillStyle = '#f4f4f6'; ctx.fillText(`Tj ${tj.toFixed(0)} °C`, W / 2, by);
+  ctx.textAlign = 'center'; ctx.fillStyle = '#f4f4f6'; ctx.fillText(`${word('LED', 'Tj')} ${tj.toFixed(0)} °C`, W / 2, by);
   ctx.strokeStyle = 'rgba(244,244,246,.8)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(W - 6 - sb, by); ctx.lineTo(W - 6, by); ctx.stroke();
   ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(244,244,246,.85)'; ctx.fillText('10 mm', W - 10 - sb, by); ctx.textBaseline = 'alphabetic';
 }
@@ -1298,7 +1328,7 @@ function drawSection(field, lo, hi, tj) {
     }
     drawExtra = (ctx, sc, ox, oy) => {
       ctx.fillStyle = 'rgba(244,244,246,.75)'; ctx.font = '10px "JetBrains Mono", monospace'; ctx.textAlign = 'left';
-      ctx.fillText(`plane through the ZWB2, ${fz.toFixed(1)} mm above the LEDs`, ox + 4, oy + 11);
+      ctx.fillText(`plane through the ${word('UV filter', 'ZWB2')}, ${fz.toFixed(1)} mm above the LEDs`, ox + 4, oy + 11);
     };
   }
   const resized = $('th-map-window').classList.contains('is-resized');
@@ -1484,7 +1514,7 @@ function drawChart(t) {
 
   // Top legend
   ctx.font = '9.5px "JetBrains Mono", monospace';
-  const items = [['Tj', '#ff7a45'], ...(isNir()?[]:[['ZWB2 max', '#b28cff']]), ['board', '#f4f4f6'], ['sink', 'rgba(160,170,190,.9)']];
+  const items = [[word('LED', 'Tj'), '#ff7a45'], ...(isNir()?[]:[[word('filter', 'ZWB2 max'), '#b28cff']]), ['board', '#f4f4f6'], [word('heatsink', 'sink'), 'rgba(160,170,190,.9)']];
   let lx = padL; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   for (const [label, col] of items) { ctx.strokeStyle = col; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(lx, 9.5); ctx.lineTo(lx + 9, 9.5); ctx.stroke(); ctx.fillStyle = col; ctx.fillText(label, lx + 12, 10); lx += 24 + ctx.measureText(label).width; }
   ctx.textBaseline = 'alphabetic';
@@ -1501,7 +1531,7 @@ if (innerWidth <= 760) {
 syncControls(); renderClearance(); renderDims(); renderSinkFacts();
 runOptics();
 function show(tab,advanced){
-  const leaving=state.advanced&&!advanced;
+  const leaving=state.advanced&&!advanced,entering=!state.advanced&&!!advanced;
   state.advanced=!!advanced;
   document.body.classList.toggle('client',!advanced);
   if(leaving){
@@ -1519,6 +1549,7 @@ function show(tab,advanced){
  if(!advanced&&$('lab-drawer-layout').classList.contains('is-active'))document.querySelector('[data-lab-drawer="optics"]').click();
  if(!advanced&&$('th-drawer-solver')?.classList.contains('is-active'))document.querySelector('[data-th-drawer="run"]').click();
   if(tab==='sleep'){state.tab=tab;state.th.playing=false;return}
+  if(entering){syncControls();rayWords();if(state.lm&&state.trace){renderLabKpis();renderLosses();renderList();drawMap()}if(state.th.steady)paintThermal(true)}
  switchTab(tab);requestAnimationFrame(()=>{panels[tab]?.refresh();scene.resize()});
 }
 if(window!==parent){
@@ -1526,6 +1557,7 @@ if(window!==parent){
    if(e.origin!==location.origin||e.source!==parent)return;
    if(e.data?.kind==='headMode')show(e.data.tab,e.data.advanced);
    if(e.data?.kind==='rigState')scene.setRigState(e.data.rig);
+   if(e.data?.kind==='high'&&e.data.on!==highOn){highOn=e.data.on;scene.setHigh(highOn)}
  });
  parent.postMessage({kind:'barReady'},location.origin);
 }else show('optics',false);

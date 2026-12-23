@@ -20,6 +20,7 @@
 #btn-preset { margin: 10px 14px 0; width: calc(100% - 28px); }
 .study-bar-row .study-bar-sub { font-size: 10px; color: var(--ink-3); font-family: var(--font-mono); }
 
+body:not(.client) .plain-only {display:none!important}
 body.embedded #embedded-top, body.client .expert, body.client [data-lab-drawer="layout"], body.client [data-th-drawer="solver"] {display:none!important}
 body.embedded .console-shell {grid-template-rows:minmax(0,1fr);height:100dvh;}
 .console-shell .win-panel[hidden]{display:none!important}
@@ -130,7 +131,8 @@ body.embedded .lab-map-window, body.embedded .th-map-window {max-height:calc(100
 #optic-list .study-bar-title {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  flex-wrap: wrap;                 /* a narrow panel puts the tag below the name, not under the number */
+  gap: 2px 5px;
   min-width: 0;
   flex: 1 1 auto;
 }

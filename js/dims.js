@@ -131,19 +131,19 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
       g.push({id: 'gantry', name: 'Mounting frame (example)', dims: boxDims('Mounting frame', 'Frame', all, COLORS[3])});
     }
     const bar = boxOf(view.getLedHardware('UV').bar);
-    const headDims = (id, name, tag, b, y, color) => g.push({id, name, dims: [
+    const headDims = (id, name, tag, b, y, color, look) => g.push({id, name, view: look, dims: [
       ...boxDims(tag, tag, b, color),
       {name: 'Lowest point → mean flour', tag: 'Gap to flour', value: b.min.z, a: [b.max.x + 4, y, 0], b: [b.max.x + 4, y, b.min.z], dir: [1, 0, 0], off: 6, color},
     ]});
     if (bar) headDims('led', 'UV head (installed)', 'UV head', bar, y0, COLORS[4]);
     const bar2 = boxOf(view.getLedHardware('NIR').bar);
-    if (bar2) headDims('led2', 'NIR head (installed)', 'NIR head', bar2, y0 + sp, '#fca5a5');
+    if (bar2) headDims('led2', 'NIR head (installed)', 'NIR head', bar2, y0 + sp, '#fca5a5', [1, .42, .5]);   // from downstream: the UV head stands in front on the other side
     const t1 = boxOf(view.scene.getObjectByName('TLight_1')), pc = boxOf(view.scene.getObjectByName('PC_Indus_Chassis'));
     const tl = d.t_light, p = d.pc_indus;
     if (t1) {
-      const tb = {min: new T.Vector3((t1.min.x + t1.max.x) / 2 - tl.depth_x_mm / 2, (t1.min.y + t1.max.y) / 2 - tl.width_y_mm / 2, c.floor_z_mm + 2),
-        max: new T.Vector3((t1.min.x + t1.max.x) / 2 + tl.depth_x_mm / 2, (t1.min.y + t1.max.y) / 2 + tl.width_y_mm / 2, c.floor_z_mm + 2 + tl.height_mm)};
-      g.push({id: 'tlight', name: 'T-Light driver (×2, UV head)', dims: boxDims('T-Light box', 'T-Light', tb, COLORS[5])});
+      const at = view.scene.getObjectByName('TLight_1').getWorldPosition(new T.Vector3()).multiplyScalar(1000);   // middle of the housing: the ear and the plugs stick out on one side
+      const tb = {min: new T.Vector3(at.x - tl.depth_x_mm / 2, at.y - tl.width_y_mm / 2, c.floor_z_mm + 2), max: new T.Vector3(at.x + tl.depth_x_mm / 2, at.y + tl.width_y_mm / 2, c.floor_z_mm + 2 + tl.height_mm)};
+      g.push({id: 'tlight', name: 'T-Light driver (×2, UV head)', view: [-.12, -1, 1.05], dims: boxDims('T-Light box', 'T-Light', tb, COLORS[5])});
     }
     if (pc) g.push({id: 'pc', name: 'Industrial PC & monitor', dims: [
       ...boxDims('Industrial PC (with fins, feet)', 'PC', pc, COLORS[5]),
@@ -247,7 +247,7 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
         <button class="btn-outline btn-xs" type="button" data-dims-copy>Copy table</button>
         <button class="btn-outline btn-xs" type="button" data-dims-csv>CSV</button>
       </div>
-      ${groupsForTab?'':'<p class="dims-note">mm · origin on flour under VIS</p>'}`);
+      ${groupsForTab?'':'<p class="dims-note">in mm · measured from the flour below the VIS camera</p>'}`);
   }
 
   function push() {

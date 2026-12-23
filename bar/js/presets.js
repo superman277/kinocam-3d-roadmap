@@ -1,7 +1,7 @@
 import {lineMetrics} from './optics_core.js';
 import {traceConfig,opticsFor,withOptic,checkClearances} from './lens_config.js';
 
-const url=name=>new URL('../assets/presets/'+name+'?v=uvh3',import.meta.url);
+const url=name=>new URL('../assets/presets/'+name+'?v=uvh4',import.meta.url);
 const slug=(d,optic=d.optic)=>[d.led,d.nLed,optic].join('-');
 let manifest;
 const cache=new Map();

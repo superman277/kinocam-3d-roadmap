@@ -13,6 +13,7 @@
  * The monitor and computer menu share the same cropped USB stream.
  */
 import * as T from 'three';
+import {highAware} from './look.js';
 
 const W = 1024, H = 626;                       // logical screen layout (monitor aspect ~1.64)
 const SCALE = 1.6;                             // 600 * 1.6 = 960 device px -> exact 1:1 sensor pixel mapping across X
@@ -96,6 +97,7 @@ const screenFragment = /* glsl */`
     vec3 c = sum / 16.;
     c = mix(c, beam, .85 * (1. - smoothstep(0., 1.6 * max(foot.y, lines * .0012), abs(y0))));
     gl_FragColor = vec4(c, 1.);
+    /*HIGH_OUT*/
     #include <colorspace_fragment>
   }`;
 
@@ -129,6 +131,7 @@ const sensorFragment = lightGLSL + /* glsl */`
     float l = mix(650., 400., vUV.y), step = max(fwidth(vUV.x), 1. / 480.);
     vec3 p = (newest(clamp(vUV.x - .3 * step, 0., 1.)) + newest(clamp(vUV.x + .3 * step, 0., 1.))) / 2.;
     gl_FragColor = vec4(pow(hue(l) * min(1., 1.25 * glow(l, p)), vec3(2.2)), 1.);
+    /*HIGH_OUT*/
     #include <colorspace_fragment>
   }`;
 /** Spectrum of the centre pixel. */
@@ -144,6 +147,7 @@ const plotFragment = lightGLSL + /* glsl */`
     vec3 c = mix(vec3(.062, .078, .106), ink, d < 0. ? .36 : 0.);
     if (infrared < .5) c = mix(c, vec3(.66, .55, .98), (1. - smoothstep(.5, 1.2, abs(l - 365.) / max(fwidth(l), 1e-5))) * step(.45, fract(vUV.y * 14.)) * .8);
     gl_FragColor = vec4(pow(mix(c, ink, edge), vec3(2.2)), 1.);
+    /*HIGH_OUT*/
     #include <colorspace_fragment>
   }`;
 /**
@@ -156,6 +160,7 @@ const canvasFragment = /* glsl */`
   void main() {
     vec3 c = texture2D(map, vUV).rgb;
     gl_FragColor = vec4(mix(pow((c + .055) / 1.055, vec3(2.4)), c / 12.92, step(c, vec3(.04045))), 1.);
+    /*HIGH_OUT*/
     #include <colorspace_fragment>
   }`;
 const lampFragment = /* glsl */`
@@ -164,6 +169,7 @@ const lampFragment = /* glsl */`
   void main() {
     float r = length(vUV - .5) * 2., a = 1. - smoothstep(.52, .66, r);
     gl_FragColor = vec4(mix(vec3(.0054, .0080, .0144), colour * mix(.35, 1., pulse), max(a, .5 * pulse * (1. - smoothstep(.5, 1., r)))), 1.);
+    /*HIGH_OUT*/
     #include <colorspace_fragment>
   }`;
 
@@ -176,7 +182,7 @@ function lineImage(N, beam) {
   map.wrapT = T.RepeatWrapping;
   map.needsUpdate = true;
   const u = {map: {value: map}, rows: {value: ROWS}, across: {value: N}, head: {value: 0}, lines: {value: 90}, phase: {value: 0}, filled: {value: 0}, beam: {value: new T.Color(beam)}};
-  const material = new T.ShaderMaterial({uniforms: u, vertexShader: screenVertex, fragmentShader: screenFragment, toneMapped: false});
+  const material = highAware(new T.ShaderMaterial({uniforms: u, vertexShader: screenVertex, fragmentShader: screenFragment, toneMapped: false}), 'screen line');
   let uploaded = false;
   return {
     N, data, uniforms: u, material,
@@ -200,7 +206,7 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
   texture.anisotropy = 8;
   const N = getSpatialPx(), vis = lineImage(N, '#9d86ff'), nir = lineImage(N >> 1, '#ff7a5c');
   // The parts that change all the time, each with its own plate on the monitor
-  const card = {value: 0}, shader = (fragmentShader, uniforms) => new T.ShaderMaterial({vertexShader: screenVertex, fragmentShader, uniforms, toneMapped: false});
+  const card = {value: 0}, shader = (fragmentShader, uniforms) => highAware(new T.ShaderMaterial({vertexShader: screenVertex, fragmentShader, uniforms, toneMapped: false}), 'screen');
   const {map, rows, head: headU} = vis.uniforms, newestLine = {map, rows, head: headU, card};
   const sensor = shader(sensorFragment, newestLine);
   const plotV = shader(plotFragment, {...newestLine, span: {value: new T.Vector2(...SPAN_V)}, centre: {value: new T.Vector3(.5, .5, .5)}, infrared: {value: 0}});
@@ -232,12 +238,14 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
     const w = (pcInfo.monitor_width_mm - 13) * MM, h = (pcInfo.monitor_height_mm - 13) * MM;
     mesh = new T.Mesh(plate(w, h, {x: 0, y: 0, w: W, h: H}), shader(canvasFragment, {map: {value: texture}}));
     mesh.name = 'PC_Live_Screen';
+    mesh.userData.stage = 'moving';              // drawn anew in every picture, on top of the machine at rest (stage.js)
     mesh.position.x = (pcInfo.monitor_depth_mm * .55 + 1.4) * MM;
     for (const [material, r, name] of [[vis.material, VIS, 'VIS'], [nir.material, NIR, 'NIR'], [sensor, SENSOR, 'Sensor'], [plotV, PLOT_V, 'Spectrum_VIS'], [plotN, PLOT_N, 'Spectrum_NIR'],
       [lamp, LAMP, 'Lamp'], [shader(canvasFragment, {map: {value: counterTexture}}), COUNT, 'Counter']]) {
       const m = new T.Mesh(plate(w, h, r), material);
       m.name = 'PC_Live_' + name;
       m.position.x = .35 * MM;
+      m.userData.hole = null;                    // lies inside the opening of the whole screen
       mesh.add(m);
     }
     monitor.add(mesh);

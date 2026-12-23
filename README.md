@@ -22,7 +22,7 @@ Open http://127.0.0.1:8100/ in a WebGL2 browser. The original viewer can probe /
 
 **Do not run the old static-site generator (`build_standalone.py --site`) on this repository.** It would replace the light heads with the first version of the viewer.
 
-File versions sit in one place per page: the import map at the top of `index.html` and `bar/index.html`. Change the ending there after an edit, so nobody gets a mix of old and new files.
+Every file is asked for with a version ending (`?v=uvh4`), so nobody gets a mix of old and new files. After an edit, replace the ending everywhere: most of them sit in the import maps at the top of `index.html` and `bar/index.html`, the rest in the few scripts that load data, models and workers. Searching the folder for the old ending finds them all.
 
 ## What the tabs show
 
@@ -31,6 +31,7 @@ File versions sit in one place per page: the import map at the top of `index.htm
 - Rig: belt width, camera height, example mounting frame. Motion: belt speed, exposure and the line scan window. Data: what the line covers. Target: flour or a test card on the belt. Dims: every size of the machine, drawn in the 3D view.
 - Line close-up takes the near head out of sight and shows the scanned lines on the flour. The picture on the PC screen is made from the same lines.
 - Keys: space stops the belt, 0 to 8 choose a view (they are listed in the View menu), Escape closes what is open.
+- High Rendering, the switch in the top bar, is meant for computers with a graphics card. It works for all 3D views at once. Its files are loaded when it is switched on and everything is given back when it is switched off.
 - Report > This machine writes a report and a list of dimensions, as PDF or Excel. Both describe the heads that are mounted at that moment, with the numbers of the Lighting Lab. The earlier 24-LED study is only listed in Advanced and loaded when its report is asked for.
 
 **Lighting Lab.** Choose UV 365 or NIR 980. Each keeps its own settings while the page is open, and the Instrument tab follows.
@@ -43,7 +44,7 @@ File versions sit in one place per page: the import map at the top of `index.htm
 
 **Thermal.** Temperatures in the 3D view, in a section and over time. Heat colours match the scale beside the picture. Split moves the parts of a bar apart. Rail mount shows the bracket. The streaks explain the way of the air. Their speed is not to scale. For the head with fans, Sink sets the air per bar, switches between the simulated cooler and one that is only as good as its data sheet, and shows the results of the flour simulation.
 
-The client view has LED count, optic and cooler choices. Advanced adds drive, flour height, sample count and room temperature. The presentation PIN is a UI convenience. It provides no data security.
+The client view has LED count, optic and cooler choices, and says things in plain words ("Light on the line", "A line every 0.32 mm"). Advanced adds drive, flour height, sample count and room temperature, and uses the terms of the engineers ("Line power", "Δy"). In the markup, `adv-only` and `expert` belong to Advanced, `simple-only` and `plain-only` to the client view. The presentation PIN is a UI convenience. It provides no data security.
 
 ## How the numbers are made
 
@@ -59,13 +60,22 @@ The client view has LED count, optic and cooler choices. Advanced adds drive, fl
 
 - The side panel slides over the 3D view and the picture glides aside (`js/drawer_follow.js`). Nothing is rebuilt while something moves.
 - Camera moves are damped springs that can change their goal on the way (`js/flight.js`). The mouse wheel sets a distance and the camera glides there.
-- The picture gets as sharp as the graphics chip can draw smoothly. A slow chip draws lighter pictures while something moves and sharp ones as soon as the view rests (`js/scene3d.js`).
+- Both 3D views share one stage (`js/stage.js`). While something moves it draws one picture per frame, as sharp as the graphics chip can manage smoothly. As soon as the view rests it adds up 44 slightly different pictures and 72 directions of the sky. That gives smooth edges, soft shadows and dark corners. From then on only what moves by itself is drawn on top: belt, light, screen.
+- All parts use one lean shader for a photo studio with soft boxes (`js/look.js`). The light of the studio is worked out when the page starts, so no picture of a room has to be loaded. `js/finishes.js` turns the names of materials into finishes, `js/bench.js` draws the bench.
+- Parts that always move together are merged into one mesh (`js/weld.js`). How much sky each point sees is measured once on the graphics chip (`js/corners.js`), so moving pictures keep their dark corners.
+- Cuts use the clip planes of the graphics chip. Parts, heat colours, light and rays are cut by the same plane, and every part gets its own hatching.
+- Light in the air is one volume, drawn in 40 slices that always face the camera (`bar/js/density.js`). While the view rests it is worked out at half the size and laid over the picture with a filter that respects the edges of parts. That is a quarter of the work and looks the same. The light map on the flour is drawn last, so its colours are those of the scale.
+- The heat model of the B01 bar is kept while only room temperature or air change.
+- The 3D models hold only shapes that are shown. `tools/strip_models.py` removes the others after an export and checks that nothing else changed.
+- After a restart of the graphics driver the views build themselves up again.
 - The two camera images on the PC screen are ring buffers on the graphics card, one row per line (`js/pc_screen.js`). Painted textures use no sRGB format: browsers need some 50 ms to copy a big canvas into one, and 3 ms into a plain one.
 - Everything also works with the system setting for less movement.
 
+**High Rendering** (`js/high.js`) adds to the same stage: light in full range up to a last pass with bloom, tone curve and sharp enlargement, a bench that mirrors the machine (sharp where a part touches it, soft further away), light that bounces from flour, light line, LEDs and screen onto the parts, glass that bends what lies behind it, more than twice as many samples, finer flour and dust in the light (`bar/js/dust.js`). Bloom is off while colours stand for temperatures.
+
 ## Flour fluorescence
 
-Open **Flour fluorescence** under UV 365. The graph shows 8-bit camera counts. The exposure slider covers 0.05 to 500 ms on a logarithmic scale. Enter an exact time in the box or reset to the 25.723 ms reference. This control only simulates fluorescence exposure. The Instrument tab keeps its own motion and timing settings.
+Open **Flour fluorescence** under UV 365. The graph shows 8-bit camera counts. The exposure slider covers 0.05 to 500 ms on a logarithmic scale. Enter an exact time in the box. Advanced starts with the 25.723 ms of the reference and shows counts, the client view starts just below the exposure at which the camera would clip and shows shares of what the camera can take. This control only simulates fluorescence exposure. The Instrument tab keeps its own motion and timing settings.
 
 The filtered reference used a single Nichia at 1.2 A and zero gain. The nine zone averages were corrected by their median above 700 nm, resampled from 400 to 680 nm in 2 nm steps and smoothed with a 1:2:1 kernel. The published spectrum contains only the mean and upper envelope of those averages at each wavelength. The mean peaked at 13.49 counts near 450 nm. The brightest zone reached 19.96 counts near 454 nm.
 

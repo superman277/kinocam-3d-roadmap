@@ -3,51 +3,33 @@
  * dissolves the same way back. The shadow goes along. Units: metres, Z up.
  *
  *   const w = createWipe({low: -.09, high: () => .45, onEnd: on => {...}});
- *   w.dress(object);            // own materials with the cut, once per object
+ *   w.dress(object);            // once per object, again when its meshes were replaced
  *   w.set(false);               // starts, w.shown stays true until it has gone
  *   if (w.step(dt)) redraw();
+ *
+ * Only while something moves are the parts drawn with the cut (define WIPE in look.js), so a finished machine costs nothing extra.
  */
 import * as T from 'three';
 
-const calm = matchMedia('(prefers-reduced-motion: reduce)');
-const FAR = 1e3, plainShade = new T.MeshDepthMaterial({depthPacking: T.RGBADepthPacking});
-let count = 0;
+const calm = matchMedia('(prefers-reduced-motion: reduce)'), FAR = 1e3;
 
 /** edge: height of the glowing line. */
 export function createWipe({low, high, seconds = .75, tint = 0xff6b3d, edge = .009, onEnd}) {
-  const level = {value: FAR}, glow = {value: 0}, colour = {value: new T.Color(tint)};
-  const id = 'wipe' + ++count, z = 'v' + id, copies = new Map(), done = new WeakSet();   // a part can belong to two wipes
+  const uniforms = {uWipe: {value: new T.Vector4(FAR, 0, edge, 0)}, uWipeTint: {value: new T.Color(tint)}}, level = uniforms.uWipe.value;
+  const dressed = new Set(), variants = new Map();
   let on = true, moving = false, k = 1;
-
-  function cut(material, lit) {
-    const before = material.onBeforeCompile, key = material.customProgramCacheKey?.call(material) ?? '';
-    material.onBeforeCompile = (shader, renderer) => {
-      before?.call(material, shader, renderer);
-      Object.assign(shader.uniforms, {[id + 'Level']: level, [id + 'Glow']: glow, [id + 'Tint']: colour});
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', `#include <common>\nvarying float ${z};`)
-        .replace('#include <project_vertex>', `#include <project_vertex>\n${z}=(modelMatrix*vec4(transformed,1.)).z;`);
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\nvarying float ${z};\nuniform float ${id}Level;\nuniform float ${id}Glow;\nuniform vec3 ${id}Tint;`)
-        .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\nif(${z}>${id}Level)discard;`);
-      if (lit) shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>\ntotalEmissiveRadiance+=${id}Tint*${id}Glow*(1.-smoothstep(0.,${edge.toFixed(4)},${id}Level-${z}));`);
-    };
-    material.customProgramCacheKey = () => key + '|' + id + (lit ? 'a' : 'b');
-    material.needsUpdate = true;
-    done.add(material);
-    return material;
+  function variant(m) {
+    if (!m.isMeshStandardMaterial) return m;
+    if (!variants.has(m)) { const c = m.clone(); c.defines = {...m.defines, WIPE: 1}; c.userData = {...m.userData, wipe: uniforms}; variants.set(m, c); }
+    return variants.get(m);
   }
-  function copy(material, lit = true) {
-    if (done.has(material)) return material;
-    if (!copies.has(material)) {
-      const m = material.clone();
-      // clone() leaves these two behind
-      if (Object.hasOwn(material, 'onBeforeCompile')) m.onBeforeCompile = material.onBeforeCompile;
-      if (Object.hasOwn(material, 'customProgramCacheKey')) m.customProgramCacheKey = material.customProgramCacheKey;
-      copies.set(material, cut(m, lit));
+  // the shadow is drawn with one material for all: tell it where this part ends, and take that back afterwards
+  const before = (r, s, c, g, m) => { if (m.uniforms?.uTop) { m.uniforms.uTop.value = level.x; m.uniformsNeedUpdate = true; } }, after = (r, s, c, g, m) => { if (m.uniforms?.uTop) { m.uniforms.uTop.value = FAR; m.uniformsNeedUpdate = true; } };
+  function put(cutting) {
+    for (const o of [...dressed]) {
+      if (cutting && !o.userData.whole) { o.userData.whole = o.material; o.userData.wipedBy = uniforms; o.material = Array.isArray(o.material) ? o.material.map(variant) : variant(o.material); o.onBeforeRender = before; o.onAfterRender = after; }
+      else if (!cutting && o.userData.wipedBy === uniforms) { o.material = o.userData.whole; delete o.userData.whole; delete o.userData.wipedBy; delete o.onBeforeRender; delete o.onAfterRender; }
     }
-    return copies.get(material);
   }
   return {
     /** Visible, or still on its way out. */
@@ -56,29 +38,28 @@ export function createWipe({low, high, seconds = .75, tint = 0xff6b3d, edge = .0
     /** 0 gone, 1 complete. */
     get amount() { return k; },
     dress(object) {
-      object?.traverse(o => {
-        if (!o.isMesh) return;
-        if (o.userData.ownMaterial && !Array.isArray(o.material)) { if (!done.has(o.material)) cut(o.material, true); }
-        else o.material = Array.isArray(o.material) ? o.material.map(m => copy(m)) : copy(o.material);
-        if (o.castShadow) o.customDepthMaterial = copy(o.customDepthMaterial || plainShade, false);
-      });
+      for (const o of dressed) { let p = o; while (p.parent) p = p.parent; if (!p.isScene) dressed.delete(o); }      // parts that were replaced
+      object?.traverse(o => { if (o.isMesh && !o.userData.welded && !o.userData.isHole) dressed.add(o); });
+      if (moving) put(true);
       return object;
     },
+    /** One mesh with every kind of cut material, so they can be compiled before they are needed. */
+    samples() { return [...new Set([...dressed].flatMap(o => o.material))].map(variant); },
     /** instant: no movement, for pictures and for the first frame. */
     set(next, instant = false) {
       next = Boolean(next);
       if (next === on && !(instant && moving)) return;
       on = next;
-      if (instant || calm.matches) { moving = false; k = on ? 1 : 0; level.value = on ? FAR : low; glow.value = 0; onEnd?.(on); return; }
-      moving = true;
+      if (instant || calm.matches) { moving = false; k = on ? 1 : 0; level.x = on ? FAR : low; level.y = 0; put(false); onEnd?.(on); return; }
+      moving = true; put(true);
     },
     step(dt) {
       if (!moving) return false;
       k = T.MathUtils.clamp(k + (on ? 1 : -1) * Math.min(dt, .06) / seconds, 0, 1);
       const e = k * k * (3 - 2 * k), top = high();
-      level.value = low + (top - low) * e;
-      glow.value = 5 * Math.min(1, 6 * k * (1 - k));
-      if (k === (on ? 1 : 0)) { moving = false; glow.value = 0; if (on) level.value = FAR; onEnd?.(on); }
+      level.x = low + (top - low) * e;
+      level.y = 5 * Math.min(1, 6 * k * (1 - k));
+      if (k === (on ? 1 : 0)) { moving = false; level.y = 0; if (on) level.x = FAR; put(false); onEnd?.(on); }
       return true;
     },
   };

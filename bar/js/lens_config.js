@@ -25,10 +25,10 @@ export const LEDS = Object.freeze({
 export const OPTICS = {
  rodlens:{label:'New UV head · Ø10 quartz rod, ZWB2 filter, cylinder lens',short:'New UV head',type:'head',gap:0},
  rodfan:{label:'UV head with fans · half as high, 1 mm more room for the camera on each side',short:'UV head with fans',type:'head',gap:0},
- ellipse:{label:'B01 · machined ellipse',short:'Machined ellipse',type:'ellipse',gap:6.6},
- rod8:{label:'B01 · Ø8 fused silica rod',short:'Ø8 rod',type:'rod',D:8,gap:4.2},
- pcx:{label:'B01 · PCX cylinder',short:'PCX cylinder',type:'pcx',gap:5.8,ct:3.4,R:3.65,H:7},
- bare:{label:'B01 · no front optic',short:'Bare',type:'bare',gap:0}
+ ellipse:{label:'B01 · machined ellipse',short:'Machined ellipse',plain:'Machined mirror',type:'ellipse',gap:6.6},
+ rod8:{label:'B01 · Ø8 fused silica rod',short:'Ø8 rod',plain:'Glass rod, Ø8 mm',type:'rod',D:8,gap:4.2},
+ pcx:{label:'B01 · PCX cylinder',short:'PCX cylinder',plain:'Cylinder lens',type:'pcx',gap:5.8,ct:3.4,R:3.65,H:7},
+ bare:{label:'B01 · no front optic',short:'Bare',plain:'No lens',type:'bare',gap:0}
 };
 export const SINKS={
  passive:{label:'Standard passive',base:5,finH:35,finT:1.5,n:6,uIn:16,uOut:16},

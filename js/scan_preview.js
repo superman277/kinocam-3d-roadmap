@@ -112,8 +112,9 @@ export function createScanPreview(library, getMetrics) {
     byId('scan-dy').textContent=fmt(pitch);
     byId('scan-fovx').textContent=fmt(fov);
     byId('scan-fovy').textContent=fmt(height);
-    byId('scan-caption').textContent=(1/m.period_s/(single?4:1)).toFixed(1)+' lines/s · '+fmt(m.dy_eff_mm)+
-      ' footprint'+(gap>0?' · red = unsampled':'');
+    const plain=document.documentElement.dataset.mode!=='advanced';
+    byId('scan-caption').textContent=(1/m.period_s/(single?4:1)).toFixed(1)+(plain?' lines per second':' lines/s · '+fmt(m.dy_eff_mm)+' footprint')+
+      (gap>0?plain?' · red: not seen by any line':' · red = unsampled':'');
   }
   function update(){if(!panel.hidden && !frame)frame=requestAnimationFrame(paint);}
   function show(on) {
