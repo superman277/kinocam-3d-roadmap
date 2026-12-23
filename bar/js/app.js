@@ -124,7 +124,7 @@ function fitCanvas(c, Hcss) {
 
 /* ---------------- tabs, rails, drawers ---------------- */
 const windows = [];
-for (const id of ['sec-depth-num', 'th-ambient', 'fl-time', 'fl-distance', 'ray-value']) numberField($(id));
+for (const id of ['sec-depth-num', 'th-ambient', 'fl-time', 'fl-cal', 'ray-value']) numberField($(id));
 for (const btn of document.querySelectorAll('.win-tab')) btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 function switchTab(tab){
   if(tab==='thermal'){if(exploded)toggleExplode();if(scene.drawerOut())toggleDrawer()}
@@ -564,10 +564,17 @@ function lineNumbers() {
   const pLine = state.lm.etaBand * state.d.bars * state.d.nLed * ledPower(Tj).pOpt;
   return {Tj, pLine, E: pLine / BAND_AREA_CM2};
 }
+/** Smoothed light map, as drawn on the belt. */
+const smoothMap = () => state.lm.smooth ??= smoothField(state.lm.head, state.trace.ny, state.trace.nx, 1.35, false);
+/** Brightest spot of that map over the mean of the 50 × 4 mm line. */
+function brightest() {
+  const mean = state.lm.etaBand * state.d.bars * state.trace.nRays * BIN_CM2 / BAND_AREA_CM2;
+  return smoothMap().reduce((a, b) => Math.max(a, b), 0) / mean;
+}
 function renderLabKpis() {
   if (!state.lm) return;
   const n = lineNumbers();
-  flour.sync(!isNir()&&!exploded,n.E,state.advanced);
+  flour.sync(!isNir()&&!exploded,n.E,state.advanced,isNir()?1:brightest());
   roll($('kpi-line'), n.pLine, 2, ' W');
   roll($('kpi-irr'), n.E, 2, ' W/cm²');
   $('kpi-warm').textContent = `Warm, LED chips at ${n.Tj.toFixed(0)} °C. On 50 × 4 mm, both bars.`;
@@ -875,7 +882,7 @@ function drawMap() {
 
   // Smooth ray-density mode (full 1M-ray trace)
   $('map-legend').style.background = infernoGradient;
-  const head = lm.smooth ??= smoothField(lm.head, ny, nx, 1.35, false);
+  const head = smoothMap();
   let mx = 0; for (let i = 0; i < head.length; i++) mx = Math.max(mx, head[i]);
   const Emax = mx * k;
   $('map-legend-max').textContent = Emax.toFixed(2) + ' W/cm²';

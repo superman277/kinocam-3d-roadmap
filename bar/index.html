@@ -19,9 +19,9 @@
     "./js/density.js": "./js/density.js?v=uvh4",
     "./js/floating_windows.js": "./js/floating_windows.js?v=uvh4",
     "./js/dust.js": "./js/dust.js?v=uvh4",
-    "./js/flour_spectrum.js": "./js/flour_spectrum.js?v=uvh4",
+    "./js/flour_spectrum.js": "./js/flour_spectrum.js?v=cal1",
     "./js/flow.js": "./js/flow.js?v=uvh4",
-    "./js/fluorescence.js": "./js/fluorescence.js?v=uvh4",
+    "./js/fluorescence.js": "./js/fluorescence.js?v=cal1",
     "./js/head_dims.js": "./js/head_dims.js?v=uvh4",
     "./js/heat_look.js": "./js/heat_look.js?v=uvh4",
     "./js/lens_config.js": "./js/lens_config.js?v=uvh4",
@@ -281,13 +281,13 @@
                   <button type="button" class="icon-btn" id="fl-close" aria-label="Close fluorescence">✕</button></header>
                 <div class="map-win__body">
                   <div class="fl-key">
-                    <span id="fl-mean">Line mean</span><span id="fl-high">Brightest zone</span><span id="fl-base">Measured mean</span>
+                    <span id="fl-mean">Line mean</span><span id="fl-high">Brightest spot</span><span id="fl-base">Measured mean</span>
                   </div>
                   <canvas id="fl-chart" aria-label="Estimated 8-bit camera counts by wavelength" tabindex="0"></canvas>
                   <div id="fl-readout"></div>
                   <div class="fl-exposure">
                     <label for="fl-time">Exposure</label>
-                    <div class="num-wrap"><input id="fl-time" class="num-input" lang="en" type="number" step="any" min="0.05" max="500" value="25.723" aria-label="Exposure time in milliseconds"><span class="num-unit">ms</span></div>
+                    <div class="num-wrap"><input id="fl-time" class="num-input" lang="en" type="number" step="any" min="0.05" max="500" value="25" aria-label="Exposure time in milliseconds"><span class="num-unit">ms</span></div>
                     <button class="btn-outline btn-xs" id="fl-reset" title="Back to the exposure at the start">Reset</button>
                   </div>
                   <div id="fl-track">
@@ -295,7 +295,7 @@
                     <i id="fl-limit"></i>
                   </div>
                   <div id="fl-status"><span>0.05 ms</span><strong id="fl-clip" role="status"></strong><span>500 ms</span></div>
-                  <div class="expert ctrl__row"><label for="fl-distance">Reference distance (mm)</label><input id="fl-distance" type="number" class="num-input" min="5" max="150" value="20"></div>
+                  <div class="expert ctrl__row"><label for="fl-cal">UV per count, 25 ms (mW/cm²)</label><input id="fl-cal" type="number" class="num-input" step="any" min="0.1" max="100" value="4.83"></div>
                 </div>
               </section>
               <section id="lab-map-window" class="lab-map-window is-solo" aria-label="Light on the belt">
@@ -508,6 +508,6 @@
       </div>
     </main>
   </div>
-  <script type="module" src="js/app.js?v=uvh4"></script>
+  <script type="module" src="js/app.js?v=cal1"></script>
 </body>
 </html>

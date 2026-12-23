@@ -6,8 +6,8 @@ import {UV_DESIGN,UV_FAN_DESIGN,B01_DESIGN,NIR_DESIGN,SINKS,OPTICS,b01Optics,the
 import {buildModel} from './js/thermal_core.js';
 import {quickHeat} from './js/quick_heat.js';
 import {makeLoads} from './js/loads.js';
-import {bands} from './js/flour_spectrum.js';
-import {referenceE,cameraCounts} from './js/fluorescence.js';
+import {firstNm,stepNm,counts} from './js/flour_spectrum.js';
+import {mWPerCount,referenceMs,referenceE,cameraCounts} from './js/fluorescence.js';
 
 const dir='./bar/assets/presets/',index=JSON.parse(read(dir+'index.json'));
 assert.equal(Object.keys(index).length,50);
@@ -20,23 +20,29 @@ for(const [design,share] of [[UV_DESIGN,.2686],[UV_FAN_DESIGN,.2665]])for(let nL
   assert.ok(lm.prof.length===res.nx&&lm.prof[0]<lm.prof[res.nx>>1]);
 }
 console.log('new UV heads: 10 traces OK');
-assert.ok(bands.every(([v,h])=>v>=0&&v<=h&&h<=255));
-const ref=cameraCounts(referenceE(20),25.723);
-assert.equal(Math.max(...ref.samples.map(s=>s.mean)),13.48951);
-assert.equal(ref.peak,19.96404);
+const near=(a,b,tol=1e-9)=>assert.ok(Math.abs(a-b)<=tol*Math.max(1,Math.abs(b)),a+' is not '+b);
+assert.ok(counts.length===141&&counts.every(v=>v>=0&&v<=255));
+const at450=samples=>{const v=samples.filter((_,i)=>Math.abs(firstNm+stepNm*i-450)<=10).map(s=>s.mean);return v.reduce((a,b)=>a+b)/v.length};
+const ref=cameraCounts(referenceE(),referenceMs);
+near(Math.max(...ref.samples.map(s=>s.mean)),Math.max(...counts));
 assert.equal(ref.clipped,false);
-const dim=cameraCounts(referenceE(20)/2,25.723);
-assert.equal(dim.peak,ref.peak/2);
-assert.equal(dim.clipMs,2*ref.clipMs);
-assert.equal(cameraCounts(referenceE(20),25.723/2).peak,dim.peak);
+// the calibration itself: 200 counts at 450 nm take 200 times the UV of one, also behind any head
+near(at450(cameraCounts(mWPerCount*200/1000,referenceMs).samples),200);
+near(at450(cameraCounts(1,10).samples),1000/mWPerCount*10/referenceMs);
+const dim=cameraCounts(referenceE()/2,referenceMs);
+near(dim.peak,ref.peak/2);
+near(dim.clipMs,2*ref.clipMs);
+near(cameraCounts(referenceE(),referenceMs/2).peak,dim.peak);
 assert.equal(cameraCounts(0,500).peak,0);
-const justBelow=cameraCounts(referenceE(20),ref.clipMs-.001);
-assert.equal(justBelow.clipped,false);
-const limit=cameraCounts(referenceE(20),ref.clipMs);
+// a line that is 1.3 times brighter at one spot clips 1.3 times sooner, its mean stays
+const uneven=cameraCounts(referenceE(),referenceMs,{spread:1.3});
+near(uneven.peak,1.3*ref.peak);near(uneven.clipMs,ref.clipMs/1.3);near(at450(uneven.samples),at450(ref.samples));
+near(cameraCounts(1,10,{cal:2*mWPerCount}).peak,cameraCounts(1,10).peak/2);
+assert.equal(cameraCounts(referenceE(),ref.clipMs*.99999).clipped,false);
+const limit=cameraCounts(referenceE(),ref.clipMs);
 assert.ok(limit.clipped&&limit.peak===255);
 assert.ok(limit.samples.some(s=>s.clipped&&s.mean===null));
 assert.ok(limit.samples.some(s=>!s.clipped&&s.mean!==null));
-assert.equal(referenceE(20)/referenceE(40),4);
 let tested=0;
 const half=process.argv[2];                              // nichia or nir: only one of the two stations
 for(const head of [B01_DESIGN,NIR_DESIGN].filter(h=>!half||h.led===half)) for(let nLed=4;nLed<=8;nLed++){
