@@ -17,8 +17,9 @@
  */
 import {getBar,disposeBar} from '../bar/js/bar.js';
 import {blowerRun} from '../bar/js/blower.js';
+import {coolingUnit} from '../bar/js/cooling_unit.js';
 import {getUvHead,isMount} from '../bar/js/uvhead.js';
-import {isHead,isFan,UV_DESIGN,NIR_DESIGN} from '../bar/js/lens_config.js';
+import {isHead,isFan,isWater,UV_DESIGN,NIR_DESIGN} from '../bar/js/lens_config.js';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -806,7 +807,7 @@ export async function createScene3D(element,options={}) {
       const file=d.assets?.modules?.[i] || name;
       let root;
       try {
-        root=(await loader.loadAsync(new URL(file+'?v=uvh4',baseUrl).href)).scene;
+        root=(await loader.loadAsync(new URL(file+'?v=uvh6',baseUrl).href)).scene;
         for(const node of required) if(!root.getObjectByName(node))
           throw new Error('Missing required GLB node '+node);
         prepare(root,{anisotropy:aniso});
@@ -1204,7 +1205,9 @@ export async function createScene3D(element,options={}) {
   let frameOn=options.showFrame ?? true;
   const barPairs=[null,null],barVersion=[0,0],barConfigs=[{...UV_DESIGN},{...NIR_DESIGN}];
   /** Height, width and middle (mm) of the head at a station, and from where to look at it. */
-  function headSpan(i){return isFan(barConfigs[i])?[190,330,48,1,-.62,.40]:isHead(barConfigs[i])?[272,330,86,1,-.62,.40]:[124,176,36,1,-.46,.48]}
+  function headSpan(i){return isHead(barConfigs[i])?{rodfan:[190,330,48,1,-.62,.40],rodbox:[190,330,46,1,-.62,.40],rodwater:[180,320,40,1,-.62,.40]}[barConfigs[i].optic]??[272,330,86,1,-.62,.40]:[124,176,36,1,-.46,.48]}
+  /** Middle of the M12 plugs of a new head: half their distance, height (mm). */
+  const PLUG={rodlens:[24.5,108],rodfan:[19.5,82],rodbox:[10.7,70],rodwater:[10.7,65]};
   const cable=(points,material,radius=.0022)=>{
     const m=new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p).multiplyScalar(mm)),false,'centripetal'),64,radius,14,false),material);
     m.userData.ownGeometry=m.userData.noBox=true;m.castShadow=m.receiveShadow=true;return m;
@@ -1214,7 +1217,7 @@ export async function createScene3D(element,options={}) {
    * The leads of the GLB end at the old bars, so their last stretch is left out and drawn here.
    */
   function fitWiring(i){
-    const pair=barPairs[i],band=LIGHTS[i],fresh=isHead(barConfigs[i]),fan=isFan(barConfigs[i]);
+    const pair=barPairs[i],band=LIGHTS[i],fresh=isHead(barConfigs[i]),fan=isFan(barConfigs[i]),[py,pz]=PLUG[barConfigs[i].optic]??[0,0],slim=pz&&pz<80;
     if(!pair)return;
     const key=fresh?'fresh':'b01';
     // new head: one T-Light per bar. B01: one box for both bars.
@@ -1250,6 +1253,8 @@ export async function createScene3D(element,options={}) {
       for(const k in done)done[k].visible=k===key;
       const path=fan
         ?[[-136.6,42*s,30],[-134.4,41*s,48],[-131,36*s,64],[-122,26*s,76],[-110,20.5*s,81],[-98,19.5*s,82]]
+        :slim
+        ?[[-136.6,42*s,30],[-135.6,39*s,42],[-133,30*s,pz-13],[-126,18*s,pz-4],[-114,(py+.6)*s,pz],[-98,py*s,pz]]
         :fresh
         ?[[-136.6,42*s,30],[-134.4,42*s,54],[-131,38*s,80],[-122,28.5*s,100],[-110,25*s,107.4],[-98,24.5*s,108]]
         :[[-100,42*s,44],[-90,41*s,43.4],[-77,35*s,39],[-64,25*s,32.5],[-54,20.2*s,28.8],[-44,19.8*s,28.3]];
@@ -1257,8 +1262,8 @@ export async function createScene3D(element,options={}) {
     }
   }
   /** M12 sockets on the cables of the new head. With fans: also the two fan leads, which leave over the air boxes. */
-  function plugs(fan){
-    const y=fan?19.5:24.5,z=fan?82:108;
+  function plugs(optic){
+    const fan=optic==='rodfan',[y,z]=PLUG[optic];
     const g=new T.Group(),dark=new T.MeshStandardMaterial({color:0x2a2f38,roughness:.5,metalness:.15}),nut=new T.MeshStandardMaterial({color:0xb9b6ac,roughness:.3,metalness:.8});
     for(const s of [-1,1])for(const [r,len,x,mat] of [[7.2,11,-72,nut],[6.4,22,-88,dark],[4.2,7,-102,dark]]){
       const m=new T.Mesh(new T.CylinderGeometry(r*mm,r*mm,len*mm,r>7?18:24),mat);
@@ -1280,7 +1285,8 @@ export async function createScene3D(element,options={}) {
       const body=lib.buildMerged(d.nLed,u=>!isMount(u)),mount=lib.buildMerged(d.nLed,isMount);
       body.scale.setScalar(mm);mount.scale.setScalar(mm);
       mount.name='FixedRailMount';mount.visible=frameWipe?.shown??frameOn;mount.traverse(o=>{o.userData.noBox=true});
-      pair.add(body,mount,plugs(isFan(d)));
+      pair.add(body,mount,plugs(d.optic));
+      if(isWater(d)){const unit=coolingUnit();unit.scale.setScalar(mm);pair.add(unit);}
       lib.onTexture.add(()=>{stage.touch();dirty=true});
     }else for(let sign of [-1,1]){
       const part=assemble(d),a=35*Math.PI/180;

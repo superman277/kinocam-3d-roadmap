@@ -6,7 +6,7 @@
   <link rel="icon" href="assets/kinocam_visualizer.ico">
   <title>KinoCam — Hyperspectral 3D Instrument Console</title>
   <meta name="description" content="KinoCam dual-station VIS + NIR inline inspection 3D studio and optical lighting lab.">
-  <link rel="stylesheet" href="css/style.css?v=uvh4">
+  <link rel="stylesheet" href="css/style.css?v=uvh6">
   <style>
     #head-panel{display:block;width:100%;height:100%;border:0;min-height:0;flex:1;background:#101116}
     #head-panel[hidden],.view-head #panel-optics,.view-head #panel-thermal,.view-head #menu-view,.view-head #btn-pause{display:none!important}
@@ -20,70 +20,71 @@
   "imports": {
     "three": "./vendor/cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
     "three/addons/": "./vendor/cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
-    "./js/bench.js": "./js/bench.js?v=uvh4",
-    "./js/corners.js": "./js/corners.js?v=uvh4",
-    "./js/finishes.js": "./js/finishes.js?v=uvh4",
-    "./js/look.js": "./js/look.js?v=uvh4",
-    "./js/stage.js": "./js/stage.js?v=uvh4",
-    "./js/weld.js": "./js/weld.js?v=uvh4",
-    "./js/band_solver.js": "./js/band_solver.js?v=uvh4",
-    "./js/dims.js": "./js/dims.js?v=uvh4",
-    "./js/drawer_follow.js": "./js/drawer_follow.js?v=uvh4",
-    "./js/effi_section.js": "./js/effi_section.js?v=uvh4",
-    "./js/filters.js": "./js/filters.js?v=uvh4",
-    "./js/flight.js": "./js/flight.js?v=uvh4",
-    "./js/floating_windows.js": "./js/floating_windows.js?v=uvh4",
-    "./js/head_panel.js": "./js/head_panel.js?v=cal1",
-    "./js/heatsink3d.js": "./js/heatsink3d.js?v=uvh4",
-    "./js/high.js": "./js/high.js?v=uvh4",
-    "./js/holder.js": "./js/holder.js?v=uvh4",
-    "./js/ink.js": "./js/ink.js?v=uvh4",
-    "./js/led_optics_ui.js": "./js/led_optics_ui.js?v=uvh4",
-    "./js/led_sources.js": "./js/led_sources.js?v=uvh4",
-    "./js/machine_report.js": "./js/machine_report.js?v=uvh4",
-    "./js/morph.js": "./js/morph.js?v=uvh4",
-    "./js/num_field.js": "./js/num_field.js?v=uvh4",
-    "./js/pc_panel.js": "./js/pc_panel.js?v=uvh4",
-    "./js/pc_screen.js": "./js/pc_screen.js?v=uvh4",
-    "./js/physics_engine.js": "./js/physics_engine.js?v=uvh4",
-    "./js/report.js": "./js/report.js?v=uvh4",
-    "./js/rod_heat.js": "./js/rod_heat.js?v=uvh4",
-    "./js/rod_lab.js": "./js/rod_lab.js?v=uvh4",
-    "./js/rod_markup.js": "./js/rod_markup.js?v=uvh4",
-    "./js/rod_mesh.js": "./js/rod_mesh.js?v=uvh4",
-    "./js/rod_trace.js": "./js/rod_trace.js?v=uvh4",
-    "./js/rod_view.js": "./js/rod_view.js?v=uvh4",
-    "./js/scan_figure.js": "./js/scan_figure.js?v=uvh4",
-    "./js/scan_preview.js": "./js/scan_preview.js?v=uvh4",
-    "./js/scene3d.js": "./js/scene3d.js?v=uvh4",
-    "./js/shaders.js": "./js/shaders.js?v=uvh4",
-    "./js/targets.js": "./js/targets.js?v=uvh4",
-    "./js/thermal.js": "./js/thermal.js?v=uvh4",
-    "./js/thermal_ui.js": "./js/thermal_ui.js?v=uvh4",
-    "./js/thermal_view.js": "./js/thermal_view.js?v=uvh4",
-    "./js/wipe.js": "./js/wipe.js?v=uvh4",
-    "./bar/js/bar.js": "./bar/js/bar.js?v=uvh4",
-    "./bar/js/blower.js": "./bar/js/blower.js?v=uvh4",
-    "./bar/js/colormaps.js": "./bar/js/colormaps.js?v=uvh4",
-    "./bar/js/density.js": "./bar/js/density.js?v=uvh4",
-    "./bar/js/flour_spectrum.js": "./bar/js/flour_spectrum.js?v=cal1",
-    "./bar/js/flow.js": "./bar/js/flow.js?v=uvh4",
-    "./bar/js/fluorescence.js": "./bar/js/fluorescence.js?v=cal1",
-    "./bar/js/head_dims.js": "./bar/js/head_dims.js?v=uvh4",
-    "./bar/js/lens_config.js": "./bar/js/lens_config.js?v=uvh4",
-    "./bar/js/loads.js": "./bar/js/loads.js?v=uvh4",
-    "./bar/js/optics_core.js": "./bar/js/optics_core.js?v=uvh4",
-    "./bar/js/presets.js": "./bar/js/presets.js?v=uvh4",
-    "./bar/js/quick_heat.js": "./bar/js/quick_heat.js?v=uvh4",
-    "./bar/js/scene.js": "./bar/js/scene.js?v=uvh4",
-    "./bar/js/split.js": "./bar/js/split.js?v=uvh4",
-    "./bar/js/stack.js": "./bar/js/stack.js?v=uvh4",
-    "./bar/js/thermal_core.js": "./bar/js/thermal_core.js?v=uvh4",
-    "./bar/js/uvhead.js": "./bar/js/uvhead.js?v=uvh4",
-    "./bar/js/uvhead_heat.js": "./bar/js/uvhead_heat.js?v=uvh4",
-    "./bar/js/uvhead_optics.js": "./bar/js/uvhead_optics.js?v=uvh4",
-    "./bar/js/uvhead_scene.js": "./bar/js/uvhead_scene.js?v=uvh4",
-    "./bar/js/voxel_surface.js": "./bar/js/voxel_surface.js?v=uvh4"
+    "./js/bench.js": "./js/bench.js?v=uvh6",
+    "./js/corners.js": "./js/corners.js?v=uvh6",
+    "./js/finishes.js": "./js/finishes.js?v=uvh6",
+    "./js/look.js": "./js/look.js?v=uvh6",
+    "./js/stage.js": "./js/stage.js?v=uvh6",
+    "./js/weld.js": "./js/weld.js?v=uvh6",
+    "./js/band_solver.js": "./js/band_solver.js?v=uvh6",
+    "./js/dims.js": "./js/dims.js?v=uvh6",
+    "./js/drawer_follow.js": "./js/drawer_follow.js?v=uvh6",
+    "./js/effi_section.js": "./js/effi_section.js?v=uvh6",
+    "./js/filters.js": "./js/filters.js?v=uvh6",
+    "./js/flight.js": "./js/flight.js?v=uvh6",
+    "./js/floating_windows.js": "./js/floating_windows.js?v=uvh6",
+    "./js/head_panel.js": "./js/head_panel.js?v=uvh6",
+    "./js/heatsink3d.js": "./js/heatsink3d.js?v=uvh6",
+    "./js/high.js": "./js/high.js?v=uvh6",
+    "./js/holder.js": "./js/holder.js?v=uvh6",
+    "./js/ink.js": "./js/ink.js?v=uvh6",
+    "./js/led_optics_ui.js": "./js/led_optics_ui.js?v=uvh6",
+    "./js/led_sources.js": "./js/led_sources.js?v=uvh6",
+    "./js/machine_report.js": "./js/machine_report.js?v=uvh6",
+    "./js/morph.js": "./js/morph.js?v=uvh6",
+    "./js/num_field.js": "./js/num_field.js?v=uvh6",
+    "./js/pc_panel.js": "./js/pc_panel.js?v=uvh6",
+    "./js/pc_screen.js": "./js/pc_screen.js?v=uvh6",
+    "./js/physics_engine.js": "./js/physics_engine.js?v=uvh6",
+    "./js/report.js": "./js/report.js?v=uvh6",
+    "./js/rod_heat.js": "./js/rod_heat.js?v=uvh6",
+    "./js/rod_lab.js": "./js/rod_lab.js?v=uvh6",
+    "./js/rod_markup.js": "./js/rod_markup.js?v=uvh6",
+    "./js/rod_mesh.js": "./js/rod_mesh.js?v=uvh6",
+    "./js/rod_trace.js": "./js/rod_trace.js?v=uvh6",
+    "./js/rod_view.js": "./js/rod_view.js?v=uvh6",
+    "./js/scan_figure.js": "./js/scan_figure.js?v=uvh6",
+    "./js/scan_preview.js": "./js/scan_preview.js?v=uvh6",
+    "./js/scene3d.js": "./js/scene3d.js?v=uvh6",
+    "./js/shaders.js": "./js/shaders.js?v=uvh6",
+    "./js/targets.js": "./js/targets.js?v=uvh6",
+    "./js/thermal.js": "./js/thermal.js?v=uvh6",
+    "./js/thermal_ui.js": "./js/thermal_ui.js?v=uvh6",
+    "./js/thermal_view.js": "./js/thermal_view.js?v=uvh6",
+    "./js/wipe.js": "./js/wipe.js?v=uvh6",
+    "./bar/js/bar.js": "./bar/js/bar.js?v=uvh6",
+    "./bar/js/blower.js": "./bar/js/blower.js?v=uvh6",
+    "./bar/js/colormaps.js": "./bar/js/colormaps.js?v=uvh6",
+    "./bar/js/cooling_unit.js": "./bar/js/cooling_unit.js?v=uvh6",
+    "./bar/js/density.js": "./bar/js/density.js?v=uvh6",
+    "./bar/js/flour_spectrum.js": "./bar/js/flour_spectrum.js?v=uvh6",
+    "./bar/js/flow.js": "./bar/js/flow.js?v=uvh6",
+    "./bar/js/fluorescence.js": "./bar/js/fluorescence.js?v=uvh6",
+    "./bar/js/head_dims.js": "./bar/js/head_dims.js?v=uvh6",
+    "./bar/js/lens_config.js": "./bar/js/lens_config.js?v=uvh6",
+    "./bar/js/loads.js": "./bar/js/loads.js?v=uvh6",
+    "./bar/js/optics_core.js": "./bar/js/optics_core.js?v=uvh6",
+    "./bar/js/presets.js": "./bar/js/presets.js?v=uvh6",
+    "./bar/js/quick_heat.js": "./bar/js/quick_heat.js?v=uvh6",
+    "./bar/js/scene.js": "./bar/js/scene.js?v=uvh6",
+    "./bar/js/split.js": "./bar/js/split.js?v=uvh6",
+    "./bar/js/stack.js": "./bar/js/stack.js?v=uvh6",
+    "./bar/js/thermal_core.js": "./bar/js/thermal_core.js?v=uvh6",
+    "./bar/js/uvhead.js": "./bar/js/uvhead.js?v=uvh6",
+    "./bar/js/uvhead_heat.js": "./bar/js/uvhead_heat.js?v=uvh6",
+    "./bar/js/uvhead_optics.js": "./bar/js/uvhead_optics.js?v=uvh6",
+    "./bar/js/uvhead_scene.js": "./bar/js/uvhead_scene.js?v=uvh6",
+    "./bar/js/voxel_surface.js": "./bar/js/voxel_surface.js?v=uvh6"
   }
 }
 </script>
@@ -210,6 +211,18 @@
             <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/uv-head-fan/UV_line_head_build_and_service_guide.pdf">Build and service guide · PDF</a>
             <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/uv-head-fan/UV_line_head_drawings.pdf">Drawings · PDF</a>
             <a class="tb-menu__item" download href="./docs/uv-head-fan/UV_line_head_with_fans.step">3D model · STEP</a>
+            <div class="tb-menu__group">UV head without fan (option)</div>
+            <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/uv-head-no-fan/UV_head_without_fan_simulation_report.pdf">Simulation report: light, heat, air, flour · PDF</a>
+            <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/uv-head-no-fan/flour_film.mp4">Flour simulation · film</a>
+            <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/uv-head-no-fan/UV_line_head_build_and_service_guide.pdf">Build and service guide · PDF</a>
+            <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/uv-head-no-fan/UV_line_head_drawings.pdf">Drawings · PDF</a>
+            <a class="tb-menu__item" download href="./docs/uv-head-no-fan/UV_line_head_without_fan.step">3D model · STEP</a>
+            <div class="tb-menu__group">UV head, water-cooled (option)</div>
+            <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/uv-head-water/UV_head_water_cooled_simulation_report.pdf">Simulation report: water, heat, flour · PDF</a>
+            <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/uv-head-water/flour_film.mp4">Flour simulation · film</a>
+            <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/uv-head-water/UV_line_head_build_and_service_guide.pdf">Build and service guide · PDF</a>
+            <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/uv-head-water/UV_line_head_drawings.pdf">Drawings · PDF</a>
+            <a class="tb-menu__item" download href="./docs/uv-head-water/UV_line_head_water_cooled.step">3D model · STEP</a>
             <div class="tb-menu__group">Earlier B01 bar (NIR station)</div>
             <a class="tb-menu__item" target="_blank" rel="noopener" href="./docs/B01.pdf?v=mount1">B01 · design and test results</a>
             <a class="tb-menu__item" download href="./docs/B01.step?v=mount1">B01 · assembly STEP</a>
@@ -1313,6 +1326,6 @@
       </div>
     </form>
   </dialog>
-  <script type="module" src="js/ui.js?v=uvh4"></script>
+  <script type="module" src="js/ui.js?v=uvh6"></script>
 </body>
 </html>

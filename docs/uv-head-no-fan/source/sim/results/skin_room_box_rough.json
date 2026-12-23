@@ -1,0 +1,46 @@
+{
+ "roof": {
+  "area_cm2": 151.4,
+  "watts": 1.54,
+  "h": 3.63
+ },
+ "sides": {
+  "area_cm2": 193.8,
+  "watts": 3.4,
+  "h": 6.42
+ },
+ "sides over the plugs": {
+  "area_cm2": 80.7,
+  "watts": 1.4,
+  "h": 6.65
+ },
+ "inside of the plug cover": {
+  "area_cm2": 136.9,
+  "watts": 1.28,
+  "h": 3.6
+ },
+ "drawer side": {
+  "area_cm2": 74.3,
+  "watts": 1.32,
+  "h": 6.6
+ },
+ "plug side": {
+  "area_cm2": 42.2,
+  "watts": 0.66,
+  "h": 5.35
+ },
+ "camera opening": {
+  "area_cm2": 81.6,
+  "watts": 0.34,
+  "h": 1.4
+ },
+ "underside and gaps": {
+  "area_cm2": 373.6,
+  "watts": 2.41,
+  "h": 2.31
+ },
+ "all": {
+  "area_cm2": 1134.6,
+  "watts": 12.34
+ }
+}

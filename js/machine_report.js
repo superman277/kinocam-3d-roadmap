@@ -2,13 +2,15 @@
  * Data for the machine report and the dimension export: the two light heads as they are mounted now, with their calculated light
  * and heat, and the sizes measured on the 3D models. Nothing has been measured on a real part yet.
  */
-import {UV_DESIGN, NIR_DESIGN, CHANNEL_W, OPTICS, isHead, isFan, ledPoint, stringPower} from '../bar/js/lens_config.js';
+import {UV_DESIGN, NIR_DESIGN, CHANNEL_W, OPTICS, isHead, ledPoint, stringPower} from '../bar/js/lens_config.js';
 import {preset, presetTj} from '../bar/js/presets.js';
 import {loadHeat, headHeat} from '../bar/js/uvhead_heat.js';
 
 const LINE_CM2 = 5 * .4;                                     // the 50 x 4 mm line
 const DRAWER_MM = 130;                                      // of the new UV heads, from their CAD
-const HEAD_NOTE = {rodlens: '4.25 kg. The two heatsinks are its long walls.', rodfan: '1.7 kg. Air goes in at +X and out at -X, beside the belt: leave about 100 mm free in front of the grilles.'};
+const HEAD_NOTE = {rodlens: '4.25 kg. The two heatsinks are its long walls.', rodfan: '1.7 kg. Air goes in at +X and out at -X, beside the belt: leave about 100 mm free in front of the grilles.',
+  rodbox: '1.4 kg. The housing is the cooler and gets 50 to 65 °C hot: leave 50 mm free on both sides and never cover it.', rodwater: '1.0 kg. Two water tubes of 8 mm leave at the rear and run to a small cooling unit outside the enclosure.'};
+const HEAD_NAME = {rodlens: 'UV line head', rodfan: 'UV line head with fans', rodbox: 'UV line head without fan', rodwater: 'UV line head, water-cooled'};
 
 /**
  * Numbers of the head at a station. designs and results: what the Lighting Lab last sent (ui.js). Without them, or when the head was
@@ -21,7 +23,7 @@ export async function headNumbers(led, designs, results) {
   const Tj = shown?.Tj ?? heat?.tj ?? presetTj(d) ?? 75, lamp = ledPoint(d, Tj), lm = shown || {eta: stored.lm.etaBand, fwhm: stored.lm.fwhm, U: stored.lm.U};
   const light = d.bars * d.nLed * lamp.pOpt, pLine = lm.eta * light, string = head ? stringPower(d) : null;
   return {led, d, head, Tj, light, pLine, E: pLine / LINE_CM2, eta: lm.eta, fwhm: lm.fwhm, U: lm.U, input: d.bars * d.nLed * ledPoint(d, 25).pEl, string, heat: heat?.steady ?? null, t95: heat?.t95 ?? null,
-    name: head ? isFan(d) ? 'UV line head with fans' : 'UV line head' : 'B01 bar, ' + OPTICS[d.optic].short};
+    name: head ? HEAD_NAME[d.optic] : 'B01 bar, ' + OPTICS[d.optic].short};
 }
 
 /** One table for both heads: [item, UV station, NIR station]. */
@@ -42,7 +44,7 @@ export function headTable(uv, nir) {
     row('Evenness along the middle 46 mm, lowest / highest', h => n(100 * h.U, 0, '%')),
     row('LED chip, warm', h => n(h.Tj, 0, '°C')),
     row('Hottest point of the filter', h => n(h.heat?.filter, 0, '°C')),
-    row('Heatsink', h => n(h.heat?.fins, 0, '°C')),
+    row('Cooler: heatsink, hood or water', h => n(h.heat?.fins, 0, '°C')),
     row('95 % warm after', h => h.t95 == null ? '–' : (h.t95 / 60).toFixed(0) + ' min'),
   ];
 }
@@ -83,5 +85,6 @@ export function mountedDimensions(view, m, heads) {
   }
   rows.push({part: 'Pitch between the two station axes (VIS → NIR)', y: S, exact: true, note: 'Two enclosures side by side along the belt must fit this pitch, or share one enclosure.'});
   rows.push({part: 'T-Light driver (two for the UV head)', x: t.depth_x_mm, y: t.width_y_mm, z: t.height_mm, exact: true, note: 'Stands outside the enclosure, 5 m cable to the head.'});
+  if (heads[0].d.optic === 'rodwater') rows.push({part: 'Cooling unit of the water-cooled UV head', x: 385.5, y: 156, z: 64, exact: true, note: 'Stands outside the enclosure in clean, dry air, up to 10 m away. Two tubes of 8 mm to the head. The NIR head can use the same unit.'});
   return rows;
 }

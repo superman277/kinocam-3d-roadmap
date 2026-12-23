@@ -1,0 +1,92 @@
+[
+ {
+  "level": 1.5,
+  "material": "flour, 35 % to heat",
+  "seconds_to_250": null,
+  "after_10_s": 65,
+  "after_30_s": 82,
+  "after_60_s": 91,
+  "after_120_s": 98,
+  "after_600_s": 109
+ },
+ {
+  "level": 1.5,
+  "material": "flour, 50 % to heat",
+  "seconds_to_250": null,
+  "after_10_s": 91,
+  "after_30_s": 117,
+  "after_60_s": 131,
+  "after_120_s": 142,
+  "after_600_s": 156
+ },
+ {
+  "level": 1.5,
+  "material": "paper on card, 40 %",
+  "seconds_to_250": null,
+  "after_10_s": 80,
+  "after_30_s": 103,
+  "after_60_s": 116,
+  "after_120_s": 126,
+  "after_600_s": 138
+ },
+ {
+  "level": 2.0,
+  "material": "flour, 35 % to heat",
+  "seconds_to_250": null,
+  "after_10_s": 78,
+  "after_30_s": 100,
+  "after_60_s": 112,
+  "after_120_s": 122,
+  "after_600_s": 135
+ },
+ {
+  "level": 2.0,
+  "material": "flour, 50 % to heat",
+  "seconds_to_250": null,
+  "after_10_s": 112,
+  "after_30_s": 147,
+  "after_60_s": 164,
+  "after_120_s": 178,
+  "after_600_s": 194
+ },
+ {
+  "level": 2.0,
+  "material": "paper on card, 40 %",
+  "seconds_to_250": null,
+  "after_10_s": 98,
+  "after_30_s": 128,
+  "after_60_s": 144,
+  "after_120_s": 157,
+  "after_600_s": 172
+ },
+ {
+  "level": 4.0,
+  "material": "flour, 35 % to heat",
+  "seconds_to_250": null,
+  "after_10_s": 131,
+  "after_30_s": 172,
+  "after_60_s": 193,
+  "after_120_s": 209,
+  "after_600_s": 230
+ },
+ {
+  "level": 4.0,
+  "material": "flour, 50 % to heat",
+  "seconds_to_250": 27,
+  "after_10_s": 195,
+  "after_30_s": 256,
+  "after_60_s": 283,
+  "after_120_s": 302,
+  "after_600_s": 324
+ },
+ {
+  "level": 4.0,
+  "material": "paper on card, 40 %",
+  "seconds_to_250": 62,
+  "after_10_s": 168,
+  "after_30_s": 223,
+  "after_60_s": 249,
+  "after_120_s": 267,
+  "after_600_s": 288
+ }
+]

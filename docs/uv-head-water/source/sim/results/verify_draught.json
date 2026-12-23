@@ -1,0 +1,26 @@
+{
+ "case": "draught",
+ "rows": [
+  {
+   "what": "draught of 0.5 m/s after 2 s, m/s",
+   "calculated": 0.3325,
+   "known": 0.32142851403062367,
+   "error_percent": 3.43
+  },
+  {
+   "what": "draught of 0.5 m/s after 5 s, m/s",
+   "calculated": 0.2188,
+   "known": 0.20930232558139536,
+   "error_percent": 4.56
+  },
+  {
+   "what": "draught of 0.5 m/s after 10 s, m/s",
+   "calculated": 0.1383,
+   "known": 0.1323529411764706,
+   "error_percent": 4.49
+  }
+ ],
+ "seconds": 7.2,
+ "cells": 4800,
+ "steps": 2043
+}

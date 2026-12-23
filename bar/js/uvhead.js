@@ -1,15 +1,15 @@
 /**
  * UV line head: the 3D model for the Lighting Lab, the Thermal tab and the machine view.
  * Head frame in mm: X along the light line, Y along the belt, Z up, origin on the mean flour under the camera.
- * Bar P sits on +Y, bar N on -Y. Both glass drawers slide out to +X. Shapes: assets/uvhead and, for the head with fans,
- * assets/uvhead-fan (both exported from the CAD).
+ * Bar P sits on +Y, bar N on -Y. Both glass drawers slide out to +X. Shapes: assets/uvhead, and uvhead-fan,
+ * uvhead-box and uvhead-water for the heads with fans, without fan and with water (all exported from the CAD).
  */
 import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {refine} from '../../js/finishes.js';
+import {HEAD_ASSETS} from './uvhead_optics.js';
 
-const DIR = {rodlens: 'uvhead/', rodfan: 'uvhead-fan/'};
-const at = (file, kind = 'rodlens') => new URL('../assets/' + DIR[kind] + file + '?v=uvh4', import.meta.url).href;
+const at = (file, kind = 'rodlens') => new URL('../assets/' + HEAD_ASSETS[kind] + '/' + file + '?v=uvh6', import.meta.url).href;
 const RAD = Math.PI / 180;
 /** Unit vectors of a bar in the head frame: along its light and across it. */
 function axes(tilt) { const S = Math.sin(tilt * RAD), C = Math.cos(tilt * RAD); return {S, C, LIGHT: {P: [0, -S, -C], N: [0, S, -C]}, ACROSS: {P: [0, C, -S], N: [0, C, S]}}; }
@@ -20,14 +20,14 @@ const LOOK = {
   mirror: [0xe3e9f2, .55, .16], steel: [0xccd2da, .70, .28], stainless: [0xd3d8df, .70, .32], nickel: [0xcbc4b2, .70, .28], steel_black: [0x4a515d, .35, .46],
   pcb: [0xd59a70, .55, .36], graphite: [0x33373f, .20, .58], silicone: [0xd2553a, 0, .55], white_plastic: [0xe7e8e6, 0, .42], white_plastic2: [0xd6d8d8, 0, .36],
   black_plastic: [0x22252b, 0, .45], gold: [0xe8bd62, .9, .25], tin: [0xc4c8cd, .85, .32], ceramic: [0xf1efe4, 0, .5], thermostat: [0x2f55c8, .1, .42],
-  alu: [0xd5dae1, .62, .34], fan_black: [0x3d424c, .12, .55], fan_rotor: [0x525966, .12, .45], filter_mat: [0xeae5d6, 0, .92],
+  alu: [0xd5dae1, .62, .34], fan_black: [0x3d424c, .12, .55], fan_rotor: [0x525966, .12, .45], filter_mat: [0xeae5d6, 0, .92], poly_black: [0x2c3037, 0, .48],
   violet: [0x8559ee, .28, .38], led_chip: [0xcbb8ff, .1, .4],
   quartz: [0xcfeaff, .05, .06, .30], bk7: [0xbfe6ff, .05, .06, .34], zwb2: [0x3f1aa6, .05, .10, .78], led_glass: [0xe9f0ff, 0, .05, .22],
 };
 const isGlass = key => LOOK[key]?.length > 3;
 
 const library = new Map();
-/** kind: 'rodlens' for the standard head, 'rodfan' for the one with fans. Each is loaded when it is first asked for. */
+/** kind: 'rodlens' for the standard head, 'rodfan' with fans, 'rodbox' without fan, 'rodwater' water-cooled. Each is loaded when it is first asked for. */
 export function getUvHead(kind = 'rodlens') {
   if (!library.has(kind)) library.set(kind, Promise.all([
     new GLTFLoader().loadAsync(at('uvhead.glb', kind)),
@@ -89,7 +89,7 @@ function makeLibrary(root, data) {
     u.bar = /_P(_[fr])?$/.test(u.name) ? 'P' : /_N(_[fr])?$/.test(u.name) ? 'N' : '';
     u.label = data.label[u.part] || u.part;
     u.drawer = u.group.startsWith('drawer_') ? u.bar : '';
-    u.explode = spread(u, LIGHT, ACROSS, data.geo.sink.kind === 'tube');
+    u.explode = spread(u, LIGHT, ACROSS, data.geo.sink.kind);
   }
 
   /** Bar frame of the CAD (x, u, t = -w) to the head frame. */
@@ -203,15 +203,20 @@ function makeLibrary(root, data) {
 }
 
 /** Direction (mm at full spread) in which a part of bar P leaves the assembly. Parts of the housing return null: they fade out. */
-function spread(u, LIGHT, ACROSS, fan) {
-  const n = u.name.replace(/_[PN](_[fr])?$/, ''), bar = u.bar; if (!bar) return null;
+function spread(u, LIGHT, ACROSS, kind) {
+  const n = u.name.replace(/_[PN](_[fr])?$/, ''), bar = u.bar, fan = kind === 'tube';
+  if (kind === 'hood' && /^hood/.test(n)) return new T.Vector3(0, 0, {hood: 116, hood_screws: 138, hoodpad: 46}[n]);          // the hood of both bars lifts off
+  if (!bar) return null;
+  if (kind === 'water') { const x = {fit: -26, fit_ring: -26, hose: -52, elbow: 34, elbow_ring: 34}[n]; if (x) return new T.Vector3(x, 0, 0); }
   const l = LIGHT[bar], a = ACROSS[bar], y = bar === 'P' ? 1 : -1, go = (d, x = 0, c = 0) => new T.Vector3(x, l[1] * d + a[1] * c, l[2] * d + a[2] * c), DRAWER = 78;
   if (fan && u.group !== 'mount') { const v = coolerSpread(n, y); if (v) return v; }
   switch (n) {
     case 'sink': return new T.Vector3(0, 74 * y, 26);
     case 'sinkpad': return new T.Vector3(0, 40 * y, 14);
     case 'sink_screws': return new T.Vector3(0, -40 * y, 14);
-    case 'thermostats': case 'ntc': return new T.Vector3(0, 0, 40);
+    case 'thermostats': case 'ntc': return new T.Vector3(0, 0, kind === 'hood' ? 22 : 40);
+    case 'clip': return new T.Vector3(0, 0, kind === 'hood' ? 28 : 50);
+    case 'clip_screw': return new T.Vector3(0, 0, kind === 'hood' ? 33 : 62);
     case 'carrier': return new T.Vector3(0, 0, 0);
     case 'pad': return go(10);
     case 'pcb': case 'pcb_print': case 'led_body': case 'led_glass': case 'led_chip': case 'term': case 'term_btn': case 'term_pin': return go(24);
@@ -243,11 +248,11 @@ function coolerSpread(n, y) {
 }
 
 /** Parts taken away in the open close-up: everything in front of the glass, seen from the drawer side. */
-export const isFront = u => /^(side_R|side_screws_R|reed_|front_|front_screws_|thumb_|standoffs_|magnets_|mirror_front_|fan_|rotor_|boxin_|m8_)/.test(u.name) || /^mirror_screws_._f$/.test(u.name);
+export const isFront = u => /^(side_R|side_screws_R|reed_|front_|front_screws_|thumb_|standoffs_|magnets_|mirror_front_|fan_|rotor_|boxin_|m8_|elbow_|jumper)/.test(u.name) || /^mirror_screws_._f$/.test(u.name);
 export const isMount = u => u.group === 'mount';
-export const isHousing = u => /^(side_|sidescrew_|cover|coverscrew|liner_|skirt_|m12_)/.test(u.group);
-/** The heatsink, or the tube with its fan and air boxes. */
-export const isSink = u => u.name.startsWith('sink_') && u.part === 'S1' || /^(fan_|rotor_|boxin_|boxout_|m8_)/.test(u.name);
+export const isHousing = u => /^(side_|sidescrew_|cover|coverscrew|liner_|tunnel|skirt_|m12_)/.test(u.group);
+/** The heatsink, the tube with its fan and air boxes, the hood, or fittings and tubes. */
+export const isSink = u => u.name.startsWith('sink_') && u.part === 'S1' || /^(fan_|rotor_|boxin_|boxout_|m8_|hood|fit_|elbow_|hose_|jumper)/.test(u.name);
 
 export function disposeHead(root) {
   root.traverse(o => {

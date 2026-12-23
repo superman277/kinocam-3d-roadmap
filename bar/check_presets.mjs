@@ -1,8 +1,8 @@
 // Run from the repository root with node bar/check_presets.mjs.
 import assert from 'node:assert/strict';
 import {readFileSync as read} from 'node:fs';
-import {unpack} from './js/presets.js';
-import {UV_DESIGN,UV_FAN_DESIGN,B01_DESIGN,NIR_DESIGN,SINKS,OPTICS,b01Optics,thermalGeometry} from './js/lens_config.js';
+import {unpack,traceFile} from './js/presets.js';
+import {UV_DESIGN,UV_FAN_DESIGN,UV_BOX_DESIGN,UV_WATER_DESIGN,B01_DESIGN,NIR_DESIGN,SINKS,OPTICS,b01Optics,thermalGeometry} from './js/lens_config.js';
 import {buildModel} from './js/thermal_core.js';
 import {quickHeat} from './js/quick_heat.js';
 import {makeLoads} from './js/loads.js';
@@ -10,16 +10,17 @@ import {firstNm,stepNm,counts} from './js/flour_spectrum.js';
 import {mWPerCount,referenceMs,referenceE,cameraCounts} from './js/fluorescence.js';
 
 const dir='./bar/assets/presets/',index=JSON.parse(read(dir+'index.json'));
-assert.equal(Object.keys(index).length,50);
+assert.equal(Object.keys(index).length,60);                 // 50 files: three of the new heads share their rays
 assert.ok(Object.values(index).every(i=>i.tj>25&&i.tj<130));
 // the new UV head: one trace per LED count, ray points inside the head or on their way to the flour
-for(const [design,share] of [[UV_DESIGN,.2686],[UV_FAN_DESIGN,.2665]])for(let nLed=4;nLed<=8;nLed++){
-  const key='nichia-'+nLed+'-'+design.optic,{res,lm}=unpack(read(dir+key+'.bin').buffer,index[key],{...design,nLed});
+for(const [design,share,tj] of [[UV_DESIGN,.2686,77],[UV_FAN_DESIGN,.2665,57.8],[UV_BOX_DESIGN,.2665,60.8],[UV_WATER_DESIGN,.2665,36.3]])for(let nLed=4;nLed<=8;nLed++){
+  const key='nichia-'+nLed+'-'+design.optic,{res,lm}=unpack(read(dir+traceFile({...design,nLed})).buffer,index[key],{...design,nLed});
+  if(nLed===8)assert.ok(Math.abs(index[key].tj-tj)<1,key+' stored LED temperature');
   assert.ok(Math.abs(lm.etaBand-index[key].eta)<1e-8&&Math.abs(lm.etaBand-share)<.0015,key);
   assert.ok(res.paths.length>8000&&res.paths.every(p=>p.pts.length>0&&p.pts[0][2]===0));
   assert.ok(lm.prof.length===res.nx&&lm.prof[0]<lm.prof[res.nx>>1]);
 }
-console.log('new UV heads: 10 traces OK');
+console.log('new UV heads: 20 settings OK');
 const near=(a,b,tol=1e-9)=>assert.ok(Math.abs(a-b)<=tol*Math.max(1,Math.abs(b)),a+' is not '+b);
 assert.ok(counts.length===141&&counts.every(v=>v>=0&&v<=255));
 const at450=samples=>{const v=samples.filter((_,i)=>Math.abs(firstNm+stepNm*i-450)<=10).map(s=>s.mean);return v.reduce((a,b)=>a+b)/v.length};

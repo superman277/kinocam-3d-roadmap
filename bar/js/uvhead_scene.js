@@ -6,7 +6,7 @@ import * as T from 'three';
 import {getUvHead, disposeHead, isFront, isMount, isHousing, isSink} from './uvhead.js';
 import {HEADS} from './uvhead_optics.js';
 import {heatSurface} from './heat_look.js';
-import {risingAir, blownAir} from './air.js';
+import {risingAir, blownAir, waterFlow} from './air.js';
 import {weld, weldMaterial, plain, APART} from '../../js/weld.js';
 
 export const OPEN_X = 30;                               // the open view is cut here, between two fins and just past the glass
@@ -14,13 +14,14 @@ const DRAWER_OUT = 132, calm = matchMedia('(prefers-reduced-motion: reduce)');
 const ease = t => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2, clamp01 = v => Math.max(0, Math.min(1, v));
 
 /** Which temperature belongs to a part: carrier, heatsink, rail, rod, filter, lens, board, chip. Everything else keeps its finish. */
-function heatPart(name) {
+const ALSO = {rodbox: {hood: 1, hood_screws: 1, side_L: 1, side_R: 1, side_screws_L: 1, side_screws_R: 1, hoodpad: 0, clip: 0, clip_screw: 0}, rodwater: {fit: 1, fit_ring: 1, elbow: 1, elbow_ring: 1, hose: 1, jumper: 1, cover: 0, cover_screws: 0, clip: 0, clip_screw: 0}};
+function heatPart(name, kind) {
   const n = name.replace(/_[PN](_[fr])?$/, '');
-  return {carrier: 0, sinkpad: 0, sink_screws: 0, thermostats: 0, ntc: 0, sink: 1, rail_a: 2, rail_b: 2, cord_a: 2, cord_b: 2, rod: 3, filter: 4, lens_a: 5, lens_b: 5,
+  return ALSO[kind]?.[n] ?? {carrier: 0, sinkpad: 0, sink_screws: 0, thermostats: 0, ntc: 0, sink: 1, rail_a: 2, rail_b: 2, cord_a: 2, cord_b: 2, rod: 3, filter: 4, lens_a: 5, lens_b: 5,
     pcb: 6, pcb_print: 6, pad: 6, pcb_screws: 6, term: 6, term_btn: 6, term_pin: 6, led_body: 7, led_glass: 7, led_chip: 7}[n];
 }
 
-/** kind: 'rodlens' or 'rodfan'. */
+/** kind: 'rodlens', 'rodfan', 'rodbox' or 'rodwater'. */
 export function createHeadView(kind = 'rodlens') {
   const root = new T.Group();                           // three.x = X, three.y = Z, three.z = -Y
   root.name = 'UV_line_head_view'; root.rotation.x = -Math.PI / 2; root.visible = false;
@@ -30,13 +31,13 @@ export function createHeadView(kind = 'rodlens') {
   let lib = null, model = null, n = 0, parts = [], heatMats = [], heatOn = false, planes = [], heat = null, moving = false, listener = null;
   const solids = new Map();
   const pose = {open: false, sinks: true, mount: true, only: ''}, anim = {explode: {v: 0, to: 0, ms: 1250}, drawer: {v: 0, to: 0, ms: 1100}};
-  const fan = kind === 'rodfan', air = fan ? blownAir() : risingAir({y: 37.17, base: 10, h: 40, z0: 32, len: 150}); root.add(air.mesh);
+  const fan = kind === 'rodfan', wet = kind === 'rodwater', air = fan ? blownAir() : wet ? waterFlow() : kind === 'rodbox' ? risingAir({y: 44.5, base: -2, h: 7, z0: 8, len: 84, x0: -121, n: 18, join: 32}) : risingAir({y: 37.17, base: 10, h: 40, z0: 32, len: 150}); root.add(air.mesh);
 
   async function load() { lib ??= await getUvHead(kind); return lib; }
   function build(count) {
     if (!lib || (model && n === count)) return false;
     clear(); n = count; model = lib.build(n); root.add(model);
-    parts = model.children.map(m => ({m, u: m.userData.unit, finish: m.material, opacity: m.material.opacity, glassy: m.material.transparent, id: heatPart(m.name), heat: null}));
+    parts = model.children.map(m => ({m, u: m.userData.unit, finish: m.material, opacity: m.material.opacity, glassy: m.material.transparent, id: heatPart(m.name, kind), heat: null}));
     const far = Math.max(...parts.map(p => p.u.explode?.length() || 0));
     for (const p of parts) {
       p.delay = p.u.explode ? .34 * (1 - p.u.explode.length() / far) : 0;
@@ -91,14 +92,14 @@ export function createHeadView(kind = 'rodlens') {
     air.clip(list);
   }
   function setHeat(on) { heatOn = on; for (const p of parts) p.m.material = on && heat && p.heat ? p.heat : p.finish; showAir(); }
-  /** Warm air rises along the closed head only: in the open view it would hide the parts. */
-  const showAir = () => { air.mesh.visible = heatOn && air.wanted && !!heat && !pose.open && pose.only !== 'bar' && anim.explode.v < .02; };
+  /** Warm air rises along the closed head only: in the open view it would hide the parts. The water shows in both. */
+  const showAir = () => { air.mesh.visible = heatOn && air.wanted && !!heat && (wet || !pose.open) && pose.only !== 'bar' && anim.explode.v < .02; };
 
   /** Puts every part where the current animation state wants it. */
   function place() {
     const e = anim.explode.v, d = ease(anim.drawer.v) * DRAWER_OUT, gone = 1 - clamp01(e / .42);
     for (const p of parts) {
-      const {m, u} = p, go = u.bar === 'P' ? u.explode : null, k = go ? ease(clamp01((e * 1.34 - p.delay))) : 0;
+      const {m, u} = p, go = u.bar !== 'N' ? u.explode : null, k = go ? ease(clamp01((e * 1.34 - p.delay))) : 0;
       m.position.set(0, 0, 0); if (go) m.position.copy(go).multiplyScalar(k * spreadScale);
       if (u.drawer === 'P') m.position.x += d;
       let show = true, a = 1;
@@ -147,9 +148,9 @@ export function createHeadView(kind = 'rodlens') {
     const st = heat.steady, base = st.room + s.S, set = (k, v) => { uniforms[k].value = v; };
     set('base', base); set('leg', base + st.K.leg * st.f * s.body); set('kCar', st.kc); set('fBody', st.f * s.body); set('fGlass', st.g); uniforms.glassK.value.set(s.rails, s.rod, s.filter, s.lens);
     set('tBoard', s.board); set('tChip', s.chip); set('lo', lo); set('hi', hi);
-    // air: room temperature below, up to two thirds of the way to the fins above them; with fans as calculated
+    // air: room temperature below, up to two thirds of the way to the fins above them; with fans as calculated. Water: as it comes in and as it leaves
     const level = t => (t - lo) / Math.max(1e-3, hi - lo), rise = s.fins - st.room, leaves = fan && st.airOut ? st.room + (st.airOut - st.room) * clamp01(rise / Math.max(1, st.fins - st.room)) : st.room + .62 * rise;
-    air.set(fan ? 1 : clamp01(rise / 14), level(st.room), level(leaves));
+    if (wet) air.set(1, level(s.fins), level(s.fins + st.waterOut - st.fins)); else air.set(fan ? 1 : clamp01(rise / 14), level(st.room), level(leaves));
   }
 
   return {

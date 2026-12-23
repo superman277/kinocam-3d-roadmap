@@ -26,7 +26,7 @@ const LIST = [
   [/^steel$/, 0xc3c6ca, 1, .26, {brushed: .25, cap: 0x7f868e}], [/^stainless$/, 0xc9cbce, 1, .27, {brushed: .25, cap: 0x868d95}], [/^nickel$/, 0xcfc9ba, 1, .24, {cap: 0x8d8f8c}], [/^steel_black$/, 0x2b2e33, .55, .42, {cap: 0x7f868e}],
   [/^pcb$/, 0xc98a5e, .55, .42, {cap: 0xc27d4e}], [/^gold$/, 0xe9bd62, 1, .24, {cap: 0xd1a850}], [/^tin$/, 0xc8cbcf, 1, .30, {cap: 0x9a9fa5}],
   [/^graphite$/, 0x4a4e55, .40, .42, {grain: .6, size: .11, cap: 0x5a6069}], [/^silicone$/, 0xc9482f, 0, .48, {cap: 0xb24029}], [/^red$/, 0xc9482f, 0, .48], [/^seal$/, 0x3d8f8a, 0, .55], [/^rubber$/, 0x25282c, 0, .6], [/^tim$/, 0xb7bcc4, 0, .55], [/^ink$/, 0x474c54, .35, .41, {grain: .6, size: .11, cap: 0x9aa1a9}],
-  [/^board$/, 0x27685f, 0, .40, {coat: .3, cap: 0xb98a5a}], [/^white$/, 0xeeebe2, 0, .46], [/^white_plastic2?$/, 0xe4e4e0, 0, .44, {cap: 0xd4d4d0}], [/^black_plastic$/, 0x1b1d20, 0, .46, {cap: 0x3a3e44}], [/^ceramic$/, 0xf1ede2, 0, .42, {coat: .25, cap: 0xe4dfd2}],
+  [/^board$/, 0x27685f, 0, .40, {coat: .3, cap: 0xb98a5a}], [/^white$/, 0xeeebe2, 0, .46], [/^white_plastic2?$/, 0xe4e4e0, 0, .44, {cap: 0xd4d4d0}], [/^poly_black$/, 0x24272c, 0, .46, {cap: 0x43474e}], [/^black_plastic$/, 0x1b1d20, 0, .46, {cap: 0x3a3e44}], [/^ceramic$/, 0xf1ede2, 0, .42, {coat: .25, cap: 0xe4dfd2}],
   [/^thermostat$/, 0x3459c8, 0, .42, {cap: 0x2c4aa6}], [/^fan_black$/, 0x202327, 0, .50, {cap: 0x3d4249}], [/^fan_rotor$/, 0x2b2f35, 0, .44, {coat: .2, cap: 0x474c54}], [/^filter_mat$/, 0xe6e0cf, 0, .92, {grain: 1, size: .30, cap: 0xd8d1be}], [/^violet$/, 0x7a4ef0, .30, .38, {grain: .5, size: .12, cap: 0x9aa1a9}],
 ];
 /** Clear parts: colour, opacity, colour of a cut, glass (thickness in mm, radius of a round rod, colour depth). */

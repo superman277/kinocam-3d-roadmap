@@ -12,7 +12,7 @@ import {createHeadView, OPEN_X} from './uvhead_scene.js';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {isHead, isFan} from './lens_config.js';
+import {isHead} from './lens_config.js';
 import {turbo, inferno} from './colormaps.js';
 import {densityMesh, SLICES, COVER} from './density.js';
 import {rayBundle} from './ray_bundle.js';
@@ -141,8 +141,8 @@ export function createScene(host) {
   const ko = new THREE.Group();
   scene.add(cad, rays, heat, ductGhost, ko);
   rays.userData.stage = ko.userData.stage = 'glow';          // light and lines: drawn anew in every picture
-  // the new UV head, and the same head with fans. Only the chosen one is loaded and shown
-  const headSet = {rodlens: createHeadView('rodlens'), rodfan: createHeadView('rodfan')};
+  // the new UV heads: standard, with fans, without fan, water-cooled. Only the chosen one is loaded and shown
+  const headSet = Object.fromEntries(['rodlens', 'rodfan', 'rodbox', 'rodwater'].map(kind => [kind, createHeadView(kind)]));
   let head = headSet.rodlens;
   for (const h of Object.values(headSet)) scene.add(h.root);
   // a piece of the 18 x 16 mm gantry rail for the mounting view
@@ -261,8 +261,8 @@ export function createScene(host) {
   const gltfLoader = new GLTFLoader();
   const modelsBase = new URL('../../assets/models/', import.meta.url);
   Promise.all([
-    gltfLoader.loadAsync(new URL('conveyor.glb?v=uvh4', modelsBase).href).catch(() => null),
-    gltfLoader.loadAsync(new URL('gantry.glb?v=uvh4', modelsBase).href).catch(() => null),
+    gltfLoader.loadAsync(new URL('conveyor.glb?v=uvh6', modelsBase).href).catch(() => null),
+    gltfLoader.loadAsync(new URL('gantry.glb?v=uvh6', modelsBase).href).catch(() => null),
   ]).then(([conv, gant]) => {
     if (conv?.scene) {
       const fb = conv.scene.getObjectByName('Flour_Bed');
@@ -544,7 +544,7 @@ export function createScene(host) {
     sec.depth = 0;
     sec.showGizmo = false;
     sec.panelOpen = false;
-    const cy = isFan(design) ? 50 : isHead(design) ? 60 : design ? design.L * Math.cos(design.tilt * Math.PI / 180) + 4 : 32;
+    const cy = isHead(design) ? {rodfan: 50, rodbox: 48, rodwater: 42}[design.optic] ?? 60 : design ? design.L * Math.cos(design.tilt * Math.PI / 180) + 4 : 32;
     // across the line: through the LED next to the middle, not through the joint between the two lens halves
     sec.origin.set(axis === 'x' && design ? -(design.nLed % 2 ? .06 : 50.5 / design.nLed / 2) : 0, cy, 0);
     if (axis === 'x') sec.normal.set(-1, 0, 0);
@@ -740,6 +740,21 @@ export function createScene(host) {
     service: headViews.service,
     mount: {dir: [-1, .30, .62], box: [[-122, 0, -84], [104, 97, 84]]},
   };
+  const boxViews = {                                         // no fan: slim, and the hood reaches over the plugs
+    closeup: {dir: [1, .15, .34], box: [[-10, -2, -50], [30, 95, 50]]},
+    overview: {dir: [1, .34, .70], box: [[-128, 0, -48], [68, 95, 48]]},
+    drawer: {dir: [1, .36, -.52], box: [[-128, 0, -48], [198, 95, 48]]},
+    service: headViews.service,
+    mount: {dir: [-1, .30, .62], box: [[-132, 0, -66], [68, 95, 66]]},
+  };
+  const waterViews = {                                       // the lowest head, with its water tubes at the back
+    closeup: {dir: [1, .15, .34], box: [[-10, -2, -47], [30, 82, 47]]},
+    overview: {dir: [1, .34, .70], box: [[-128, 0, -46], [80, 82, 46]]},
+    drawer: {dir: [1, .36, -.52], box: [[-100, 0, -46], [198, 82, 46]]},
+    service: headViews.service,
+    mount: {dir: [-1, .30, .62], box: [[-137, 0, -66], [80, 82, 66]]},
+  };
+  const viewsOf = d => ({rodfan: fanViews, rodbox: boxViews, rodwater: waterViews})[d?.optic] ?? headViews;
   let lastPreset = 'closeup', manual = false, fly = null, shownOnce = false;
   function preset(name) {
     dirty = true;
@@ -944,7 +959,7 @@ export function createScene(host) {
 
   /** Camera keep-out wedge |Y| < 1.5 + 0.06 Z. */
   function buildKeepout() {
-    const kz = isFan(design) ? 99 : isHead(design) ? 186 : 90, kx = 34;
+    const kz = isHead(design) ? {rodfan: 99, rodbox: 94, rodwater: 81}[design.optic] ?? 186 : 90, kx = 34;
     const verts = new Float32Array([
       -kx, 0, -1.5, kx, 0, -1.5, kx, 0, 1.5, -kx, 0, 1.5,
       -kx, kz, -(1.5 + 0.06 * kz), kx, kz, -(1.5 + 0.06 * kz), kx, kz, 1.5 + 0.06 * kz, -kx, kz, 1.5 + 0.06 * kz]);
@@ -1124,12 +1139,12 @@ export function createScene(host) {
   const dockSpace = w => w > 560 ? Math.min(rightDockPx + 14, w * .5) : 0;
   /** Frames the new head: everything that belongs to the view fits beside the window on the right. */
   function fitView(w, ht, reset) {
-    const name = splitView === 'mount' ? 'mount' : splitView === 'bar' || exploded ? 'service' : drawerOut ? 'drawer' : lastPreset, views = isFan(design) ? fanViews : headViews, v = views[name] || views.closeup;
+    const name = splitView === 'mount' ? 'mount' : splitView === 'bar' || exploded ? 'service' : drawerOut ? 'drawer' : lastPreset, views = viewsOf(design), v = views[name] || views.closeup;
     let box;
-    if (v.box) { const b = name === 'overview' && !showSink ? [[-70, 0, -46], [70, isFan(design) ? 97 : 136, 46]] : v.box; box = new THREE.Box3(new THREE.Vector3(...b[0]), new THREE.Vector3(...b[1])); }
+    if (v.box) { const b = name === 'overview' && !showSink ? [[-70, 0, -46], [70, {rodfan: 97, rodbox: 90, rodwater: 80}[design.optic] ?? 136, 46]] : v.box; box = new THREE.Box3(new THREE.Vector3(...b[0]), new THREE.Vector3(...b[1])); }
     else {                                                   // the bar at full spread
       box = new THREE.Box3(); const t = new THREE.Box3(), k = splitView ? splitGap / 8 : 1;
-      for (const {u} of head.parts) if (u.explode && u.bar === 'P') { const e = u.explode, g = u.geo.boundingBox; t.min.set(g.min.x + e.x * k, g.min.z + e.z * k, -(g.max.y + e.y * k)); t.max.set(g.max.x + e.x * k, g.max.z + e.z * k, -(g.min.y + e.y * k)); box.union(t); }
+      for (const {u} of head.parts) if (u.explode && u.bar !== 'N') { const e = u.explode, g = u.geo.boundingBox; t.min.set(g.min.x + e.x * k, g.min.z + e.z * k, -(g.max.y + e.y * k)); t.max.set(g.max.x + e.x * k, g.max.z + e.z * k, -(g.min.y + e.y * k)); box.union(t); }
       if (box.isEmpty()) return;
     }
     const dir = reset ? new THREE.Vector3(...v.dir).normalize() : camera.position.clone().sub(controls.target).normalize();

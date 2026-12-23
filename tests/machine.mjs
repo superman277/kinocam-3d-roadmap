@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {mountedDimensions, headTable} from '../js/machine_report.js';
-import {UV_DESIGN, NIR_DESIGN, stringPower} from '../bar/js/lens_config.js';
+import {UV_DESIGN, UV_BOX_DESIGN, UV_WATER_DESIGN, NIR_DESIGN, stringPower} from '../bar/js/lens_config.js';
 
 const config = {...JSON.parse(readFileSync('config/dimensions.json', 'utf8')), station_spacing_mm: 160};
 const boxes = {UV: {min: [-100, -77.2, 4], max: [100, 77.2, 182]}, NIR: {min: [-42, 100.5, 11], max: [42, 219.5, 75.6]}};
@@ -22,6 +22,12 @@ for (const H of [230, 400]) {
   for (const part of ['VIS station', 'NIR station']) { const s = rows.find(r => r.part.startsWith(part) && r.part.includes('height ' + H)); assert.ok(s && s.x <= all.x + 1e-9 && s.y <= all.y + 1e-9 && s.zTo <= all.zTo + 1e-9); }
 }
 assert.ok(rows.every(r => !/NaN|undefined/.test(JSON.stringify(r))));
+
+// every head has its own note, and only the water-cooled one brings a cooling unit
+for (const [d, word] of [[UV_BOX_DESIGN, 'never cover it'], [UV_WATER_DESIGN, 'small cooling unit']]) {
+  const list = mountedDimensions(view, {height_mm: 230}, [{...uv, d}, nir]);
+  assert.ok(list.find(r => r.part.includes('UV head as mounted')).note.includes(word)); assert.equal(list.filter(r => r.part.startsWith('Cooling unit')).length, d === UV_WATER_DESIGN ? 1 : 0);
+}
 
 const table = headTable(uv, nir), cell = name => table.find(r => r[0].startsWith(name));
 assert.ok(table.every(r => r.length === 3 && r.every(v => typeof v === 'string' && !/NaN|undefined|null/.test(v))));

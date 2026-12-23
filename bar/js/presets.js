@@ -1,8 +1,11 @@
 import {lineMetrics} from './optics_core.js';
 import {traceConfig,opticsFor,withOptic,checkClearances} from './lens_config.js';
+import {sameLight} from './uvhead_optics.js';
 
-const url=name=>new URL('../assets/presets/'+name+'?v=uvh4',import.meta.url);
+const url=name=>new URL('../assets/presets/'+name+'?v=uvh6',import.meta.url);
 const slug=(d,optic=d.optic)=>[d.led,d.nLed,optic].join('-');
+/** Name of the file with the rays: heads with the same light path share one. */
+export const traceFile=d=>slug(d,sameLight(d.optic))+'.bin';
 let manifest;
 const cache=new Map();
 async function request(name){
@@ -29,13 +32,13 @@ export function unpack(buffer,stats,d){
 export const presetTj=d=>known?.[slug(d)]?.tj??null;
 let known=null;
 export async function preset(d){
-  const key=slug(d);
+  const key=slug(d),file=traceFile(d);
   manifest??=request('index.json').then(r=>r.json()).catch(e=>{manifest=null;throw e});
-  if(!cache.has(key)){
+  if(!cache.has(file)){
     if(cache.size>=6)cache.delete(cache.keys().next().value);
-    cache.set(key,request(key+'.bin').then(r=>r.arrayBuffer()).catch(e=>{cache.delete(key);throw e}));
+    cache.set(file,request(file).then(r=>r.arrayBuffer()).catch(e=>{cache.delete(file);throw e}));
   }
-  const [index,buf]=await Promise.all([manifest,cache.get(key)]);
+  const [index,buf]=await Promise.all([manifest,cache.get(file)]);
   known=index;
   const list={};
   for(const optic of opticsFor(d.led)){

@@ -5,7 +5,7 @@
  * LED -> quartz rod Ø10 -> ZWB2 filter 2 mm -> plano-convex cylinder lens (flat side to the filter) -> flour.
  * The black rails cut the light at their true edges. The two polished end plates at |x| = 25.25 mm send light
  * back into the line; they reach down to 4.2 mm above the flour. Only the direct path counts, light that is
- * reflected back at a glass surface is lost. Same rules as the design calculation (26.9 % with 8 LEDs, 26.7 % for the head with fans).
+ * reflected back at a glass surface is lost. Same rules as the design calculation (26.9 % with 8 LEDs, 26.7 % for the other three heads).
  */
 export const HEAD = Object.freeze({
   L: 45.25, tilt: 31, nLedMax: 8,
@@ -20,8 +20,12 @@ export const HEAD = Object.freeze({
 /** The head with fans: 1 mm more room for the camera on each side, so a steeper angle, slimmer rails, and filter and lens 1 mm further from the rod. */
 export const HEAD_FAN = Object.freeze({...HEAD, L: 46.3, tilt: 32.5, channelEnd: 22.65, nose: 28.2,
   filter: {...HEAD.filter, w0: 23.05}, lens: {...HEAD.lens, w0: 25.15}, clear: {camera: 1.44, metal: 4.02, glass: 13.18}});
-/** By optic of the design: the standard head and the one with fans. */
-export const HEADS = {rodlens: HEAD, rodfan: HEAD_FAN};
+/** By optic of the design. The head without fan and the water-cooled one have the light parts, the angle and the camera gap of the head with fans. */
+export const HEADS = {rodlens: HEAD, rodfan: HEAD_FAN, rodbox: HEAD_FAN, rodwater: HEAD_FAN};
+/** Heads with the same light path share the stored ray traces. */
+export const sameLight = optic => optic === 'rodbox' || optic === 'rodwater' ? 'rodfan' : optic;
+/** Folder in bar/assets with the 3D model and the heat of a head. */
+export const HEAD_ASSETS = {rodlens: 'uvhead', rodfan: 'uvhead-fan', rodbox: 'uvhead-box', rodwater: 'uvhead-water'};
 const F = HEAD.filter, face = 1 - ((F.n - 1) / (F.n + 1)) ** 2;
 export const filterAlpha = (T = F.T) => -Math.log(T / face ** 2) / F.t;
 

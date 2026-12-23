@@ -1,22 +1,27 @@
 // Run node bar/precompute.mjs after changing the fixed head geometry, the optical model or the heat model.
 // Writes one ray trace per station, LED count and optic, plus the steady LED temperature at the standard setting.
-// Run node bar/precompute.mjs head for the new UV head and the one with fans only.
+// Run node bar/precompute.mjs head for the new UV heads only, or node bar/precompute.mjs rodbox (or another optic) for one of them.
 import {mkdirSync, readFileSync, writeFileSync, existsSync} from 'node:fs';
 import {baseFor, opticsFor, withOptic, isHead, traceConfig, thermalGeometry} from './js/lens_config.js';
 import {traceBar, lineMetrics} from './js/optics_core.js';
-import {traceHead} from './js/uvhead_optics.js';
+import {traceHead, sameLight, HEAD_ASSETS} from './js/uvhead_optics.js';
 import {unpackHeat, headHeat} from './js/uvhead_heat.js';
 import {buildModel} from './js/thermal_core.js';
 import {quickHeat} from './js/quick_heat.js';
 import {makeLoads} from './js/loads.js';
-const out = new URL('./assets/presets/',import.meta.url), at=(f,kind)=>new URL('./assets/'+(kind==='rodfan'?'uvhead-fan':'uvhead')+'/'+f,import.meta.url);
+const out = new URL('./assets/presets/',import.meta.url), at=(f,kind)=>new URL('./assets/'+HEAD_ASSETS[kind]+'/'+f,import.meta.url);
 mkdirSync(out,{recursive:true});
 const only=process.argv[2], file=new URL('index.json',out);
 const index = existsSync(file)?JSON.parse(readFileSync(file)):{};
-const heat=Object.fromEntries(['rodlens','rodfan'].map(kind=>{const b=readFileSync(at('heat.bin',kind));return [kind,unpackHeat(JSON.parse(readFileSync(at('heat.json',kind))),b.buffer.slice(b.byteOffset,b.byteOffset+b.length))]}));
+const heat=Object.fromEntries(Object.keys(HEAD_ASSETS).map(kind=>{const b=readFileSync(at('heat.bin',kind));return [kind,unpackHeat(JSON.parse(readFileSync(at('heat.json',kind))),b.buffer.slice(b.byteOffset,b.byteOffset+b.length))]}));
 for(const led of ['nichia','nir']) for(let nLed=4;nLed<=8;nLed++) for(const optic of opticsFor(led)){
   const d={...withOptic(baseFor(led,optic),optic), nLed}, key=[led,nLed,optic].join('-');
-  if(only==='head'&&!isHead(d))continue;
+  if(only==='head'?!isHead(d):only&&only!==optic)continue;
+  const shared=sameLight(optic);
+  if(shared!==optic){                                          // same light path: the rays of the other head, its own temperature
+    index[key]={...index[[led,nLed,shared].join('-')],tj:+headHeat(heat[optic],d).tj.toFixed(2)};
+    console.log(key,'rays of',shared,'chip',index[key].tj.toFixed(1)+' °C');continue;
+  }
   const res=(isHead(d)?traceHead:traceBar)(traceConfig(d),{nRays:1000000,seed:1,keepPaths:8192});
   const {map,filtMap,paths,cfg,...stats}=res;
   // Keep radiometry separate from display paths. Coordinates are signed in hundredths of a mm.

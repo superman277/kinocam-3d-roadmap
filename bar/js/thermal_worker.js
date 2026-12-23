@@ -1,9 +1,9 @@
 // 0.5 mm voxel heat model of one bar (half, x >= 0) off the main thread: build, steady state, then 60 min warm-up.
-import {buildModel, steady, transient} from './thermal_core.js?v=uvh4';
-import {thermalGeometry} from './lens_config.js?v=uvh4';
-import {makeLoads} from './loads.js?v=uvh4';
+import {buildModel, steady, transient} from './thermal_core.js?v=uvh6';
+import {thermalGeometry} from './lens_config.js?v=uvh6';
+import {makeLoads} from './loads.js?v=uvh6';
 
-import {quickHeat} from './quick_heat.js?v=uvh4';
+import {quickHeat} from './quick_heat.js?v=uvh6';
 
 let kept = null;
 /** The model of a bar is kept: another room temperature or more air only changes how the heat leaves it. */

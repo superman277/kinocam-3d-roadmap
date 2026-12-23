@@ -4,16 +4,19 @@
  * follows still-air convection between the fins plus radiation. Warm-up: seven masses per bar. Nothing has been measured yet.
  * Head with fans (assets/uvhead-fan): the tube follows the thermal resistance calculated for the chosen air flow, simulated or, as the
  * safe case, only as good as the data sheet of the tube with poor contacts.
+ * Head without fan (assets/uvhead-box): the hood gives the heat to rising air (temperature difference to the power 1.25) and as radiation.
+ * Water-cooled head (assets/uvhead-water): the water follows the small cooling unit, everything above it the flow. Both simulated or pessimistic.
  */
 import {turbo} from './colormaps.js';
+import {HEAD_ASSETS} from './uvhead_optics.js';
 
-const DIR = {rodlens: '../assets/uvhead/', rodfan: '../assets/uvhead-fan/'};
-const at = (file, kind) => new URL(DIR[kind] + file + '?v=uvh4', import.meta.url).href;
+const at = (file, kind) => new URL('../assets/' + HEAD_ASSETS[kind] + '/' + file + '?v=uvh6', import.meta.url).href;
 export const HEAD_T_END = 7200;                         // the big heatsinks need more than an hour
-/** Length of the warm-up curve in s: the small tubes with fans are warm after about 20 minutes. */
-export const headEnd = kind => kind === 'rodfan' ? 3600 : HEAD_T_END;
+/** Length of the warm-up curve in s: the small tubes with fans and the water are warm after about 20 minutes. */
+export const headEnd = kind => kind === 'rodfan' || kind === 'rodwater' ? 3600 : HEAD_T_END;
 const R_JS = 3.9, R_JS_WORST = 5.7, R_BOARD = 1.7;      // K/W: LED typical / worst, board layer under one LED
 const PAD_DROP = .4, LOST = .576;                       // K over the graphite pad at the reference heat; share of the UV that stays in the head
+const WATER = 66.2;                                     // W/K that one l/min of coolant carries
 
 const store = new Map();
 export function loadHeat(kind = 'rodlens') {
@@ -39,9 +42,16 @@ export function finHeat(dT, room, H = .15) {
   const rad = .85 * 5.67e-8 * .1 * H * ((room + dT + 273.15) ** 4 - (room + 273.15) ** 4);
   return 2 * (h * 9 * (2 * hf + 6e-3) * H * eta * dT + .59 * Ra ** .25 * k / H * (8 * 1.5e-3 + 2 * 5e-3) * H * dT + rad);
 }
-function finRise(P, room) {
+/** Heat (W) of one bar that the hood of the head without fan gives away at a mean rise T. t: one of the two calculated cases. */
+export function hoodHeat(T, room, t) {
+  if (T <= 0) return 0;
+  const r4 = (a, b) => (a + 273.15) ** 4 - (b + 273.15) ** 4;
+  return t.conv * (T / t.S) ** 1.25 + t.rad * r4(room + T, room) / r4(25 + t.S, 25);
+}
+/** Rise at which a cooler gives away P. */
+function riseFor(P, give) {
   let lo = 0, hi = 150;
-  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (finHeat(m, room) < P) lo = m; else hi = m; }
+  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (give(m) < P) lo = m; else hi = m; }
   return (lo + hi) / 2;
 }
 
@@ -49,21 +59,26 @@ function finRise(P, room) {
 function between(q, v, x) { let i = 0; while (i + 2 < q.length && q[i + 1] < x) i++; const t = Math.max(0, Math.min(1, (x - q[i]) / (q[i + 1] - q[i]))); return v[i] + (v[i + 1] - v[i]) * t; }
 /** What the cooler of this head does: rise of its mean temperature for a heat in W, heat it gives away at a rise, and K above it at the reference heat. */
 function cooler(D, d) {
-  if (!D.fan) return {rise: P => finRise(P, d.ambient), give: T => finHeat(T, d.ambient), board: D.board, leg: D.leg, carrier: D.carrier};
+  if (D.box) { const t = d.safe ? D.box.safe : D.box.sim, give = T => hoodHeat(T, d.ambient, t); return {rise: P => riseFor(P, give), give, board: t.board, leg: t.leg, carrier: t.carrier, probe: t.probe}; }
+  if (D.water) {                                             // both bars, the pump and perhaps the NIR lamp warm the same water
+    const W = D.water, t = d.safe ? W.safe : W.sim, UA = d.safe ? W.unitWorst : W.unit, flow = (d.flow ?? W.q0) * (d.safe ? W.worse : 1), own = (W.pump + (d.nirOn ? W.nir : 0)) / UA, warms = 1 / (WATER * flow), k = 2 / UA + warms, v = x => between(W.q, t[x], flow);
+    return {rise: P => k * P + own, give: T => (T - own) / k, board: v('board'), leg: v('leg'), carrier: v('carrier'), probe: v('probe'), flow, warms};
+  }
+  if (!D.fan) { const give = T => finHeat(T, d.ambient); return {rise: P => riseFor(P, give), give, board: D.board, leg: D.leg, carrier: D.carrier}; }
   const t = d.safe ? D.fan.safe : D.fan.sim, v = k => between(D.fan.q, t[k], d.airQ ?? D.fan.q0), R = v('R');
   return {R, rise: P => P * R, give: T => T / R, board: v('board'), leg: v('leg'), carrier: v('carrier'), probe: v('probe'), air: v('air')};
 }
 
-/** Steady state and warm-up of one bar. d: {nLed, current, ambient}, with fans also {airQ, safe}. */
+/** Steady state and warm-up of one bar. d: {nLed, current, ambient}, with fans also {airQ, safe}, without fan {safe}, with water {flow, nirOn, safe}. */
 export function headHeat(D, d) {
-  const a = d.current, n = d.nLed, room = d.ambient, ref = D.heat, K = cooler(D, d), tEnd = D.fan ? 3600 : HEAD_T_END;
+  const a = d.current, n = d.nLed, room = d.ambient, ref = D.heat, K = cooler(D, d), tEnd = D.fan || D.water ? 3600 : HEAD_T_END;
   let chip = room + 50, e, led, lost, P, S, f;
   for (let i = 0; i < 12; i++) {
     e = ledAt(a, chip); led = n * (e.pEl - e.pOpt); lost = n * e.pOpt * LOST; P = led + lost; S = K.rise(P); f = P / (ref.led + ref.lost);
     chip = room + S + K.board * f + PAD_DROP * led / ref.led + (led / n) * (R_JS + R_BOARD);
   }
   const g = lost / ref.lost, q = led / n, seat = room + S + K.board * f, board = seat + PAD_DROP * led / ref.led, leg = room + S + K.leg * f;
-  const st = {room, a, n, S, f, g, q, led, lost, P, seat, board, leg, fins: room + S, chip, worst: board + q * (R_JS_WORST + R_BOARD), carrier: room + S + K.carrier * f, K, kc: K.carrier / D.carrier, airOut: D.fan ? room + K.air * P : null, probe: D.fan ? room + S + K.probe * f : null,
+  const st = {room, a, n, S, f, g, q, led, lost, P, seat, board, leg, fins: room + S, chip, worst: board + q * (R_JS_WORST + R_BOARD), carrier: room + S + K.carrier * f, K, kc: K.carrier / D.carrier, airOut: D.fan ? room + K.air * P : null, probe: K.probe === undefined ? null : room + S + K.probe * f, waterOut: D.water ? room + S + K.warms * P : null, flow: K.flow ?? null,
     rails: leg + D.rails * g, rod: leg + D.rod * g, filter: leg + D.filter * g, filterEdge: leg + D.filterEdge * g, lens: leg + D.lens * g, pEl: n * e.pEl, pOpt: n * e.pOpt};
   // ---- warm-up: heatsink, carrier, board, rails, rod, filter, lens
   const J = D.J, Pf = ref.filter * g, Pl = .45 * Pf, Tc = st.carrier - room;
@@ -148,14 +163,20 @@ export function sectionAcross(ctx, H, s, lo, hi, {bars = [1, -1], x = 3.16, res 
   for (const b of bars) {
     const P = (u, w) => { const [y, z] = headYZ(u, w, g); return [b * y, -z]; }, out = [], uw = pts => pts.map(p => P(...p));
     const add = (pts, value, r = res) => out.push([pts, value, r]);
-    const k = g.sink, tube = k.kind === 'tube', y0 = k.y, z0 = k.z0, z1 = k.z0 + k.len, rect = (ya, yb, za, zb) => [[b * ya, -za], [b * yb, -za], [b * yb, -zb], [b * ya, -zb]], inBar = f => (X, Y) => { const [u, w] = headUW(b * X, -Y, g); return f(u, w); };
+    const k = g.sink, tube = k.kind === 'tube', hood = k.kind === 'hood', water = k.kind === 'water', plain = !k.kind, y0 = k.y, z0 = k.z0, z1 = k.z0 + k.len, rect = (ya, yb, za, zb) => [[b * ya, -za], [b * yb, -za], [b * yb, -zb], [b * ya, -zb]], inBar = f => (X, Y) => { const [u, w] = headUW(b * X, -Y, g); return f(u, w); };
     if (tube) {                                              // closed tube, the fins are inside
       const p = poly(rect(y0, y0 + k.h, z0, z1)); p.addPath(poly(k.hole.map(([y, z]) => [b * y, -z]))); out.push([rect(y0, y0 + k.h, z0, z1), (X, Y) => T.sink(x, Math.abs(X), -Y), .5, p]);
-    } else {
+    } else if (hood) {                                       // roof, bend and side wall; the cut runs through the opening for the camera
+      add(hoodOutline(k).map(([y, z]) => [b * y, -z]), (X, Y) => T.sink(x, Math.abs(X), -Y), .5);
+    } else if (plain) {
     if (fins) add(rect(y0 + k.base, y0 + k.h, z0, z1), (X, Y) => T.sink(x, X, -Y) - .3, 1);
     add(rect(y0, y0 + k.base, z0, z1), (X, Y) => T.sink(x, X, -Y), 1);
     }
-    add(g.carrier.map(([y, z]) => [b * y, -z]), (X, Y) => T.carrier(x, X, -Y), 1);
+    const body = g.carrier.map(([y, z]) => [b * y, -z]);
+    if (water) {                                             // the channel is a hole in the carrier, filled with water
+      const ring = arc(b * k.y, -k.z, k.d / 2, 0, 2 * Math.PI, 40), p = poly(body); p.addPath(poly(ring)); out.push([body, (X, Y) => T.carrier(x, X, -Y), 1, p]);
+      add(ring, () => s.fins, .4);
+    } else add(body, (X, Y) => T.carrier(x, X, -Y), 1);
     if (glass) {
     add(uw([[-12.3, -2.33], [12.3, -2.33], [12.3, -.73], [-12.3, -.73]]), () => T.board, 1);
     add(uw([[-1.75, -.68], [1.75, -.68], [1.75, .55], [-1.75, .55]]), () => T.chip, 1);
@@ -169,14 +190,19 @@ export function sectionAcross(ctx, H, s, lo, hi, {bars = [1, -1], x = 3.16, res 
     }
     // housing: no heat calculated, only its outline
     ctx.fillStyle = neutral;
-    for (const r of tube ? [rect(10.6, 12.1, 52, 92.9), rect(38.7, 40.2, 8, 30.9), rect(10.4, 38.65, 93.5, 95), rect(37.15, 38.65, 80.8, 95)] : [rect(12.6, 14.1, 57, 130.3), rect(38.7, 40.2, 8, 30.9), rect(12.4, 36.6, 131.9, 133.4)]) ctx.fill(poly(r));
+    for (const r of hood ? [rect(10.6, 12.1, 52, 87.9)] : water ? [rect(10.6, 12.1, 52, 75.9), rect(38.7, 40.2, 8, 30.9), rect(10.4, 38.4, 76.5, 78.4)] : tube ? [rect(10.6, 12.1, 52, 92.9), rect(38.7, 40.2, 8, 30.9), rect(10.4, 38.65, 93.5, 95), rect(37.15, 38.65, 80.8, 95)] : [rect(12.6, 14.1, 57, 130.3), rect(38.7, 40.2, 8, 30.9), rect(12.4, 36.6, 131.9, 133.4)]) ctx.fill(poly(r));
     for (const [pts, value, r, own] of out) {
       const path = own ?? poly(pts), h = paintPart(ctx, path, boxOf(pts), value, lo, hi, r); if (h.hot > best.hot) best = h;
       ctx.strokeStyle = edge; ctx.lineWidth = line; ctx.stroke(path);
     }
-    if (fins && !tube) { ctx.strokeStyle = 'rgba(6,8,12,.35)'; ctx.lineWidth = line; ctx.beginPath(); ctx.moveTo(b * (y0 + k.base), -z0); ctx.lineTo(b * (y0 + k.base), -z1); ctx.stroke(); }
+    if (fins && plain) { ctx.strokeStyle = 'rgba(6,8,12,.35)'; ctx.lineWidth = line; ctx.beginPath(); ctx.moveTo(b * (y0 + k.base), -z0); ctx.lineTo(b * (y0 + k.base), -z1); ctx.stroke(); }
   }
   return best;
+}
+/** Hood of the head without fan at a cut through the opening for the camera: roof, bend, side wall (Y, Z), one side. */
+function hoodOutline(k) {
+  const c = k.y - k.r, zc = k.zi - k.r, turn = (r, a0, a1) => arc(c, zc, r, a0, a1, 10), q = Math.PI / 2;
+  return [[k.open[1] / 2, k.zi], [k.open[1] / 2, k.top], ...turn(k.r + k.t, q, 0), [k.y + k.t, k.z0], [k.y, k.z0], ...turn(k.r, 0, q)];
 }
 export const lensOutline = g => { const c = g.lensW0 + g.lensCT - g.lensR, h = g.lensWidth / 2, a = Math.asin(h / g.lensR); return [[-h, g.lensW0], [h, g.lensW0], ...arc(0, c, g.lensR, Math.PI / 2 - a, Math.PI / 2 + a, 24)]; };
 
@@ -184,14 +210,16 @@ export const lensOutline = g => { const c = g.lensW0 + g.lensCT - g.lensR, h = g
 export function sectionAlong(ctx, H, s, lo, hi, {top = 112, line = .18, res = .5} = {}) {
   const g = H.geo, {SI, LL} = turn(g), T = H.field(s), Yw = w => -(LL - w), k = g.sink; let best = {hot: -Infinity};
   const yz = w => headYZ(0, w, g), wOf = y => LL - y / SI;                       // the axis leaves the carrier and enters the heatsink here
-  const wBack = wOf(37), w0 = wOf(k.y), w1 = wOf(k.y + k.base), wt = LL - top, add = (x0, x1, wa, wb, value, r = res) => {
+  const wBack = wOf(k.back ?? 37), w0 = wOf(k.y), w1 = wOf(k.y + (k.base ?? k.t ?? 0)), wt = LL - top, add = (x0, x1, wa, wb, value, r = res) => {
     const pts = [[x0, Yw(wa)], [x1, Yw(wa)], [x1, Yw(wb)], [x0, Yw(wb)]], path = poly(pts), h = paintPart(ctx, path, boxOf(pts), value, lo, hi, r); if (h.hot > best.hot) best = h;
     ctx.strokeStyle = 'rgba(6,8,12,.5)'; ctx.lineWidth = line; ctx.stroke(path);
   }, W = Y => LL + Y;
   if (k.kind === 'tube') {                                   // the axis runs up through the closed tube: its walls and fins are bars along the line
     const metal = w => { const [y, z] = yz(w); return y > k.y && y < k.y + k.h && z > k.z0 && z < k.z0 + k.len && !within(k.hole, y, z); };
     let from = null; for (let w = w0; w > wt; w -= .1) { const on = metal(w); if (on && from === null) from = w; if (from !== null && (!on || w - .1 <= wt)) { add(k.x0, k.x1, w, from, (X, Y) => { const [y, z] = yz(W(Y)); return T.sink(X, y, z); }, 1); from = null; } }
-  } else {
+  } else if (k.kind === 'hood') {                            // only the side wall of the hood lies behind the carrier
+    add(k.x0, k.x1, w1, w0, (X, Y) => { const [y, z] = yz(W(Y)); return T.sink(X, y, z); }, 1);
+  } else if (!k.kind) {
   for (let i = 0; i < 18; i++) { const c = -85 + 10 * i; add(c - 1.35, c + 1.35, wt, w1, (X, Y) => { const [y, z] = yz(W(Y)); return T.sink(X, y, z) - .3; }, 1); }
   for (const m of [-1, 1]) add(m > 0 ? 92.6 : -100, m > 0 ? 100 : -92.6, wt, w1, (X, Y) => { const [y, z] = yz(W(Y)); return T.sink(X, y, z) - .3; }, 1);
   add(-100, 100, w1, w0, (X, Y) => { const [y, z] = yz(W(Y)); return T.sink(X, y, z); }, 1);

@@ -4,59 +4,59 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="../assets/kinocam_visualizer.ico"><title>KinoCam | UV and NIR light heads</title>
-  <link rel="stylesheet" href="../css/style.css?v=uvh4">
-  <link rel="stylesheet" href="css/rodlens.css?v=uvh4">
+  <link rel="stylesheet" href="../css/style.css?v=uvh6">
+  <link rel="stylesheet" href="css/rodlens.css?v=uvh6">
   <!-- one place for the file versions: change the ending here and everything is fetched fresh -->
   <script type="importmap">
 {
   "imports": {
     "three": "../vendor/cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
     "three/addons/": "../vendor/cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
-    "./js/air.js": "./js/air.js?v=uvh4",
-    "./js/bar.js": "./js/bar.js?v=uvh4",
-    "./js/blower.js": "./js/blower.js?v=uvh4",
-    "./js/colormaps.js": "./js/colormaps.js?v=uvh4",
-    "./js/density.js": "./js/density.js?v=uvh4",
-    "./js/floating_windows.js": "./js/floating_windows.js?v=uvh4",
-    "./js/dust.js": "./js/dust.js?v=uvh4",
-    "./js/flour_spectrum.js": "./js/flour_spectrum.js?v=cal1",
-    "./js/flow.js": "./js/flow.js?v=uvh4",
-    "./js/fluorescence.js": "./js/fluorescence.js?v=cal1",
-    "./js/head_dims.js": "./js/head_dims.js?v=uvh4",
-    "./js/heat_look.js": "./js/heat_look.js?v=uvh4",
-    "./js/lens_config.js": "./js/lens_config.js?v=uvh4",
-    "./js/loads.js": "./js/loads.js?v=uvh4",
-    "./js/optics_core.js": "./js/optics_core.js?v=uvh4",
-    "./js/presets.js": "./js/presets.js?v=uvh4",
-    "./js/quick_heat.js": "./js/quick_heat.js?v=uvh4",
-    "./js/ray_bundle.js": "./js/ray_bundle.js?v=uvh4",
-    "./js/scene.js": "./js/scene.js?v=uvh4",
-    "./js/split.js": "./js/split.js?v=uvh4",
-    "./js/stack.js": "./js/stack.js?v=uvh4",
-    "./js/thermal_core.js": "./js/thermal_core.js?v=uvh4",
-    "./js/uvhead.js": "./js/uvhead.js?v=uvh4",
-    "./js/uvhead_heat.js": "./js/uvhead_heat.js?v=uvh4",
-    "./js/uvhead_optics.js": "./js/uvhead_optics.js?v=uvh4",
-    "./js/uvhead_scene.js": "./js/uvhead_scene.js?v=uvh4",
-    "./js/voxel_surface.js": "./js/voxel_surface.js?v=uvh4",
-    "../js/dims.js": "../js/dims.js?v=uvh4",
-    "../js/drawer_follow.js": "../js/drawer_follow.js?v=uvh4",
-    "../js/effi_section.js": "../js/effi_section.js?v=uvh4",
-    "../js/ink.js": "../js/ink.js?v=uvh4",
-    "../js/morph.js": "../js/morph.js?v=uvh4",
-    "../js/num_field.js": "../js/num_field.js?v=uvh4",
-    "../js/shaders.js": "../js/shaders.js?v=uvh4",
-    "../js/flight.js": "../js/flight.js?v=uvh4",
-    "../js/physics_engine.js": "../js/physics_engine.js?v=uvh4",
-    "../js/high.js": "../js/high.js?v=uvh4",
-    "../js/holder.js": "../js/holder.js?v=uvh4",
-    "../js/bench.js": "../js/bench.js?v=uvh4",
-    "../js/corners.js": "../js/corners.js?v=uvh4",
-    "../js/finishes.js": "../js/finishes.js?v=uvh4",
-    "../js/look.js": "../js/look.js?v=uvh4",
-    "../js/stage.js": "../js/stage.js?v=uvh4",
-    "../js/weld.js": "../js/weld.js?v=uvh4",
-    "../js/band_solver.js": "../js/band_solver.js?v=uvh4"
+    "./js/air.js": "./js/air.js?v=uvh6",
+    "./js/bar.js": "./js/bar.js?v=uvh6",
+    "./js/blower.js": "./js/blower.js?v=uvh6",
+    "./js/colormaps.js": "./js/colormaps.js?v=uvh6",
+    "./js/density.js": "./js/density.js?v=uvh6",
+    "./js/floating_windows.js": "./js/floating_windows.js?v=uvh6",
+    "./js/dust.js": "./js/dust.js?v=uvh6",
+    "./js/flour_spectrum.js": "./js/flour_spectrum.js?v=uvh6",
+    "./js/flow.js": "./js/flow.js?v=uvh6",
+    "./js/fluorescence.js": "./js/fluorescence.js?v=uvh6",
+    "./js/head_dims.js": "./js/head_dims.js?v=uvh6",
+    "./js/heat_look.js": "./js/heat_look.js?v=uvh6",
+    "./js/lens_config.js": "./js/lens_config.js?v=uvh6",
+    "./js/loads.js": "./js/loads.js?v=uvh6",
+    "./js/optics_core.js": "./js/optics_core.js?v=uvh6",
+    "./js/presets.js": "./js/presets.js?v=uvh6",
+    "./js/quick_heat.js": "./js/quick_heat.js?v=uvh6",
+    "./js/ray_bundle.js": "./js/ray_bundle.js?v=uvh6",
+    "./js/scene.js": "./js/scene.js?v=uvh6",
+    "./js/split.js": "./js/split.js?v=uvh6",
+    "./js/stack.js": "./js/stack.js?v=uvh6",
+    "./js/thermal_core.js": "./js/thermal_core.js?v=uvh6",
+    "./js/uvhead.js": "./js/uvhead.js?v=uvh6",
+    "./js/uvhead_heat.js": "./js/uvhead_heat.js?v=uvh6",
+    "./js/uvhead_optics.js": "./js/uvhead_optics.js?v=uvh6",
+    "./js/uvhead_scene.js": "./js/uvhead_scene.js?v=uvh6",
+    "./js/voxel_surface.js": "./js/voxel_surface.js?v=uvh6",
+    "../js/dims.js": "../js/dims.js?v=uvh6",
+    "../js/drawer_follow.js": "../js/drawer_follow.js?v=uvh6",
+    "../js/effi_section.js": "../js/effi_section.js?v=uvh6",
+    "../js/ink.js": "../js/ink.js?v=uvh6",
+    "../js/morph.js": "../js/morph.js?v=uvh6",
+    "../js/num_field.js": "../js/num_field.js?v=uvh6",
+    "../js/shaders.js": "../js/shaders.js?v=uvh6",
+    "../js/flight.js": "../js/flight.js?v=uvh6",
+    "../js/physics_engine.js": "../js/physics_engine.js?v=uvh6",
+    "../js/high.js": "../js/high.js?v=uvh6",
+    "../js/holder.js": "../js/holder.js?v=uvh6",
+    "../js/bench.js": "../js/bench.js?v=uvh6",
+    "../js/corners.js": "../js/corners.js?v=uvh6",
+    "../js/finishes.js": "../js/finishes.js?v=uvh6",
+    "../js/look.js": "../js/look.js?v=uvh6",
+    "../js/stage.js": "../js/stage.js?v=uvh6",
+    "../js/weld.js": "../js/weld.js?v=uvh6",
+    "../js/band_solver.js": "../js/band_solver.js?v=uvh6"
   }
 }
 </script>
@@ -156,10 +156,16 @@
                     <li><b>ZWB2 filter</b><span>50 × 12 × 2 mm</span></li>
                     <li><b>Cylinder lens</b><span>2 × <a href="https://www.edmundoptics.eu/p/125mm-h-x-25mm-l-x-20mm-fl-uncoated-cylinder-lens/22728/" target="_blank" rel="noopener">Edmund 68-031 ↗</a></span></li>
                     <li class="only-still"><b>Heatsink</b><span>Fischer SK 47, 200 × 150 mm</span></li>
+                    <li class="only-box"><b>Cooler</b><span>the hood itself: one folded sheet of aluminium 5005, 3 mm. No fan</span></li>
+                    <li class="only-water"><b>Cooler</b><span>water in a Ø6 mm channel through each carrier, small unit with radiator, pump and two fans outside</span></li>
                     <li class="only-fan"><b>Cooler</b><span>closed tube Fischer LAM 4, 40 × 40 × 100 mm, with 24 V fan IP68</span></li>
                   </ol>
                   <p class="list-note">Rod, filter and lens come out in one drawer after one thumb screw. The LED board is held by six screws and two push-in terminals.</p>
                   <p class="list-note only-fan">Half as high as the standard head (91 mm), 1.7 kg, and 1 mm more room for the camera on each side.</p>
+                  <p class="list-note only-box">Made for less light: 1.5 W/cm² in the middle of the line for hours, 2.0 for up to 10 minutes. 88 × 89 × 184 mm, 1.4 kg, smooth outside. It needs over an hour to get warm.</p>
+                  <p class="list-note only-water">Made for less light: 1.5 or 2.0 W/cm² in the middle of the line for hours. 74 × 86 × 154 mm, 1.0 kg. Warm within minutes. The NIR lamp can use the same cooling unit.</p>
+                  <div class="doc-links only-box"><a href="../docs/uv-head-no-fan/UV_head_without_fan_simulation_report.pdf" target="_blank" rel="noopener">Simulation report ↗</a><a href="../docs/uv-head-no-fan/UV_line_head_build_and_service_guide.pdf" target="_blank" rel="noopener">Build guide ↗</a><a href="../docs/uv-head-no-fan/UV_line_head_drawings.pdf" target="_blank" rel="noopener">Drawings ↗</a><a href="../docs/uv-head-no-fan/UV_line_head_without_fan.step" download>STEP ↓</a></div>
+                  <div class="doc-links only-water"><a href="../docs/uv-head-water/UV_head_water_cooled_simulation_report.pdf" target="_blank" rel="noopener">Simulation report ↗</a><a href="../docs/uv-head-water/UV_line_head_build_and_service_guide.pdf" target="_blank" rel="noopener">Build guide ↗</a><a href="../docs/uv-head-water/UV_line_head_drawings.pdf" target="_blank" rel="noopener">Drawings ↗</a><a href="../docs/uv-head-water/UV_line_head_water_cooled.step" download>STEP ↓</a></div>
                   <div class="doc-links only-fan"><a href="../docs/uv-head-fan/UV_head_with_fans_simulation_report.pdf" target="_blank" rel="noopener">Simulation report ↗</a><a href="../docs/uv-head-fan/UV_line_head_build_and_service_guide.pdf" target="_blank" rel="noopener">Build guide ↗</a><a href="../docs/uv-head-fan/UV_line_head_drawings.pdf" target="_blank" rel="noopener">Drawings ↗</a><a href="../docs/uv-head-fan/UV_line_head_with_fans.step" download>STEP ↓</a></div>
                   <div class="doc-links only-still"><a href="../docs/uv-head/UV_line_head_build_and_service_guide.pdf" target="_blank" rel="noopener">Build guide ↗</a><a href="../docs/uv-head/UV_line_head_drawings.pdf" target="_blank" rel="noopener">Drawings ↗</a><a href="../docs/uv-head/UV_line_head.step" download>STEP ↓</a></div>
                 </div>
@@ -328,7 +334,7 @@
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 2.8v8.6"/><circle cx="10" cy="14.2" r="2.8"/><path d="M13.5 4.5h2M13.5 7.5h2M13.5 10.5h2"/></svg>
               <span>Heat</span>
             </button>
-            <button class="rail-btn" type="button" data-th-drawer="sink" title="Heatsink and blower" aria-pressed="false">
+            <button class="rail-btn" type="button" data-th-drawer="sink" title="Cooler" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 16h14"/><path d="M5 16V6M8 16V4M11 16V4M14 16V6"/></svg>
               <span>Sink</span>
             </button>
@@ -358,7 +364,7 @@
               <section id="th-kpis" class="lab-kpis">
                 <div class="lab-kpi"><span class="lab-kpi__lbl" id="kpi-led-lbl">Steady LED</span><strong class="lab-kpi__val" id="kpi-led">…</strong></div>
                 <div class="lab-kpi"><span class="lab-kpi__lbl"><span class="plain-only">Warm after</span><span class="expert">95 % warm-up</span></span><strong class="lab-kpi__val" id="kpi-warmup">…</strong></div>
-                <div class="lab-kpi"><span class="lab-kpi__lbl">Heatsink</span><strong class="lab-kpi__val" id="kpi-sink">…</strong></div>
+                <div class="lab-kpi"><span class="lab-kpi__lbl" id="kpi-sink-lbl">Heatsink</span><strong class="lab-kpi__val" id="kpi-sink">…</strong></div>
                 <div class="lab-kpi"><span class="lab-kpi__lbl">Board</span><strong class="lab-kpi__val" id="kpi-board">…</strong></div>
               </section>
               <details class="fold" open>
@@ -388,7 +394,7 @@
                   </div>
                   <div class="ctrl__row"><span class="ctrl__label"><span class="plain-only">Cut the model open</span><span class="expert">Cut 3D at LED</span></span>
                     <label class="adv-toggle adv-toggle--compact"><input id="chk-cut" type="checkbox"><span class="adv-toggle__track"></span></label></div>
-                  <div class="ctrl__row only-new"><span class="ctrl__label" title="Explanation only: the streaks show the way of the air, not its speed"><span class="only-still">Rising warm air, Full Head</span><span class="only-fan">Cooling air, Full Head</span></span>
+                  <div class="ctrl__row only-new"><span class="ctrl__label" title="Explanation only: the streaks show the way of the air or the water, not its speed"><span class="only-still">Rising warm air, Full Head</span><span class="only-fan">Cooling air, Full Head</span><span class="only-box">Rising warm air, Full Head</span><span class="only-water">Way of the water</span></span>
                     <label class="adv-toggle adv-toggle--compact"><input id="chk-air" type="checkbox" checked><span class="adv-toggle__track"></span></label></div>
                   <div class="ctrl__row"><span class="ctrl__label">Colour scale</span>
                     <div class="seg" role="group" aria-label="Colour scale" id="seg-scale">
@@ -400,7 +406,7 @@
             </div>
             <div id="th-drawer-sink" class="drawer-pane" hidden>
               <div class="rl-ctrl ctrl">
-                <label class="ctrl__label" for="sink-choice">Rear heatsink</label>
+                <label class="ctrl__label" for="sink-choice"><span class="not-new">Rear heatsink</span><span class="only-new">Cooler</span></label>
                 <select class="sel" id="sink-choice"></select>
               </div>
               <div id="sink-facts" class="heat-facts rl-pad"></div>
@@ -408,10 +414,19 @@
                 <div class="ctrl__row"><label class="ctrl__label" for="fan-flow">Air per bar</label><strong id="fan-flow-val" class="mono-val"></strong></div>
                 <input class="slider" type="range" min="7" max="25" step="1" value="16" id="fan-flow">
                 <div class="scale-row"><span>mat full</span><span>new mat: 16</span><span>no mat</span></div>
-                <div class="ctrl__row"><span class="ctrl__label" title="The maker's data sheet gives a poorer value than the simulation. The truth should lie between the two.">Cooler as</span>
+              </div>
+              <div id="water-settings" class="rl-ctrl ctrl" hidden>
+                <div class="ctrl__row"><label class="ctrl__label" for="water-flow">Water through the head</label><strong id="water-flow-val" class="mono-val"></strong></div>
+                <input class="slider" type="range" min="0.3" max="2" step="0.01" value="1.5" id="water-flow">
+                <div class="scale-row"><span>0.3</span><span>2 × 5 m of tube: 1.5</span><span>2.0</span></div>
+                <div class="ctrl__row"><span class="ctrl__label" title="80 W more for the same small unit. Both heads side by side, each gets 0.84 l/min">NIR lamp on the same unit</span>
+                  <label class="adv-toggle adv-toggle--compact"><input id="chk-nir" type="checkbox" autocomplete="off" aria-label="NIR lamp on the same cooling unit"><span class="adv-toggle__track"></span></label></div>
+              </div>
+              <div id="case-settings" class="rl-ctrl ctrl" hidden>
+                <div class="ctrl__row"><span class="ctrl__label" id="case-why">Cooler as</span>
                   <div class="seg" role="group" aria-label="How good the cooler is" id="seg-safe">
                     <button class="seg__btn is-active" type="button" data-safe="0">Simulated</button>
-                    <button class="seg__btn" type="button" data-safe="1">Data sheet</button>
+                    <button class="seg__btn" type="button" data-safe="1" id="case-other">Data sheet</button>
                   </div></div>
               </div>
               <div id="duct-settings" class="rl-ctrl ctrl" hidden>
@@ -508,6 +523,6 @@
       </div>
     </main>
   </div>
-  <script type="module" src="js/app.js?v=cal1"></script>
+  <script type="module" src="js/app.js?v=uvh6"></script>
 </body>
 </html>

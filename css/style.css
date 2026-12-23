@@ -1777,7 +1777,7 @@ button { cursor: pointer; }
 .pc-spec .pc-bar i { display: block; height: 100%; background: linear-gradient(90deg, #34d399, #f59e0b 75%, #ef4444); }
 .pc-spec .pc-sec { grid-column: 1 / -1; margin-top: 5px; font-size: 9.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); }
 
-.tb-menu__pop--report { min-width: 270px; }
+.tb-menu__pop--report { min-width: 270px; max-height: calc(100vh - 70px); overflow: auto; scrollbar-width: thin; scrollbar-color: var(--border-hi) transparent; }
 .tb-menu__note { margin: 6px 10px 4px; font-size: 10.5px; line-height: 1.4; color: var(--ink-3); max-width: 250px; }
 .th-compare-tbl { font-size: 10.5px; }
 .th-compare-tbl th, .th-compare-tbl td { padding: 4px 5px; }

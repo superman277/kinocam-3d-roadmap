@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import {readFileSync as read} from 'node:fs';
 import {duct} from './js/flow.js';
-import {UV_DESIGN,UV_FAN_DESIGN,B01_DESIGN as UV,NIR_DESIGN as NIR,thermalGeometry,ledPoint,traceConfig,checkClearances,b01Optics,opticsFor,withOptic,isHead,stringPower,toWorld} from './js/lens_config.js';
+import {UV_DESIGN,UV_FAN_DESIGN,UV_BOX_DESIGN,UV_WATER_DESIGN,maxCurrent,B01_DESIGN as UV,NIR_DESIGN as NIR,thermalGeometry,ledPoint,traceConfig,checkClearances,b01Optics,opticsFor,withOptic,isHead,stringPower,toWorld} from './js/lens_config.js';
 import {traceBar,lineMetrics} from './js/optics_core.js';
-import {traceHead,HEAD,HEADS,filterAlpha} from './js/uvhead_optics.js';
-import {unpackHeat,headHeat,finHeat,HEAD_T_END,headYZ} from './js/uvhead_heat.js';
+import {traceHead,HEAD,HEADS,HEAD_ASSETS,sameLight,filterAlpha} from './js/uvhead_optics.js';
+import {unpackHeat,headHeat,headEnd,finHeat,hoodHeat,HEAD_T_END,headYZ} from './js/uvhead_heat.js';
 const near=(a,b,tol,what)=>assert(Math.abs(a-b)<=tol,`${what}: ${a} instead of ${b}`);
 const closes=t=>Math.abs([...Object.values(t.loss),...Object.values(t.absorbed)].reduce((v,x)=>v+x,t.flour)-1)<1e-8;
 
@@ -79,14 +79,51 @@ const f=H.field(H.at(Infinity));near(f.filter(0,23),s.filter,1.2,'middle of the 
  near(headYZ(0,HEADS.rodfan.L,HEADS.rodfan)[1],0,1e-9,'the light axis meets the line');
 }
 
+// ---- the two heads for 1.5 W/cm²: they trace like the head with fans, which was checked above
+for(const d of [UV_BOX_DESIGN,UV_WATER_DESIGN]){
+ assert.equal(sameLight(d.optic),'rodfan');assert.equal(HEADS[d.optic],HEADS.rodfan);assert(checkClearances(d).ok);assert.equal(d.airQ,undefined);
+ const a=traceHead(traceConfig(d),{nRays:20000,keepPaths:0}),b=traceHead(traceConfig(UV_FAN_DESIGN),{nRays:20000,keepPaths:0});assert.equal(a.flour,b.flour);
+}
+/** Light in the middle of the line, W/cm²: 23.26 W of UV from both bars belong to 4.0. */
+const middle=(d,tj)=>4*2*d.nLed*ledPoint(d,tj).pOpt/23.26;
+/** The reports compare at the same light: the current that gives B W/cm² with warm LEDs. */
+const lit=(D,d,B=1.5)=>{let H,c=d.current;for(let i=0;i<12;i++){H=headHeat(D,{...d,current:c});c*=B/middle({...d,current:c},H.tj)}return H};
+
+// ---- without fan: heat, against the numbers of its simulation report
+{
+ const D=fields(HEAD_ASSETS.rodbox),at=(o,B)=>lit(D,{...UV_BOX_DESIGN,...o},B),H=at({}),s=H.steady,bad=at({safe:true}),hot=at({ambient:35}),worst=at({ambient:35,safe:true});
+ near(s.chip,60.8,.4,'LED chip');near(s.worst,62.6,.4,'hottest LED');near(s.fins,50.5,.4,'hood');near(s.filter,66.8,1,'filter');near(s.lens,63.8,1,'lens');near(s.probe,54,.5,'probe');near(middle(UV_BOX_DESIGN,headHeat(D,UV_BOX_DESIGN).tj),1.5,.02,'W/cm² in the middle at the standard current');
+ near(bad.steady.chip,68.5,.6,'LED chip, pessimistic');near(bad.steady.worst,70.4,.6,'hottest LED, pessimistic');near(bad.steady.fins,55,.5,'hood, pessimistic');
+ near(hot.steady.worst,73.2,.5,'hottest LED in a room at 35 °C');near(hot.steady.filter,77,1.2,'filter, 35 °C');near(worst.steady.worst,81,.8,'the same, pessimistic');near(at({ambient:35},2).steady.worst,87.2,1,'2.0 W/cm² for hours, 35 °C');
+ near(hoodHeat(s.S,25,D.box.sim),s.P,.01,'the hood gives away all heat');
+ let last=0;for(const {t,hist} of H.snaps){assert(hist.tj>=last-1e-6&&hist.tj<=H.tj+.01);last=hist.tj;assert(t<=headEnd('rodbox'))}
+ near(H.t95/60,74.5,5,'minutes until 95 % warm');near(bad.t95/60,87.9,6,'the same, pessimistic');
+ const f=H.field(H.at(Infinity));near(f.filter(0,24),s.filter,1.2,'middle of the filter');for(const [x,y,z,v] of [[20,43,60,51.1],[-120,43,60,48.5],[20,43,34,50.3],[0,30,90,53.2]])near(f.sink(x,y,z),v,.5,'hood at '+[x,y,z]);assert(f.carrier(0,35,60)>f.sink(0,43,60),'heat flows from the carrier to the hood');
+}
+// ---- water-cooled: heat, against the numbers of its simulation report
+{
+ const D=fields(HEAD_ASSETS.rodwater),at=(o,B)=>lit(D,{...UV_WATER_DESIGN,...o},B),H=at({}),s=H.steady,bad=at({safe:true}),nir={nirOn:true,flow:D.water.qNir};
+ near(s.chip,36.3,.3,'LED chip');near(s.worst,37.9,.3,'hottest LED');near(s.fins,26.7,.2,'water into the head');near(s.filter,45.5,.8,'filter');near(s.probe,30.2,.3,'probe');near(middle(UV_WATER_DESIGN,headHeat(D,UV_WATER_DESIGN).tj),1.5,.02,'W/cm² in the middle at the standard current');assert(s.waterOut>s.fins&&s.waterOut<s.fins+.3);
+ near(bad.steady.chip,40.7,.6,'LED chip, pessimistic');near(bad.steady.worst,42.3,.6,'hottest LED, pessimistic');near(at({ambient:35}).steady.worst,48.2,.5,'hottest LED in a room at 35 °C');near(at({ambient:35,safe:true}).steady.worst,52.9,.7,'the same, pessimistic');
+ near(at({...nir,ambient:35}).steady.worst,52.9,.6,'with the NIR lamp, 35 °C');near(at({...nir,ambient:35,safe:true}).steady.worst,64.8,1,'the same, pessimistic');near(at({ambient:35},2).steady.worst,52.7,.7,'2.0 W/cm², 35 °C');near(headHeat(D,{...UV_WATER_DESIGN,current:1.1,ambient:35}).steady.worst,73.3,2,'the old 1.1 A, 35 °C');
+ for(let q=.35,p=Infinity;q<=2;q+=.05){const t=headHeat(D,{...UV_WATER_DESIGN,flow:q}).tj;assert(t<p+1e-6,'more water, cooler LEDs');p=t}
+ let last=0;for(const {t,hist} of H.snaps){assert(hist.tj>=last-1e-6&&hist.tj<=H.tj+.01);last=hist.tj;assert(t<=headEnd('rodwater'))}
+ near(H.t95/60,6.3,2,'minutes until 95 % warm');near(bad.t95/60,16.2,4,'the same, pessimistic');
+}
+assert.equal(maxCurrent(UV_BOX_DESIGN),.65);assert.equal(maxCurrent(UV_DESIGN),1.2);assert.equal(maxCurrent(NIR),.7);assert.equal(maxCurrent(UV),1);
+
 // ---- changing the optic keeps the station and its LEDs, and brings the right head
 for(const led of ['nichia','nir'])for(const optic of opticsFor(led)){
  const from=led==='nir'?NIR:UV_DESIGN,d=withOptic({...from,nLed:5,ambient:30},optic);
  assert.equal(d.led,led);assert.equal(d.nLed,5);assert.equal(d.ambient,30);assert.equal(d.L,isHead(d)?HEADS[optic].L:34);
 }
-assert(!opticsFor('nir').includes('rodlens')&&!opticsFor('nir').includes('rodfan'));
+assert(!opticsFor('nir').some(k=>HEADS[k]));assert.deepEqual(opticsFor('nichia').slice(0,4),Object.keys(HEADS));
 assert.equal(withOptic({...UV_DESIGN,current:.9},'rodfan').current,.9);
+// a head for less light comes with its own current, and the way back too
+assert.equal(withOptic(UV_DESIGN,'rodbox').current,.42);assert.equal(withOptic(UV_BOX_DESIGN,'rodwater').current,.39);assert.equal(withOptic(UV_WATER_DESIGN,'rodlens').current,1.1);
+assert.equal(withOptic(UV_WATER_DESIGN,'rodbox').flow,undefined);assert.equal(withOptic(UV_FAN_DESIGN,'rodwater').airQ,undefined);
 const line=(d,tj)=>JSON.parse(read(new URL('./assets/presets/index.json',import.meta.url)))[[d.led,d.nLed,d.optic].join('-')].eta*2*d.nLed*ledPoint(d,tj).pOpt;
 near(line(UV_DESIGN,H.tj),5.9,.1,'W on the line, whole head');
 near(line(UV_FAN_DESIGN,57.8),6.2,.1,'W on the line, head with fans');
-console.log('new UV heads, standard and with fans: share, drive, heat and warm-up agree with the design');
+near(line(UV_BOX_DESIGN,60.8),2.33,.04,'W on the line, head without fan');near(line(UV_WATER_DESIGN,36.3),2.33,.04,'W on the line, water-cooled head');
+console.log('new UV heads, standard, with fans, without fan and water-cooled: share, drive, heat and warm-up agree with the design');

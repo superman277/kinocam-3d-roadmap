@@ -6,7 +6,7 @@ import {ledAt} from './uvhead_heat.js';
 /**
  * Shared configuration of the two light heads: LEDs, optics, the standard designs and the builders that turn a
  * design into ray-trace elements (optics_core, uvhead_optics) and voxel parts (thermal_core).
- * UV station: the new UV head (optic 'rodlens') or the same head with fans ('rodfan'). NIR station and comparison: the earlier B01 bar with its four inserts.
+ * UV station: the new UV head (optic 'rodlens'), the same head with fans ('rodfan'), or one of two heads for less light: without fan ('rodbox') and water-cooled ('rodwater'). NIR station and comparison: the earlier B01 bar with its four inserts.
  * All lengths in mm, angles in degrees.
  */
 
@@ -25,6 +25,8 @@ export const LEDS = Object.freeze({
 export const OPTICS = {
  rodlens:{label:'New UV head · Ø10 quartz rod, ZWB2 filter, cylinder lens',short:'New UV head',type:'head',gap:0},
  rodfan:{label:'UV head with fans · half as high, 1 mm more room for the camera on each side',short:'UV head with fans',type:'head',gap:0},
+ rodbox:{label:'UV head without fan · the housing is the cooler, made for 1.5 W/cm²',short:'UV head without fan',type:'head',gap:0,level:1.5},
+ rodwater:{label:'UV head, water-cooled · small cooling unit, made for 1.5 W/cm²',short:'UV head, water-cooled',type:'head',gap:0,level:1.5},
  ellipse:{label:'B01 · machined ellipse',short:'Machined ellipse',plain:'Machined mirror',type:'ellipse',gap:6.6},
  rod8:{label:'B01 · Ø8 fused silica rod',short:'Ø8 rod',plain:'Glass rod, Ø8 mm',type:'rod',D:8,gap:4.2},
  pcx:{label:'B01 · PCX cylinder',short:'PCX cylinder',plain:'Cylinder lens',type:'pcx',gap:5.8,ct:3.4,R:3.65,H:7},
@@ -41,27 +43,40 @@ for(let p of Object.values(SINKS))p.finPitch=(p.uIn+p.uOut-p.finT)/(p.n-1)
 export const HEAD_SINK={label:'Fischer SK 47 · 200 × 40 × 150 mm',base:10,finH:30,finT:2.7,n:18,finPitch:10,uIn:0,uOut:0};
 /** Cooler of the UV head with fans: a closed tube with the fins inside, air blown through it. */
 export const FAN_SINK={label:'Fischer LAM 4 tube with 24 V fan',base:3,finH:34,finT:1,n:0,finPitch:0,uIn:0,uOut:0};
+/** Cooler of the UV head without fan: its hood, roof and side walls in one folded sheet. */
+export const HOOD_SINK={label:'Hood of the head · 3 mm aluminium',base:3,finH:0,finT:1,n:0,finPitch:0,uIn:0,uOut:0};
+/** Cooler of the water-cooled UV head: a channel through each carrier and a small unit with radiator, pump and fans. */
+export const WATER_SINK={label:'Water channel, small cooling unit',base:0,finH:0,finT:1,n:0,finPitch:0,uIn:0,uOut:0};
 /** The standard UV head: 8 LEDs per bar at 1.1 A per string, one T-Light per bar. */
 export const UV_DESIGN = {led:'nichia',nLed:8,current:1.1,bars:2,optic:'rodlens',gap:0,L:HEAD.L,tilt:HEAD.tilt,yAim:0,
  filter:'led',filterT:HEAD.filter.t,filterW:HEAD.filter.width,filterZ0:HEAD.filter.w0,xm:HEAD.mirrorX,Rend:HEAD.mirrorR,hFlour:0,fanSpeed:1,hoseLength:1,sink:'sk47',hs:HEAD_SINK,ambient:25};
 /** The UV head with fans. airQ: air per bar in m³/h (16 with new filter mats). safe: cooler only as good as its data sheet, poor contacts. */
 export const UV_FAN_DESIGN = {...UV_DESIGN,optic:'rodfan',L:HEAD_FAN.L,tilt:HEAD_FAN.tilt,filterZ0:HEAD_FAN.filter.w0,sink:'lam4',hs:FAN_SINK,airQ:16,safe:false};
+const {airQ:_air,...LIGHT_PARTS}=UV_FAN_DESIGN;
+/** Two heads for less light: 1.5 W/cm² in the middle of the line for hours, 2.0 at most. Light path and camera gap are those of the head with fans. safe: the pessimistic case.
+ * Without fan: the housing is the cooler. */
+export const UV_BOX_DESIGN={...LIGHT_PARTS,optic:'rodbox',current:.42,sink:'hood',hs:HOOD_SINK};
+/** Water-cooled. flow: water through the head in l/min (1.5 with 5 m of tube there and back). nirOn: the NIR lamp hangs on the same cooling unit. */
+export const UV_WATER_DESIGN={...LIGHT_PARTS,optic:'rodwater',current:.39,sink:'water',hs:WATER_SINK,flow:1.5,nirOn:false};
 /** The earlier B01 bar, kept for the NIR station and as a comparison. */
 export const B01_DESIGN = {led:'nichia',nLed:6,current:.80,bars:2,optic:'rod8',gap:4.2,L:34,tilt:35,yAim:0,
  filter:'led',filterT:2,filterW:12,filterZ0:.6,xm:25.5,Rend:0,hFlour:0,fanSpeed:1,hoseLength:1,sink:'passive',hs:SINKS.passive,ambient:25};
 export const NIR_DESIGN = {...B01_DESIGN,led:'nir',filter:'empty',filterT:0,current:.70};
 export const isHead=d=>OPTICS[d?.optic]?.type==='head';
-export const isFan=d=>d?.optic==='rodfan';
+export const isFan=d=>d?.optic==='rodfan',isBox=d=>d?.optic==='rodbox',isWater=d=>d?.optic==='rodwater';
 export const headOf=d=>HEADS[d.optic]??HEAD;
 export const b01Optics=Object.keys(OPTICS).filter(k=>OPTICS[k].type!=='head');
 /** What can be chosen at a station. The new head is a UV head. */
-export const opticsFor=led=>led==='nir'?b01Optics:['rodlens','rodfan',...b01Optics];
+export const opticsFor=led=>led==='nir'?b01Optics:['rodlens','rodfan','rodbox','rodwater',...b01Optics];
 /** The standard design a station starts from with this optic. */
-export const baseFor=(led,optic)=>optic==='rodlens'?UV_DESIGN:optic==='rodfan'?UV_FAN_DESIGN:led==='nir'?NIR_DESIGN:B01_DESIGN;
-/** Same station with another optic. Changing the head brings the other head's own geometry, current and heatsink. */
+const HEAD_DESIGNS={rodlens:UV_DESIGN,rodfan:UV_FAN_DESIGN,rodbox:UV_BOX_DESIGN,rodwater:UV_WATER_DESIGN};
+export const baseFor=(led,optic)=>HEAD_DESIGNS[optic]??(led==='nir'?NIR_DESIGN:B01_DESIGN);
+/** Highest current the viewer lets one set. The head without fan could not carry more than this away. */
+export const maxCurrent=d=>d.led==='nir'?.70:isBox(d)?.65:isHead(d)?1.2:1;
+/** Same station with another optic. Changing the head brings the other head's own geometry, current and cooler. Heads made for the same light keep the current that was set. */
 export function withOptic(d,optic){
- const {nLed,ambient,hFlour}=d,head=OPTICS[optic].type==='head',own=optic===d.optic||!head&&!isHead(d);
- return {...(own?d:{...baseFor(d.led,optic),nLed,ambient,hFlour,...(head&&isHead(d)?{current:d.current}:{})}),optic,gap:OPTICS[optic].gap};
+ const {nLed,ambient,hFlour}=d,head=OPTICS[optic].type==='head',own=optic===d.optic||!head&&!isHead(d),keep=head&&isHead(d)&&baseFor(d.led,optic).current===baseFor(d.led,d.optic).current;
+ return {...(own?d:{...baseFor(d.led,optic),nLed,ambient,hFlour,...(keep?{current:d.current}:{})}),optic,gap:OPTICS[optic].gap};
 }
 /** T-Light: two channels of 18 W, one per LED string. One T-Light per bar. */
 export const CHANNEL_W=18,CABLE_DROP=.8;

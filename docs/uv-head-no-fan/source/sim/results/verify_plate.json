@@ -1,0 +1,27 @@
+{
+ "case": "plate",
+ "rows": [
+  {
+   "what": "mean Nusselt number, cells of 1.50 mm at the wall",
+   "calculated": 18.1904,
+   "known": 17.574,
+   "error_percent": 3.51
+  },
+  {
+   "what": "mean Nusselt number, cells of 1.95 mm at the wall",
+   "calculated": 18.6988,
+   "known": 17.574,
+   "error_percent": 6.4
+  },
+  {
+   "what": "mean Nusselt number, cells of 2.55 mm at the wall",
+   "calculated": 19.2972,
+   "known": 17.574,
+   "error_percent": 9.81
+  }
+ ],
+ "seconds": 33.3,
+ "cells": 14616,
+ "Ra": 1164189,
+ "h_textbook": 6.37
+}

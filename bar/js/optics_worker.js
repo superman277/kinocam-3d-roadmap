@@ -1,6 +1,6 @@
 // Ray trace of one bar off the main thread.
-import {traceBar, lineMetrics} from './optics_core.js?v=uvh4';
-import {traceHead} from './uvhead_optics.js?v=uvh4';
+import {traceBar, lineMetrics} from './optics_core.js?v=uvh6';
+import {traceHead} from './uvhead_optics.js?v=uvh6';
 self.onmessage = (e) => {
   const {id, cfg, nRays, seed, keepPaths, bars} = e.data;
   try {

@@ -46,7 +46,7 @@ export function createHeadPanel({setAdvancedMode,changed,result}){
  function syncTab(t){
    tab=['thermal','optics'].includes(t)?t:'sleep';
    frame.hidden=tab==='sleep';document.body.classList.toggle('view-head',!frame.hidden);
-   if(!frame.hidden&&!frame.hasAttribute('src'))frame.src='bar/index.html?v=cal1';
+   if(!frame.hidden&&!frame.hasAttribute('src'))frame.src='bar/index.html?v=uvh6';
    post();return !frame.hidden
  }
  function syncRig(next){

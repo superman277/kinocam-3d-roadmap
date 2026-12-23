@@ -1,6 +1,6 @@
 /**
  * KinoCam light heads: Lighting Lab (Monte Carlo ray trace, both bars) and Thermal (temperatures and warm-up).
- * UV station: the new UV line head, standard or with fans. NIR station, and comparison at the UV station: the earlier B01 bar.
+ * UV station: the new UV line head, standard, with fans, without fan or water-cooled. NIR station, and comparison at the UV station: the earlier B01 bar.
  * All numbers are simulation estimates; see the design documents for assumptions.
  */
 import {preset, presetTj} from './presets.js';
@@ -9,10 +9,11 @@ import {fluorescence} from './fluorescence.js';
 import {headDimensions} from './head_dims.js';
 import {SINKS} from './lens_config.js';
 import {duct} from './flow.js';
-import {UV_DESIGN,B01_DESIGN,NIR_DESIGN, LEDS, OPTICS, HEAD_SINK, FAN_SINK, traceConfig, checkClearances, lensLayout, ledPoint, toWorld,
-  isHead, isFan, opticsFor, baseFor, withOptic, stringPower, CHANNEL_W, thermalGeometry} from './lens_config.js';
+import {UV_DESIGN,B01_DESIGN,NIR_DESIGN, LEDS, OPTICS, HEAD_SINK, FAN_SINK, HOOD_SINK, WATER_SINK, traceConfig, checkClearances, lensLayout, ledPoint, toWorld,
+  isHead, isFan, isBox, isWater, maxCurrent as currentLimit, opticsFor, baseFor, withOptic, stringPower, CHANNEL_W, thermalGeometry} from './lens_config.js';
 import {createScene} from './scene.js';
 import {loadHeat, headHeat, headEnd, sectionAcross, sectionAlong, sectionFilter, filterProfile, headYZ} from './uvhead_heat.js';
+import {HEAD_ASSETS} from './uvhead_optics.js';
 import {makeFloatingWindow} from './floating_windows.js';
 import {followDrawer} from '../../js/drawer_follow.js';
 import {glideMarkers} from '../../js/ink.js';
@@ -40,6 +41,14 @@ function roll(el, value, digits = 2, unit = '') {
   el._raf = requestAnimationFrame(step);
 }
 const BAND_AREA_CM2 = 5.0 * 0.4, BIN_CM2 = 0.05 * 0.025;
+/** Words, files and the poorer case of each new head. */
+const HEAD_TEXT = {
+  rodlens: {name: 'New UV head', body: 'still-head', docs: 'uv-head', cooler: 'Heatsink', parts: 'Heatsinks'},
+  rodfan: {name: 'UV head with fans', body: 'fan-head', docs: 'uv-head-fan', cooler: 'Heatsink', parts: 'Heatsinks', other: 'Data sheet', why: "The maker's data sheet gives a poorer value than the simulation. The truth should lie between the two."},
+  rodbox: {name: 'UV head without fan', body: 'box-head', docs: 'uv-head-no-fan', cooler: 'Hood', parts: 'Hood', other: 'Pessimistic', why: 'Pessimistic: poor joints, a layer of flour on the hood, less heat radiation. The truth should lie between the two.'},
+  rodwater: {name: 'UV head, water-cooled', body: 'water-head', docs: 'uv-head-water', cooler: 'Water', parts: 'Water parts', other: 'Pessimistic', why: 'Pessimistic: half the water, a radiator that is more than half blocked, poor contacts. The truth should lie between the two.'},
+};
+const textOf = d => HEAD_TEXT[d.optic] ?? {cooler: 'Heatsink', parts: 'Heatsinks'};
 
 const state = {
   d: clone(UV_DESIGN), tab: 'optics', nRays: 1000000, showRays: true, advanced:false, smooth:true, showSpill: true, nShow: 128,
@@ -69,7 +78,7 @@ scene.onLight(on=>{
 /** Temperatures and outlines of a new head: loaded when it is first chosen, then every setting is worked out at once. */
 const headData={},headAsked={},headMemo=new Map();
 function fetchHead(kind){
-  headAsked[kind]??=Promise.all([loadHeat(kind),fetch(new URL('../assets/'+(kind==='rodfan'?'uvhead-fan':'uvhead')+'/uvhead.json?v=uvh4',import.meta.url)).then(r=>r.json())]).then(([heat,shape])=>{
+  headAsked[kind]??=Promise.all([loadHeat(kind),fetch(new URL('../assets/'+HEAD_ASSETS[kind]+'/uvhead.json?v=uvh6',import.meta.url)).then(r=>r.json())]).then(([heat,shape])=>{
     headData[kind]={heat,geo:shape.geo};
     if(state.lm){if(state.d.optic===kind)renderLabKpis();renderList();if(state.tab==='optics')drawMap()}
     if(state.d.optic!==kind)return;
@@ -78,7 +87,7 @@ function fetchHead(kind){
 }
 fetchHead('rodlens');
 function headState(d){
-  const key=[d.optic,d.nLed,d.current,d.ambient,d.airQ,d.safe].join();
+  const key=[d.optic,d.nLed,d.current,d.ambient,d.airQ,d.safe,d.flow,d.nirOn].join();
   if(!headMemo.has(key)){const {heat,geo}=headData[d.optic],H=headHeat(heat,d);H.geo=geo;if(headMemo.size>7)headMemo.delete(headMemo.keys().next().value);headMemo.set(key,H)}
   return headMemo.get(key);
 }
@@ -196,7 +205,7 @@ function wireRail(attr, prefix, titleEl, titles) {
   });
 }
 wireRail('data-lab-drawer', 'lab-drawer-', 'lab-drawer-title', {optics: 'Optics', layout: 'Layout', rays: 'Rays', dims: 'Dimensions'});
-wireRail('data-th-drawer', 'th-drawer-', 'th-drawer-title', {run: 'Heat', sink: 'Heatsink', split:'Split', solver: 'Solver', dims: 'Dimensions'});
+wireRail('data-th-drawer', 'th-drawer-', 'th-drawer-title', {run: 'Heat', sink: 'Cooler', split:'Split', solver: 'Solver', dims: 'Dimensions'});
 $('btn-lab-rail-collapse').addEventListener('click', () => $('lab-layout').classList.toggle('is-collapsed'));
 $('btn-th-rail-collapse').addEventListener('click', () => $('thermal-layout').classList.toggle('is-collapsed'));
 // The panel slides over the 3D view, the picture glides aside.
@@ -322,7 +331,8 @@ function fillSinks(){
   const el=$('sink-choice'),head=isHead(state.d),want=head?state.d.optic:'b01';
   if(el.dataset.kind===want)return;
   el.dataset.kind=want;
-  el.innerHTML=head?(isFan(state.d)?'<option value="lam4">'+FAN_SINK.label:'<option value="sk47">'+HEAD_SINK.label)+'</option>':Object.entries(SINKS).map(([k,s])=>'<option value="'+k+'">'+s.label+'</option>').join('');
+  const [key,own]={rodlens:['sk47',HEAD_SINK],rodfan:['lam4',FAN_SINK],rodbox:['hood',HOOD_SINK],rodwater:['water',WATER_SINK]}[want]??[];
+  el.innerHTML=head?'<option value="'+key+'">'+own.label+'</option>':Object.entries(SINKS).map(([k,s])=>'<option value="'+k+'">'+s.label+'</option>').join('');
   el.disabled=head;
 }
 $('sink-choice').onchange=e=>{state.d.sink=e.target.value;state.d.hs=clone(SINKS[e.target.value]);changed('sink')};
@@ -333,7 +343,7 @@ $('seg-nled').addEventListener('click', e => { const b = e.target.closest('[data
   changed(); });
 const sliders = [
  ['blower-speed',v=>state.d.fanSpeed=v/100,'sink',false],['hose-length',v=>state.d.hoseLength=v,'sink',false],
- ['fan-flow',v=>state.d.airQ=v,'sink',false],
+ ['fan-flow',v=>state.d.airQ=v,'sink',false],['water-flow',v=>state.d.flow=v,'sink',false],
  ['rng-current',v=>state.d.current=v,'sink',true],
  ['rng-L',v=>state.d.L=v/cosine,undefined,true],
  ['rng-h',v=>state.d.hFlour=v,undefined,true]
@@ -344,7 +354,9 @@ for (const [id, set, kind, advOnly] of sliders) $(id)?.addEventListener('input',
   set(+e.target.value);
   changed(kind);
 });
-$('seg-safe').addEventListener('click',e=>{const b=e.target.closest('[data-safe]');if(!b||!isFan(state.d)||(b.dataset.safe==='1')===state.d.safe)return;state.d.safe=b.dataset.safe==='1';changed('sink')});
+$('seg-safe').addEventListener('click',e=>{const b=e.target.closest('[data-safe]');if(!b||state.d.safe===undefined||(b.dataset.safe==='1')===state.d.safe)return;state.d.safe=b.dataset.safe==='1';changed('sink')});
+/** The NIR lamp on the same cooling unit: 80 W more, and the water splits up between both heads (1.5 or 0.84 l/min with 5 m of tube). */
+$('chk-nir').onchange=e=>{if(!isWater(state.d))return;state.d.nirOn=e.target.checked;state.d.flow=e.target.checked?.84:1.5;changed('sink')};
 $('btn-preset').onclick=()=>{state.d.L=baseFor(state.d.led,state.d.optic).L;state.d.hFlour=0;changed()};
 $('chk-flow').onchange=e=>scene.setFlow(e.target.checked);
 $('chk-air').onchange=e=>scene.setAir(e.target.checked);
@@ -417,18 +429,21 @@ $('split-heat').onclick=e=>{
   showSplit(splitChoice);
 };
 function syncControls() {
-  const d = state.d, head = isHead(d), fan = isFan(d), docs = '../docs/' + (fan ? 'uv-head-fan' : 'uv-head') + '/';
-  document.body.classList.toggle('new-head', head);document.body.classList.toggle('fan-head', fan);
+  const d = state.d, head = isHead(d), words = textOf(d), docs = '../docs/' + (words.docs ?? 'uv-head') + '/';
+  document.body.classList.toggle('new-head', head);for (const t of Object.values(HEAD_TEXT)) document.body.classList.toggle(t.body, t === words);
   if(head)fetchHead(d.optic);
   if(head&&!scene.headReady())for(const id of ['lab-status','th-status'])$(id).textContent='Loading the 3D head…';
-  if(fan){$('fan-flow').value=d.airQ;$('fan-flow-val').textContent=d.airQ.toFixed(0)+' m³/h';paintSlider($('fan-flow'));setSeg($('seg-safe'),'data-safe',d.safe?'1':'0')}
+  if(isFan(d)){$('fan-flow').value=d.airQ;$('fan-flow-val').textContent=d.airQ.toFixed(0)+' m³/h';paintSlider($('fan-flow'))}
+  if(isWater(d)){$('water-flow').value=d.flow;$('water-flow-val').textContent=d.flow.toFixed(2)+' l/min';paintSlider($('water-flow'));$('chk-nir').checked=d.nirOn}
+  if(words.other){$('case-other').textContent=words.other;$('case-why').title=words.why;setSeg($('seg-safe'),'data-safe',d.safe?'1':'0')}
+  $('chk-hs').nextElementSibling.textContent=words.parts;$('kpi-sink-lbl').textContent=words.cooler;
   if(!head&&scene.drawerOut())toggleDrawer();
   fillSinks();
   setSeg($('seg-nled'),'data-nled',d.nLed);
   const el=ledPower(25);
   $('drive-w').textContent=(d.nLed*el.pEl).toFixed(2)+' W';
   $('cur-note').textContent=el.pEl.toFixed(2)+' W / LED';
-  const nir=isNir(), maxCurrent=nir ? .70 : head ? 1.2 : 1, input=d.nLed*2*el.pEl, string=head?stringPower(d):null;
+  const nir=isNir(), maxCurrent=currentLimit(d), input=d.nLed*2*el.pEl, string=head?stringPower(d):null;
   for(let b of document.querySelectorAll('[data-head]')){
     const active=b.dataset.head===d.led;
     b.classList.toggle('is-active',active);b.setAttribute('aria-pressed',String(active));
@@ -440,7 +455,7 @@ function syncControls() {
     label.classList.toggle('is-bad',over);label.classList.toggle('expert',!over);
     label.textContent=string.watts.toFixed(1)+' of '+CHANNEL_W+' W per T-Light channel'+(over?' · too much':'');
   }
-  document.querySelector('.rl-title').textContent=head?(fan?'UV head with fans · 365 nm':'New UV head · 365 nm'):nir?'B01 · NIR 980':'B01 · UV 365';
+  document.querySelector('.rl-title').textContent=head?words.name+' · 365 nm':nir?'B01 · NIR 980':'B01 · UV 365';
   $('split-seal').textContent=head?'Rod, filter and lens sit in one drawer. One thumb screw opens it.':nir?'This bar is open: nothing keeps dust out.':'UV filter between two pads. The seal has not been tested.';
   $('split-components').textContent=(nir?'980 nm':'365 nm')+'  ·  '+d.nLed+' LEDs  ·  '+word(OPTICS[d.optic].plain??OPTICS[d.optic].short,OPTICS[d.optic].short);
   $('split-rod').hidden=d.optic!=='rod8';
@@ -521,7 +536,7 @@ async function runOptics() {
     }
     return;
   }
-  opticsWorker=new Worker(new URL('./optics_worker.js?v=uvh4',import.meta.url),{type:'module'});
+  opticsWorker=new Worker(new URL('./optics_worker.js?v=uvh6',import.meta.url),{type:'module'});
   $('lab-status').textContent = 'Tracing rays…';
   opticsWorker.onmessage = e => {
     const m = e.data; if (m.id !== state.optId) return;
@@ -612,9 +627,25 @@ function renderDims(){
 }
 function renderSinkFacts(){
  if(isHead(state.d)){
-  const fan=isFan(state.d);
-  $('duct-settings').hidden=true;$('duct-facts').innerHTML='';$('fan-settings').hidden=!fan;
+  const d=state.d,fan=isFan(d);
+  $('duct-settings').hidden=true;$('duct-facts').innerHTML='';$('fan-settings').hidden=!fan;$('water-settings').hidden=!isWater(d);$('case-settings').hidden=!textOf(d).other;
   const st=headData[state.d.optic]?headState(state.d).steady:null,row=(k,v)=>`<span>${k}</span><strong>${v}</strong>`;
+  /** What the simulation of the design found, in a room at 35 °C, with film and report. */
+  const found=(rows,note,report)=>'<div class="duct-head"><strong>Simulated</strong><span>room at 35 °C</span></div><div class="heat-facts">'+rows.map(r=>row(...r)).join('')+'</div><p class="list-note">'+note+' Calculated, not measured yet.</p><div class="doc-links"><a href="../docs/'+textOf(d).docs+'/flour_film.mp4" target="_blank" rel="noopener">Flour film ▶</a><a href="../docs/'+textOf(d).docs+'/'+report+'" target="_blank" rel="noopener">Simulation report ↗</a></div>';
+  if(isBox(d)){
+   $('sink-facts').innerHTML=row('Hood, one for both bars','roof, walls and light skirt in one sheet')+row('Material','aluminium 5005, 3 mm, black')+row('Weight of the head','1.4 kg (standard 4.25)')+row('Fan','none')+
+    (st?row('Heat per bar',st.P.toFixed(1)+' W')+row('Hood, warm',st.fins.toFixed(0)+' °C')+row('Temperature probe',st.probe.toFixed(0)+' °C'):'')+
+    '<p>The housing is the cooler. Warm air rises along it by itself, nothing sucks flour in. Made for 1.5 W/cm² for hours, 2.0 for up to 10 minutes.</p>';
+   $('duct-facts').innerHTML=found([['Hottest LED, 1.5 W/cm²','73 °C, worst case 81'],['After 10 min at 2.0 W/cm²','80 °C, worst case 89'],['95 % warm after','75 to 88 min'],['Flour drawn in','none']],'While it warms up, the light drops by 9 to 11 %. The outside gets hot: do not cover it.','UV_head_without_fan_simulation_report.pdf');
+   return;
+  }
+  if(isWater(d)){
+   $('sink-facts').innerHTML=row('Channel, one per bar','Ø6 mm through the carrier')+row('Cooling unit','39 × 16 × 6 cm, 2.7 kg, 12 V')+row('Water in the circuit','0.75 l with glycol')+row('Weight of the head','1.0 kg (standard 4.25)')+
+    (st?row('Heat per bar',st.P.toFixed(1)+' W')+row('Water in → out',st.fins.toFixed(1)+' → '+st.waterOut.toFixed(1)+' °C')+row('Temperature probe',st.probe.toFixed(0)+' °C'):'')+
+    '<p>The water runs through both carriers, one after the other. The unit has no compressor, so the head is never colder than the room: no dew. Made for 1.5 W/cm², 2.0 without a time limit.</p>';
+   $('duct-facts').innerHTML=found([['Hottest LED, 1.5 W/cm²','48 °C, worst case 53'],['with the NIR lamp on the unit','53 °C, worst case 65'],['95 % warm after','6 to 16 min'],['If the water stops','light off after 6 to 39 min'],['Flour drawn in','none']],'Thermostats in the head switch the LEDs off when the water stops.','UV_head_water_cooled_simulation_report.pdf');
+   return;
+  }
   if(fan){
    $('sink-facts').innerHTML=row('Tube, one per bar','40 × 40 × 100 mm, closed')+row('Fan, one per bar','40 mm, 24 V, IP68')+row('Weight of the head','1.7 kg (standard 4.25)')+
     (st?row('Heat per bar',st.P.toFixed(1)+' W')+row('Tube, warm',st.fins.toFixed(0)+' °C')+row('Air in → out',st.room.toFixed(0)+' → '+st.airOut.toFixed(0)+' °C')+row('Temperature probe',st.probe.toFixed(0)+' °C'):'')+
@@ -630,7 +661,7 @@ function renderSinkFacts(){
    '<p>The two heatsinks are the long walls of the housing. No fan, so nothing blows at the flour.</p>';
   return;
  }
- $('fan-settings').hidden=true;
+ for(const id of ['fan-settings','water-settings','case-settings'])$(id).hidden=true;
  const d=state.d,s=d.hs,flow=d.sink==='duct'?duct({speed:d.fanSpeed,length:d.hoseLength}):null;
  $('duct-settings').hidden=!flow;
  $('blower-val').textContent=($('blower-speed').value=Math.round(100*d.fanSpeed))+'%';
@@ -728,7 +759,7 @@ function runList() {
   const key = JSON.stringify([d.L,d.led, d.nLed, d.current, d.tilt, d.filter, d.filterZ0, d.hFlour, d.bars]);
   if (key === state.listKey) return;
   state.listKey = key; state.list = {};renderList();
-  listWorker?.terminate();listWorker=new Worker(new URL('./optics_worker.js?v=uvh4', import.meta.url),{type:'module'});
+  listWorker?.terminate();listWorker=new Worker(new URL('./optics_worker.js?v=uvh6', import.meta.url),{type:'module'});
   listQueue=opticsFor(d.led);
   renderList();
   nextList(key);
@@ -752,7 +783,7 @@ function renderList() {
   if (box.dataset.led !== d.led) {
     box.dataset.led = d.led;
     box.innerHTML = keys.map(k => `${k === 'ellipse' && d.led !== 'nir' ? '<div class="list-head" role="presentation"><span class="plain-only">Earlier light bar, for comparison</span><span class="expert">Earlier B01 bar, for comparison</span></div>' : ''}<button type="button" role="option" class="study-bar-row" data-optic="${k}" title="${esc(OPTICS[k].label)}">
-      <span class="study-bar-top"><span class="study-bar-title"><span class="study-bar-name"><span class="plain-only">${esc(OPTICS[k].plain??OPTICS[k].short)}</span><span class="expert">${esc(OPTICS[k].short)}</span></span>${k === (d.led === 'nir' ? 'rod8' : 'rodlens') ? '<span class="study-tag study-tag--win">Standard</span>' : k === 'rodfan' ? '<span class="study-tag study-tag--ok">Option</span>' : ''}</span>
+      <span class="study-bar-top"><span class="study-bar-title"><span class="study-bar-name"><span class="plain-only">${esc(OPTICS[k].plain??OPTICS[k].short)}</span><span class="expert">${esc(OPTICS[k].short)}</span></span>${k === (d.led === 'nir' ? 'rod8' : 'rodlens') ? '<span class="study-tag study-tag--win">Standard</span>' : OPTICS[k].level ? `<span class="study-tag study-tag--water" title="Option, made for ${OPTICS[k].level} W/cm² in the middle of the line">${OPTICS[k].level} W/cm²</span>` : OPTICS[k].type === 'head' ? '<span class="study-tag study-tag--ok">Option</span>' : ''}</span>
       <span class="study-bar-val"><b>…</b> <small></small></span></span>
       <span class="study-bar-track"><span class="study-bar-fill"></span></span></button>`).join('');
     for (const b of box.querySelectorAll('[data-optic]')) b.onclick = () => {
@@ -773,7 +804,7 @@ function renderList() {
     b.querySelector('.study-bar-fill').style.width = (100 * vals[i] / mx).toFixed(1) + '%';
   });
   const best = keys.includes('rodlens') && state.list.rodlens && state.list.rod8 ? vals[0] / vals[keys.indexOf('rod8')] : 0;
-  $('list-note').textContent = d.led === 'nir' ? '' : !state.advanced ? (best ? `The new heads bring ${best.toFixed(1)} × the light of the earlier bar.` : '') : `New heads at ${(isHead(d) ? d.current : UV_DESIGN.current).toFixed(1)} A, B01 at ${(isHead(d) ? B01_DESIGN.current : d.current).toFixed(1)} A per LED` + (best ? `: ${best.toFixed(1)} × the light.` : '.');
+  $('list-note').textContent = d.led === 'nir' ? '' : !state.advanced ? (best ? `The standard head brings ${best.toFixed(1)} × the light of the earlier bar. The two heads marked 1.5 W/cm² are made for less light: smaller, with a simpler cooler.` : '') : `Every row at its own current per LED: ${['rodlens', 'rodbox', 'rodwater', 'rod8'].map(k => `${{rodlens: 'standard', rodbox: 'without fan', rodwater: 'water', rod8: 'B01'}[k]} ${(k === d.optic ? d : state.list[k]?.d ?? baseFor(d.led, k)).current.toFixed(2)} A`).join(', ')}` + (best ? `. Standard head: ${best.toFixed(1)} × the light of B01.` : '.');
 }
 
 /* irradiance map + profiles */
@@ -1006,7 +1037,7 @@ function runThermal(detailed=false) {
   const th = state.th, d = state.d;th.head=null;
   if (!state.trace || state.traceKey !== opticsKey(d) + state.nRays) { clearTimeout(tOptics);setState('Tracing LED loads…',0);runOptics(); th.stale = true; return; }
   clearTimeout(tThermal);dropWorker(!quick);
-  th.worker ??= new Worker(new URL('./thermal_worker.js?v=uvh4', import.meta.url), {type: 'module'});th.worker.idle=false;
+  th.worker ??= new Worker(new URL('./thermal_worker.js?v=uvh6', import.meta.url), {type: 'module'});th.worker.idle=false;
   scene.setQuiet(!quick);                                   // a full 3D solve is done in half the time when nothing else is drawn
   const id = ++th.id, key = designKey(d), t0 = performance.now();
   const mesh=quick?1:th.mesh;
@@ -1125,7 +1156,7 @@ function paintThermal(force) {
   $('th-filter').classList.toggle('is-warn',fmax>=85);
   $('th-filter').textContent = fmax != null ? fmax.toFixed(1) + ' °C' : '–';
   const sinkVal = useSteady ? st?.stats?.heatsink?.mean : st?.tj;
-  if ($('th-third-label')) $('th-third-label').textContent = useSteady ? 'Heatsink' : word('LED, warm', 'Steady Tj');
+  if ($('th-third-label')) $('th-third-label').textContent = useSteady ? textOf(state.d).cooler : word('LED, warm', 'Steady Tj');
   $('th-steady').textContent = sinkVal != null ? sinkVal.toFixed(1) + ' °C' : '…';
   $('th-steady').className = !useSteady && st ? cls(st.tj) : '';
   const dec = th.scale === 'gradient' ? 1 : 0;
@@ -1136,7 +1167,7 @@ function paintThermal(force) {
   if (st) {
     const bad = st.tj >= led.tjMax, warn = !bad && st.tj >= 85;
     $('th-note').className = 'heat-note' + (bad ? ' is-bad' : '');
-    $('th-note').textContent=bad?'Junction limit exceeded.':head?`Hottest LED about ${head.steady.worst.toFixed(0)} °C, limit ${led.tjMax} °C.${isFan(state.d)&&!state.d.safe?` If the cooler is only as good as its data sheet: ${headState({...state.d,safe:true}).steady.worst.toFixed(0)} °C.`:''} Calculated, not measured yet.`:warn?'Above 85 °C junction target.':'';
+    $('th-note').textContent=bad?'Junction limit exceeded.':head?`Hottest LED about ${head.steady.worst.toFixed(0)} °C, limit ${led.tjMax} °C.${state.d.safe===false?` ${isFan(state.d)?'If the cooler is only as good as its data sheet':'In the pessimistic case'}: ${headState({...state.d,safe:true}).steady.worst.toFixed(0)} °C.`:''} Calculated, not measured yet.`:warn?'Above 85 °C junction target.':'';
   }
 }
 function renderThKpis(useSteady, smp) {
@@ -1168,9 +1199,9 @@ function slice(field, plane, idx) {
 let absorbedMemo = {};
 /** Solved sections of the new head, drawn from its true outlines. */
 function drawHeadSection(H, s, lo, hi, tj) {
-  const d = state.d, fan = isFan(d), geo = H.geo, lensEnd = geo.lensW0 + 3.05, plane = state.th.plane, c = $('th-section'), W0 = Math.max(200, Math.round(c.getBoundingClientRect().width || 340));
+  const d = state.d, low = {rodfan: 99, rodbox: 96, rodwater: 84}[d.optic], side = {rodbox: 56, rodwater: 54}[d.optic] ?? 82, geo = H.geo, lensEnd = geo.lensW0 + 3.05, plane = state.th.plane, c = $('th-section'), W0 = Math.max(200, Math.round(c.getBoundingClientRect().width || 340));
   const big = $('th-map-window').classList.contains('is-resized'), maxH = big ? Math.max(120, Math.round(($('th-map-window').clientHeight - 150) * .62)) : 250;
-  const b = plane === 'uw' ? [-82, fan ? -99 : big ? -188 : -104, 82, 5] : plane === 'xw' ? [-102, -99, 102, 4] : [-28, -12.5, 28, 9], bw = b[2] - b[0], bh = b[3] - b[1];
+  const b = plane === 'uw' ? [-side, low ? -low : big ? -188 : -104, side, 5] : plane === 'xw' ? [-102, -99, 102, 4] : [-28, -12.5, 28, 9], bw = b[2] - b[0], bh = b[3] - b[1];
   const HH = Math.max(92, Math.min(maxH, Math.round((W0 - 8) * bh / bw) + 20)), {ctx, W} = fitCanvas(c, HH), k = Math.min((W - 8) / bw, (HH - 20) / bh), ox = W / 2 - (b[0] + b[2]) / 2 * k, oy = 2 - b[1] * k;
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, HH - 17); ctx.clip(); ctx.translate(ox, oy); ctx.scale(k, k);
   let best;
@@ -1196,7 +1227,7 @@ function drawHeadSection(H, s, lo, hi, tj) {
     best = sectionFilter(ctx, H, s, lo, hi, absorbedMemo.f, {line: 1 / k});
   }
   ctx.restore();
-  if (!fan && (plane === 'uw' && !big || plane === 'xw')) {  // the heatsinks go on above the picture
+  if (!low && (plane === 'uw' && !big || plane === 'xw')) {  // the heatsinks go on above the picture
     const g = ctx.createLinearGradient(0, 0, 0, 16); g.addColorStop(0, '#0c0c0f'); g.addColorStop(1, 'rgba(12,12,15,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, 16);
   }
   if (plane !== 'uw') { ctx.fillStyle = 'rgba(244,244,246,.8)'; ctx.font = '10px "JetBrains Mono", monospace'; ctx.textAlign = 'left'; ctx.fillText(plane === 'xw' ? 'along the line' : word('UV filter between its two rails', 'ZWB2 filter between its two rails'), 6, plane === 'xw' ? HH - 30 : 11); }
@@ -1521,7 +1552,7 @@ function drawChart(t) {
 
   // Top legend
   ctx.font = '9.5px "JetBrains Mono", monospace';
-  const items = [[word('LED', 'Tj'), '#ff7a45'], ...(isNir()?[]:[[word('filter', 'ZWB2 max'), '#b28cff']]), ['board', '#f4f4f6'], [word('heatsink', 'sink'), 'rgba(160,170,190,.9)']];
+  const items = [[word('LED', 'Tj'), '#ff7a45'], ...(isNir()?[]:[[word('filter', 'ZWB2 max'), '#b28cff']]), ['board', '#f4f4f6'], [isHead(state.d) && textOf(state.d).cooler !== 'Heatsink' ? textOf(state.d).cooler.toLowerCase() : word('heatsink', 'sink'), 'rgba(160,170,190,.9)']];
   let lx = padL; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   for (const [label, col] of items) { ctx.strokeStyle = col; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(lx, 9.5); ctx.lineTo(lx + 9, 9.5); ctx.stroke(); ctx.fillStyle = col; ctx.fillText(label, lx + 12, 10); lx += 24 + ctx.measureText(label).width; }
   ctx.textBaseline = 'alphabetic';
