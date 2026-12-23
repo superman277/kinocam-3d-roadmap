@@ -26,7 +26,7 @@ export function weld(host, meshes, {name = 'Weld', material = one} = {}) {
   let a = 0, b = 0;
   for (const o of meshes) {
     const g = o.geometry, p = g.attributes.position, n = g.attributes.normal, x = g.attributes.fx, count = p.count, mat = o.material; m.multiplyMatrices(inv, o.matrixWorld); q.getNormalMatrix(m);
-    const look = mat.userData.look?.uFinish?.value, kind = !look ? 0 : look.y > .4 ? 2 : look.y > .1 ? 3 : look.x > .1 ? 1 : 0, hatch = mat.userData.look?.uPart?.value ?? 0, cap = capNumber(mat.userData.look?.uCap?.value), glowing = mat.emissive && (mat.emissive.r + mat.emissive.g + mat.emissive.b) > 0 ? mat.emissiveIntensity : 0, own = glowing ? mat.emissive : mat.color;
+    const look = mat.userData.look?.uFinish?.value, kind = look?.w ?? 0, hatch = mat.userData.look?.uPart?.value ?? 0, cap = capNumber(mat.userData.look?.uCap?.value), glowing = mat.emissive && (mat.emissive.r + mat.emissive.g + mat.emissive.b) > 0 ? mat.emissiveIntensity : 0, own = glowing ? mat.emissive : mat.color;
     const col = [byte(Math.sqrt(own.r)), byte(Math.sqrt(own.g)), byte(Math.sqrt(own.b)), 255], mr = [byte(mat.metalness), byte(mat.roughness), byte(Math.min(1, glowing / 2.2)), 0];
     let way = null, code = 1; if (o.morphTargetInfluences?.length) { const key = Object.keys(o.morphTargetDictionary).find(k => k === 'GantryTravel' || k === 'BeltWidth'); if (key) { way = g.morphAttributes.position[o.morphTargetDictionary[key]]; code = key === 'BeltWidth' ? 2 : 0; } }
     const e = m.elements, relative = g.morphTargetsRelative;

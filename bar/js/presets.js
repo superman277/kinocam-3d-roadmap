@@ -2,7 +2,7 @@ import {lineMetrics} from './optics_core.js';
 import {traceConfig,opticsFor,withOptic,checkClearances} from './lens_config.js';
 import {sameLight} from './uvhead_optics.js';
 
-const url=name=>new URL('../assets/presets/'+name+'?v=uvh6',import.meta.url);
+const url=name=>new URL('../assets/presets/'+name+'?v=sim1',import.meta.url);
 const slug=(d,optic=d.optic)=>[d.led,d.nLed,optic].join('-');
 /** Name of the file with the rays: heads with the same light path share one. */
 export const traceFile=d=>slug(d,sameLight(d.optic))+'.bin';

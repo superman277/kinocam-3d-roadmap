@@ -409,7 +409,8 @@ export function transient(model, loads, {Ta = 25, tEnd = 3600, tOut = null, onPr
   let t = 0, dt = 2, tj = Ta, heat = heatVector(model, loads, Ta);
   const record = () => {
     const s = summarize(model, T, heat, loads);
-    hist.push({t, tj: s.tj, tSolder: s.tSolder, filterMax: s.stats.filter?.max ?? null, heatsinkMean: s.stats.heatsink.mean,
+    hist.push({t, tj: t > 0 ? s.tj : Ta, tSolder: t > 0 ? s.tSolder : Ta,      // at the moment of switching on everything is still cold
+      filterMax: s.stats.filter?.max ?? null, heatsinkMean: s.stats.heatsink.mean,
       boardMax: s.stats.board.max, plateMean: s.stats.plate?.mean ?? null, pOpt: heat.pOpt});
   };
   const snap = () => { const f = Float32Array.from(T); if (keepSnaps) snaps.push(f); if (onSnap) onSnap(hist.length - 1, t, f, hist[hist.length - 1]); };

@@ -31,22 +31,26 @@ export function createHeadPanel({setAdvancedMode,changed,result}){
    if(!ready)return;
    frame.contentWindow.postMessage({kind:'headMode',tab,advanced:unlocked},location.origin);
    if(rig)frame.contentWindow.postMessage({kind:'rigState',rig},location.origin);
-   frame.contentWindow.postMessage({kind:'high',on:high},location.origin);
+   if(studio)frame.contentWindow.postMessage({kind:'studio',settings:studio},location.origin);
+   frame.contentWindow.postMessage({kind:'dock',px:dock},location.origin);
  };
- /** High Rendering for the light heads too. state: called with 'loading' or 'ready'. */
- let high=false,highState=null;
- function syncHigh(on,state){high=Boolean(on);highState=state;if(ready)frame.contentWindow.postMessage({kind:'high',on:high},location.origin);}
+ /** The settings of the Studio menu for the light heads too. */
+ let studio=null;
+ function syncStudio(settings,quick=false){studio=settings;if(ready)frame.contentWindow.postMessage({kind:'studio',settings,quick},location.origin);}
  window.addEventListener('message',e=>{
    if(e.origin!==location.origin||e.source!==frame.contentWindow)return;
    if(e.data?.kind==='barReady'){ready=true;post()}
    if(e.data?.kind==='barDesign')changed(e.data.d);
    if(e.data?.kind==='headResult')result?.(e.data.r);
-   if(e.data?.kind==='highState')highState?.(e.data.state);
  });
- function syncTab(t){
+ /** Loads the light heads, also before their tab is opened. */
+ function wake(){if(!frame.hasAttribute('src'))frame.src='bar/index.html?v=sim1'}
+ /** now: the new view has to be drawn before this returns. */
+ function syncTab(t,now=false){
    tab=['thermal','optics'].includes(t)?t:'sleep';
    frame.hidden=tab==='sleep';document.body.classList.toggle('view-head',!frame.hidden);
-   if(!frame.hidden&&!frame.hasAttribute('src'))frame.src='bar/index.html?v=uvh6';
+   if(now&&ready){try{frame.getBoundingClientRect();frame.contentWindow.KinoCamShow(tab,unlocked);return !frame.hidden}catch(e){console.warn('KinoCam: light heads',e)}}
+   if(!frame.hidden)wake();
    post();return !frame.hidden
  }
  function syncRig(next){
@@ -54,5 +58,7 @@ export function createHeadPanel({setAdvancedMode,changed,result}){
    if(ready)frame.contentWindow.postMessage({kind:'rigState',rig},location.origin);
  }
  function lock(){unlocked=false;pending=null;if($('pin').open)$('pin').close();$('code').value='';post()}
- return {syncTab,syncRig,syncHigh,post,lock,request,isUnlocked:()=>unlocked};
+ /** Width in px that the Studio menu covers at the right. */
+ let dock=0;function syncDock(px){dock=px;if(ready)frame.contentWindow.postMessage({kind:'dock',px},location.origin);}
+ return {frame,wake,syncDock,syncTab,syncRig,syncStudio,post,lock,request,isUnlocked:()=>unlocked,get ready(){return ready}};
 }

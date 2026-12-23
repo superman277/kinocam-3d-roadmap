@@ -5,7 +5,7 @@ import {OPTICS,lensLayout,toWorld,isHead,isFan,isBox,isWater,headOf} from './len
 /** Dimensions of the new UV head. Bar on the near side (+z of the view). */
 function headGroups(d,tab){
   const HEAD=headOf(d),fan=isFan(d),slim=d.optic!=='rodlens',f=d.hFlour,p=(x,u,w)=>{const [y,z]=toWorld(d,u,w);return [x,z,y]},along=[1,0,0],up=[0,1,0],across=[0,0,1];
-  const m=(name,tag,a,b,dir,off=5)=>({name,tag,a,b,dir,off,value:Math.hypot(...a.map((v,i)=>v-b[i]))}),only=(name,value)=>({name,value,noDraw:true});
+  const m=(name,tag,a,b,dir,off=5)=>({name,tag,a,b,dir,off,value:Math.hypot(...a.map((v,i)=>v-b[i]))}),only=(name,value,unit)=>({name,value,unit,noDraw:true});
   const led=p(0,0,0),[offset,z]=toWorld(d,0,0),L=HEAD.lens,F=HEAD.filter,R=HEAD.rod,end=L.w0+L.ct;
   const list=[
     {id:'led',name:'Rows & aim ('+(slim?OPTICS[d.optic].short:'new UV head')+')',view:[1,.11,.08],color:'#7dd3fc',dims:[
@@ -31,24 +31,24 @@ function headGroups(d,tab){
     fan?{id:'head',name:'Whole head',view:[1,.3,.8],color:'#ffc573',dims:[
       m('Length along the line','X',[-97.5,97,77.2],[101.5,97,77.2],up,8),
       m('Depth along the belt','Y',[101.5,97,-77.2],[101.5,97,77.2],up,8),
-      m('Top above flour','Z',[101.5,95,77.2],[101.5,f,77.2],along,10),only('Weight (kg)',1.72)
+      m('Top above flour','Top',[101.5,95,77.2],[101.5,f,77.2],along,10),only('Weight',1.72,'kg')
     ]}:{id:'head',name:'Whole head',view:[1,.3,.8],color:'#ffc573',dims:[
       m('Length along the line','X',[-100,184,77.2],[100,184,77.2],up,8),
       m('Depth along the belt','Y',[100,184,-77.2],[100,184,77.2],up,8),
-      m('Top above flour','Z',[100,182,77.2],[100,f,77.2],along,10),only('Weight (kg)',4.25)
+      m('Top above flour','Top',[100,182,77.2],[100,f,77.2],along,10),only('Weight',4.25,'kg')
     ]},
     fan?{id:'sink',name:'Closed tube LAM 4 with fan',view:[.6,.3,1],color:'#69edc1',dims:[
       m('Tube length','Tube',[-62,40,77.2],[38,40,77.2],across,8),m('Tube height','Height',[-62,40,77.2],[-62,80,77.2],across,6),only('Tube depth',40),
       m('Fan','Fan',[38,40,77.2],[66,40,77.2],across,8),m('Air box at each end','Box',[66,35,77.2],[101.5,35,77.2],across,8),m('Air box height','Box height',[101.5,35,77.2],[101.5,95,77.2],along,8)
     ]}:{id:'sink',name:'Heatsink SK 47',view:[.6,.3,1],color:'#69edc1',dims:[
       m('Length','Length',[-100,32,77.2],[100,32,77.2],across,8),m('Height','Height',[-100,32,77.2],[-100,182,77.2],along,-8),
-      m('Depth with fins','Depth',[100,32,37.2],[100,32,77.2],along,8),only('Fins per heatsink',18),only('Fin pitch',10)
+      m('Depth with fins','Depth',[100,32,37.2],[100,32,77.2],along,8),only('Fins per heatsink',18,''),only('Fin pitch',10)
     ]}
   ];
   if(isBox(d)){
     const t=91.6,w=44.5,a=-127,b=57.25;
     list[3]={id:'head',name:'Whole head',view:[1,.3,.8],color:'#ffc573',dims:[
-      m('Length along the line','X',[a,t,w],[b,t,w],up,8),m('Depth along the belt','Y',[b,t,-w],[b,t,w],up,8),m('Top above flour','Z',[b,t,w],[b,f,w],along,10),only('Weight (kg)',1.44)]};
+      m('Length along the line','X',[a,t,w],[b,t,w],up,8),m('Depth along the belt','Y',[b,t,-w],[b,t,w],up,8),m('Top above flour','Top',[b,t,w],[b,f,w],along,10),only('Weight',1.44,'kg')]};
     list[4]={id:'sink',name:'Hood, the cooler',view:[.6,.3,1],color:'#69edc1',dims:[
       m('Side beside the light bars','Side',[-58.5,8,w],[b,8,w],across,8),m('Part over the plugs','Over the plugs',[a,32,w],[-58.5,32,w],across,8),m('Height of the side','Height',[b,8,w],[b,t,w],along,8),
       only('Sheet thickness',3),only('Opening for the camera, along the line',60),only('Opening for the camera, along the belt',20.8)]};
@@ -56,7 +56,7 @@ function headGroups(d,tab){
   if(isWater(d)){
     const t=78.4,w=43,a=-76.2,b=77.8;
     list[3]={id:'head',name:'Whole head',view:[1,.3,.8],color:'#ffc573',dims:[
-      m('Length along the line, with fittings','X',[a,t,w],[b,t,w],up,8),m('Depth along the belt','Y',[57.25,t,-w],[57.25,t,w],up,8),m('Top above flour','Z',[57.25,t,w],[57.25,f,w],along,24),only('Weight (kg)',1.0)]};
+      m('Length along the line, with fittings','X',[a,t,w],[b,t,w],up,8),m('Depth along the belt','Y',[57.25,t,-w],[57.25,t,w],up,8),m('Top above flour','Top',[57.25,t,w],[57.25,f,w],along,24),only('Weight',1.0,'kg')]};
     list[4]={id:'sink',name:'Water channel and cooling unit',view:[.6,.3,1],color:'#69edc1',dims:[
       m('Channel through the carrier','Channel',[-57.75,67,29.2],[57.75,67,29.2],up,24),only('Channel diameter',6),only('Tube outside',8),only('Tube inside',6),
       only('Cooling unit, length',385.5),only('Cooling unit, width',156),only('Cooling unit, height',64)]};

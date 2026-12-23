@@ -183,17 +183,18 @@ function lineImage(N, beam) {
   map.needsUpdate = true;
   const u = {map: {value: map}, rows: {value: ROWS}, across: {value: N}, head: {value: 0}, lines: {value: 90}, phase: {value: 0}, filled: {value: 0}, beam: {value: new T.Color(beam)}};
   const material = highAware(new T.ShaderMaterial({uniforms: u, vertexShader: screenVertex, fragmentShader: screenFragment, toneMapped: false}), 'screen line');
-  let uploaded = false;
+  let whole = true;                               // all of it has to go to the graphics card, not only single lines
+  map.onUpdate = () => { whole = false; };
   return {
     N, data, uniforms: u, material,
     write(k, row) {
       const at = ((k % ROWS) + ROWS) % ROWS * N * 4;
       data.set(row, at);
-      if (uploaded) map.addUpdateRange(at, N * 4);
+      if (!whole) map.addUpdateRange(at, N * 4);
       map.needsUpdate = true;
     },
-    /** After the first picture only single lines are sent to the graphics card. */
-    sent() { if (!uploaded) { uploaded = true; map.clearUpdateRanges(); } },
+    /** Sends the whole picture with the next frame. */
+    all() { whole = true; map.clearUpdateRanges(); map.needsUpdate = true; },
     row: k => data.subarray((((k % ROWS) + ROWS) % ROWS) * N * 4, (((k % ROWS) + ROWS) % ROWS + 1) * N * 4),
   };
 }
@@ -216,7 +217,7 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
   const cctx = counter.getContext('2d'), counterTexture = new T.CanvasTexture(counter);
   counterTexture.anisotropy = 4;
   let view = null, mesh = null, belt = null, pcInfo = null, spacing = 160;
-  let head = 0, lastFrame = -1, lastTrail = 0, lastPaint = -1e9, lastCount = -1e9, paintKey = '', valid = 0, todo = null;
+  let head = 0, lastFrame = -1, lastTrail = 0, lastPaint = -1e9, lastCount = -1e9, paintKey = '', shape = '', valid = 0, todo = null;
   const tmp = [0, 0, 0], shade = new Float32Array(N), shade2 = new Float32Array(N), rowV = new Uint8ClampedArray(N * 4), rowN = new Uint8ClampedArray((N >> 1) * 4);
 
   /** Plane on the front of the monitor for a rectangle of the screen layout. */
@@ -249,7 +250,9 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
       mesh.add(m);
     }
     monitor.add(mesh);
+    v.canvas?.addEventListener('webglcontextrestored', () => { vis.all(); nir.all(); });
     refill(getMetrics());
+    while (todo) work(60);                       // the loading veil is still closed: the monitor starts with a whole picture
     paint(getMetrics());
     count(getMetrics());
   }
@@ -285,29 +288,44 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
     }
     return out;
   }
-  function take(m, k, travel) {
-    vis.write(k, sampleLine(m, travel, 0, false, vis.N, rowV));
-    nir.write(k, sampleLine(m, travel, spacing, true, nir.N, rowN));
+  /** copies: so many older lines show the same for now. */
+  function take(m, k, travel, copies = 1) {
+    sampleLine(m, travel, 0, false, vis.N, rowV); sampleLine(m, travel, spacing, true, nir.N, rowN);
+    for (let j = 0; j < copies; j++) { vis.write(k - j, rowV); nir.write(k - j, rowN); }
   }
 
   /** Lines that fill the picture from top to bottom, true proportions. */
   const linesFor = (m, r) => Math.min(ROWS - 16, Math.max(.6, r.h * m.fov_x_mm / (r.w * Math.max(m.step_mm, 1e-6))));
-  /** Works the whole picture out again after a change, newest lines first. The old picture stays until its lines are replaced. */
+  /** Order of the work: first line, distance, lines that show it for now. Some 20 lines come first, so the picture is whole at once, and then it gets sharper. */
+  function passes(n) {
+    const far = 2 ** Math.max(0, Math.ceil(Math.log2(n / 24))), out = [[0, far, far]];
+    for (let d = far; d > 1; d /= 2) out.push([d / 2, d, d / 2]);
+    return out;
+  }
+  /** What the lines depend on. While the camera glides to another height the picture is worked out for every place on the way. */
+  const shapeOf = s => [s.fov_x_mm, s.step_mm, s.dy_mm, s.dy_slit_mm, s.belt_width_mm].join();
+  /** Works the whole picture out again after a change. */
   function refill(s) {
     if (!s?.fov_x_mm || !(s.step_mm > 0)) return;
     const newest = s.slices?.at(-1);
     lastTrail = newest ? newest.trail_mm : s.belt_mm || 0;
     const from = newest ? (newest.lead_mm + newest.trail_mm) / 2 : s.belt_mm || 0;
     lastFrame = s.frame_index != null ? (newest ? newest.frame_index : s.frame_index - 1) : -1;
-    todo = {m: s, head, from, k: 0, n: Math.min(ROWS - 8, Math.ceil(linesFor(s, VIS)) + 3)};
-    work(9);
+    const n = Math.min(ROWS - 8, Math.ceil(linesFor(s, VIS)) + 3);
+    todo = {m: s, head, from, n, order: passes(n), pass: 0, i: 0}; shape = shapeOf(s);
+    vis.all(); nir.all();
+    work(5);
   }
   function work(ms) {
     if (!todo) return;
     const end = performance.now() + ms, {m, from, n} = todo;
-    do { take(m, todo.head - todo.k, from - todo.k * m.step_mm); todo.k++; } while (todo.k < n && performance.now() < end);
-    valid = Math.max(valid, Math.min(ROWS, todo.k + head - todo.head));
-    if (todo.k >= n) { valid = n + head - todo.head; todo = null; }
+    do {
+      const [first, step, copies] = todo.order[todo.pass], k = first + step * todo.i++;
+      if (k < n) take(m, todo.head - k, from - k * m.step_mm, Math.min(copies, n - k));
+      else { todo.pass++; todo.i = 0; }
+    } while (!todo.pass || todo.pass < todo.order.length && performance.now() < end);
+    valid = n + head - todo.head;
+    if (todo.pass >= todo.order.length) todo = null;
     show(m, true);
     view?.invalidate?.();
   }
@@ -334,16 +352,17 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
   /** Called with every simulation frame (physics snapshot). */
   function onFrame(s) {
     if (!view || !mesh) return;
-    vis.sent(); nir.sent();
     // Sample completed exposures at their actual centres, independent of display FPS.
-    if (s.frame_index < lastFrame) { refill(s); return; }
-    for (const slice of s.slices) {
-      if (slice.frame_index <= lastFrame) continue;
-      take(s, ++head, (slice.lead_mm + slice.trail_mm) / 2);
-      lastFrame = slice.frame_index; lastTrail = slice.trail_mm;
-      valid = Math.min(ROWS - 1, valid + 1);
+    if (s.frame_index < lastFrame || shape !== shapeOf(s)) refill(s);
+    else {
+      for (const slice of s.slices) {
+        if (slice.frame_index <= lastFrame) continue;
+        take(s, ++head, (slice.lead_mm + slice.trail_mm) / 2);
+        lastFrame = slice.frame_index; lastTrail = slice.trail_mm;
+        valid = Math.min(ROWS - 1, valid + 1);
+      }
+      work(5);
     }
-    if (todo) work(5);
     show(s);
     const now = performance.now();
     if (now - lastCount > 180) { lastCount = now; count(s); }
@@ -439,13 +458,8 @@ export function createPcScreen({getMetrics, getTarget, getSpatialPx}) {
 
   return {
     texture, attach, onFrame,
-    /** The settings or the target changed. */
-    reset() {
-      const s = getMetrics();
-      // the texts follow with the next frames, so a dragged slider stays smooth
-      if (view && mesh && s) { refill(s); view.invalidate?.(); }
-      else lastFrame = (s?.frame_index ?? 0) - 1;
-    },
+    /** The settings or the target changed: the next frame works the picture out again. The texts follow a little later, so a dragged slider stays smooth. */
+    reset() { shape = ''; view?.invalidate?.(); },
     redraw() { paint(getMetrics()); },
   };
 }

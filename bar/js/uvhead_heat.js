@@ -10,13 +10,13 @@
 import {turbo} from './colormaps.js';
 import {HEAD_ASSETS} from './uvhead_optics.js';
 
-const at = (file, kind) => new URL('../assets/' + HEAD_ASSETS[kind] + '/' + file + '?v=uvh6', import.meta.url).href;
+const at = (file, kind) => new URL('../assets/' + HEAD_ASSETS[kind] + '/' + file + '?v=sim1', import.meta.url).href;
 export const HEAD_T_END = 7200;                         // the big heatsinks need more than an hour
 /** Length of the warm-up curve in s: the small tubes with fans and the water are warm after about 20 minutes. */
 export const headEnd = kind => kind === 'rodfan' || kind === 'rodwater' ? 3600 : HEAD_T_END;
-const R_JS = 3.9, R_JS_WORST = 5.7, R_BOARD = 1.7;      // K/W: LED typical / worst, board layer under one LED
-const PAD_DROP = .4, LOST = .576;                       // K over the graphite pad at the reference heat; share of the UV that stays in the head
-const WATER = 66.2;                                     // W/K that one l/min of coolant carries
+export const R_JS = 3.9, R_JS_WORST = 5.7, R_BOARD = 1.7;      // K/W: LED typical / worst, board layer under one LED
+export const PAD_DROP = .4, LOST = .576;                       // K over the graphite pad at the reference heat; share of the UV that stays in the head
+export const WATER = 66.2;                              // W/K that one l/min of coolant carries
 
 const store = new Map();
 export function loadHeat(kind = 'rodlens') {
@@ -32,15 +32,17 @@ export function unpackHeat(meta, buffer) {
 /** LED at current a (A) with the chip at Tj (°C). Nichia NVSU233B U365, fitted to its data sheet: 3.85 V and 1.45 W at 1 A, 25 °C. */
 export const ledAt = (a, Tj) => ({pEl: a * (3.85 + .33 * (a - 1)), pOpt: 1.45 * a * Math.max(.2, 1 - .00282 * (Tj - 25))});
 
-/** Heat (W) that one heatsink, SK 47 200 x 40 mm with upright fins of length H (m), gives to still air at a mean rise dT. */
-export function finHeat(dT, room, H = .15) {
-  if (dT <= 0) return 0;
+/** Still air at one heatsink, SK 47 200 x 40 mm with upright fins of length H (m), at a mean rise dT. W/m2K between the fins and at their tips, W per m2 of radiation. */
+export function finFilm(dT, room, H = .15) {
   const Tk = room + dT / 2 + 273.15, k = .0241 * (Tk / 273.15) ** .9, mu = 1.716e-5 * (Tk / 273.15) ** 1.5 * (273.15 + 111) / (Tk + 111);
-  const nu = mu / (1.1839 * 298.15 / Tk), Pr = .71, beta = 1 / Tk, s = 7.25e-3, hf = .03;
+  const nu = mu / (1.1839 * 298.15 / Tk), Pr = .71, beta = 1 / Tk, s = 7.25e-3;
   const El = 9.81 * beta * dT * s ** 3 / nu ** 2 * Pr * s / H, h = (576 / El ** 2 + 2.873 / Math.sqrt(El)) ** -.5 * k / s;
-  const m = Math.sqrt(2 * h / (200 * 2.7e-3)) * hf, eta = Math.tanh(m) / m, Ra = 9.81 * beta * dT * H ** 3 / nu ** 2 * Pr;
-  const rad = .85 * 5.67e-8 * .1 * H * ((room + dT + 273.15) ** 4 - (room + 273.15) ** 4);
-  return 2 * (h * 9 * (2 * hf + 6e-3) * H * eta * dT + .59 * Ra ** .25 * k / H * (8 * 1.5e-3 + 2 * 5e-3) * H * dT + rad);
+  return {h, tips: .59 * (9.81 * beta * dT * H ** 3 / nu ** 2 * Pr) ** .25 * k / H, rad: .85 * 5.67e-8 * ((room + dT + 273.15) ** 4 - (room + 273.15) ** 4)};
+}
+/** Heat (W) that this heatsink gives away. */
+export function finHeat(dT, room, H = .15) {
+  if (dT <= 0) return 0; const hf = .03, {h, tips, rad} = finFilm(dT, room, H), m = Math.sqrt(2 * h / (200 * 2.7e-3)) * hf, eta = Math.tanh(m) / m;
+  return 2 * (h * 9 * (2 * hf + 6e-3) * H * eta * dT + tips * (8 * 1.5e-3 + 2 * 5e-3) * H * dT + rad * .1 * H);
 }
 /** Heat (W) of one bar that the hood of the head without fan gives away at a mean rise T. t: one of the two calculated cases. */
 export function hoodHeat(T, room, t) {
@@ -56,9 +58,10 @@ function riseFor(P, give) {
 }
 
 /** Straight line between the calculated air flows. */
-function between(q, v, x) { let i = 0; while (i + 2 < q.length && q[i + 1] < x) i++; const t = Math.max(0, Math.min(1, (x - q[i]) / (q[i + 1] - q[i]))); return v[i] + (v[i + 1] - v[i]) * t; }
-/** What the cooler of this head does: rise of its mean temperature for a heat in W, heat it gives away at a rise, and K above it at the reference heat. */
+export function between(q, v, x) { let i = 0; while (i + 2 < q.length && q[i + 1] < x) i++; const t = Math.max(0, Math.min(1, (x - q[i]) / (q[i + 1] - q[i]))); return v[i] + (v[i + 1] - v[i]) * t; }
+/** What the cooler of this head does (a run of the Simulation menu brings its own fin temperature): rise of its mean temperature for a heat in W, heat it gives away at a rise, and K above it at the reference heat. */
 function cooler(D, d) {
+  if (D.solved) { const {S, P} = D.solved, n = D.fan ? 1 : .8; return {rise: q => S * (q / P) ** n, give: T => P * (Math.max(0, T) / S) ** (1 / n), board: D.board, leg: D.leg, carrier: D.carrier, probe: D.leg, air: D.solved.air ?? 0, flow: D.solved.flow, warms: D.solved.warms}; }
   if (D.box) { const t = d.safe ? D.box.safe : D.box.sim, give = T => hoodHeat(T, d.ambient, t); return {rise: P => riseFor(P, give), give, board: t.board, leg: t.leg, carrier: t.carrier, probe: t.probe}; }
   if (D.water) {                                             // both bars, the pump and perhaps the NIR lamp warm the same water
     const W = D.water, t = d.safe ? W.safe : W.sim, UA = d.safe ? W.unitWorst : W.unit, flow = (d.flow ?? W.q0) * (d.safe ? W.worse : 1), own = (W.pump + (d.nirOn ? W.nir : 0)) / UA, warms = 1 / (WATER * flow), k = 2 / UA + warms, v = x => between(W.q, t[x], flow);
@@ -110,9 +113,33 @@ export function headHeat(D, d) {
   return {data: D, steady: st, at, snaps, t95, tj: chip, end, field: s => fieldAt(D, st, s)};
 }
 
+/**
+ * A warm-up solved by the Simulation menu, with the same answers as headHeat. shots: one per step of time, their fields hold K above the room:
+ * {t, body, glass (bytes), D (their shapes and ranges), S, chip, board, carrier, leg, rails, rod, filter, filterEdge, lens, led, lost, pEl, pOpt, airOut}.
+ */
+export function solvedHeat(H, shots) {
+  const last = shots[shots.length - 1], {room, n, a} = H.steady, q = last.led / n, up = v => room + v, scratch = {};
+  const st = {...H.steady, S: 0, f: 1, g: 1, kc: 1, K: {...H.steady.K, leg: 0, carrier: 1, board: 0}, q, led: last.led, lost: last.lost, P: last.led + last.lost, seat: up(last.seat), board: up(last.board), leg: up(last.leg), fins: up(last.S), chip: last.chip, worst: last.chip + q * (R_JS_WORST - R_JS), carrier: up(last.carrier), rails: up(last.rails), rod: up(last.rod), filter: up(last.filter), filterEdge: up(last.filterEdge), lens: up(last.lens), pEl: n * last.pEl, pOpt: n * last.pOpt};
+  if (H.steady.airOut !== null) st.airOut = room + last.air; if (H.steady.probe !== null) st.probe = up(last.leg); if (H.steady.waterOut !== null) st.waterOut = up(last.S) + H.steady.K.warms * (last.led + last.lost);
+  /** The field between two shots, in bytes again. */
+  function blend(p, w, k) {
+    const out = {...p.D, body: {...p.D.body}, glass: {...p.D.glass}}; for (const [bytes, part, ch] of [['bodyData', 'body', 2], ['glassData', 'glass', 4]]) {
+      const A = p[bytes], B = w[bytes], range = p.D[part].range.map((r, c) => r.map((v, i) => v + (w.D[part].range[c][i] - v) * k)), size = r => r[1] - r[0], a = range.map((r, c) => (1 - k) * size(p.D[part].range[c]) / Math.max(1e-9, size(r))), b = range.map((r, c) => k * size(w.D[part].range[c]) / Math.max(1e-9, size(r)));
+      const o = scratch[bytes]?.length === A.length ? scratch[bytes] : scratch[bytes] = new Uint8Array(A.length); for (let c = 0; c < ch; c++) for (let i = c; i < A.length; i += ch) o[i] = a[c] * A[i] + b[c] * B[i] + .5; out[part].range = range; out[bytes] = o;
+    }
+    return out;
+  }
+  function at(t) {
+    let i = 0; while (i + 1 < shots.length && shots[i + 1].t <= t) i++; const p = shots[i], w = shots[Math.min(i + 1, shots.length - 1)], k = Number.isFinite(t) && w.t > p.t ? Math.max(0, Math.min(1, (t - p.t) / (w.t - p.t))) : 0, v = key => p[key] + (w[key] - p[key]) * k;
+    return {t, S: 0, body: 1, rails: 1, rod: 1, filter: 1, lens: 1, chip: v('chip'), board: up(v('board')), fins: up(v('S')), carrier: up(v('carrier')), filterMax: up(v('filter')), lensMax: up(v('lens')), worst: v('chip') + v('led') / n * (R_JS_WORST - R_JS) * (t > .5 ? 1 : 0), D: k > .002 ? blend(p, w, k) : {...p.D, bodyData: p.bodyData, glassData: p.glassData}};
+  }
+  const snaps = shots.map(s => ({t: s.t, hist: {t: s.t, tj: s.chip, filterMax: up(s.filter), boardMax: up(s.board), heatsinkMean: up(s.S), pOpt: s.pOpt}})), t95 = snaps.find(s => s.hist.tj >= room + .95 * (last.chip - room))?.t ?? null;
+  return {data: H.data, geo: H.geo, steady: st, at, snaps, t95, tj: last.chip, end: snaps[snaps.length - 1].hist, field: s => fieldAt(s.D, st, s)};
+}
+
 /** Temperature (°C) at a point of the assembled head, by part. Y, Z: head frame (mirror image for the other bar); u, w: bar frame. */
 function fieldAt(D, st, s) {
-  const B = D.body, [nz, ny, nx, nc] = B.shape, G = D.glass, [nw, nu, ng] = G.shape, base = st.room + s.S, legNow = base + st.K.leg * st.f * s.body;
+  const B = D.body, [nz, ny, nx, nc] = B.shape, G = D.glass, [nw, nu, ng] = G.shape, along = G.nx ?? 1, top = B.top ?? 46.5, base = st.room + s.S, legNow = base + st.K.leg * st.f * s.body;
   const lerp = (a, i, j, t) => a[i] + (a[j] - a[i]) * t, clamp = (v, n) => Math.max(0, Math.min(n - 1, v));
   function body(ch, x, y, z) {
     const X = clamp(((B.full ? x : Math.abs(x)) - B.x0) / B.dx - .5, nx), Y = clamp((Math.abs(y) - B.y0) / B.dy - .5, ny), Z = clamp((z - B.z0) / B.dz - .5, nz);
@@ -121,12 +148,13 @@ function fieldAt(D, st, s) {
     const v0 = v00 + (v10 - v00) * (Y - j), v1 = v01 + (v11 - v01) * (Y - j), [lo, hi] = B.range[ch];
     return base + (lo + (v0 + (v1 - v0) * (Z - k)) / 255 * (hi - lo)) * st.f * s.body * (ch ? 1 : st.kc);
   }
-  function glass(ch, u, w) {
-    const U = clamp((Math.abs(u) - G.u0) / G.d - .5, nu), W = clamp((w - G.w0) / G.d - .5, nw), i = U | 0, j = W | 0, i1 = Math.min(nu - 1, i + 1), j1 = Math.min(nw - 1, j + 1), a = D.glassData, id = (p, q) => (q * nu + p) * ng + ch;
-    const v0 = lerp(a, id(i, j), id(i1, j), U - i), v1 = lerp(a, id(i, j1), id(i1, j1), U - i), [lo, hi] = G.range[ch], k = [s.rails, s.rod, s.filter, s.lens][ch];
-    return legNow + (lo + (v0 + (v1 - v0) * (W - j)) / 255 * (hi - lo)) * st.g * k;
+  function glass(ch, u, w, x = 0) {
+    const U = clamp((Math.abs(u) - G.u0) / G.d - .5, nu), W = clamp((w - G.w0) / G.d - .5, nw), i = U | 0, j = W | 0, i1 = Math.min(nu - 1, i + 1), j1 = Math.min(nw - 1, j + 1), a = D.glassData, X = along > 1 ? clamp(Math.abs(x) / G.dx - .5, along) : 0, l = X | 0, l1 = Math.min(along - 1, l + 1), id = (p, q) => ((l * nw + q) * nu + p) * ng + ch, far = (l1 - l) * nw * nu * ng;
+    const near = o => { const v0 = a[id(i, j) + o] + (a[id(i1, j) + o] - a[id(i, j) + o]) * (U - i), v1 = a[id(i, j1) + o] + (a[id(i1, j1) + o] - a[id(i, j1) + o]) * (U - i); return v0 + (v1 - v0) * (W - j); }, here = near(0), value = far ? here + (near(far) - here) * (X - l) : here;
+    const [lo, hi] = G.range[ch], k = [s.rails, s.rod, s.filter, s.lens][ch];
+    return legNow + (lo + value / 255 * (hi - lo)) * st.g * k;
   }
-  return {carrier: (x, y, z) => body(0, x, y, z), sink: (x, y, z) => body(1, x, B.full ? y : Math.min(Math.abs(y), 46.5), z), rail: (u, w) => glass(0, u, w), rod: (u, w) => glass(1, u, w), filter: (u, w) => glass(2, u, w), lens: (u, w) => glass(3, u, w), board: s.board, chip: s.chip};
+  return {carrier: (x, y, z) => body(0, x, y, z), sink: (x, y, z) => body(1, x, B.full ? y : Math.min(Math.abs(y), top), z), along: along > 1, finDrop: B.top ? 0 : .3, rail: (u, w, x) => glass(0, u, w, x), rod: (u, w, x) => glass(1, u, w, x), filter: (u, w, x) => glass(2, u, w, x), lens: (u, w, x) => glass(3, u, w, x), board: s.board, chip: s.chip};
 }
 
 /* ------------------------------------------------------------------ drawings of the solved sections */
@@ -163,13 +191,13 @@ export function sectionAcross(ctx, H, s, lo, hi, {bars = [1, -1], x = 3.16, res 
   for (const b of bars) {
     const P = (u, w) => { const [y, z] = headYZ(u, w, g); return [b * y, -z]; }, out = [], uw = pts => pts.map(p => P(...p));
     const add = (pts, value, r = res) => out.push([pts, value, r]);
-    const k = g.sink, tube = k.kind === 'tube', hood = k.kind === 'hood', water = k.kind === 'water', plain = !k.kind, y0 = k.y, z0 = k.z0, z1 = k.z0 + k.len, rect = (ya, yb, za, zb) => [[b * ya, -za], [b * yb, -za], [b * yb, -zb], [b * ya, -zb]], inBar = f => (X, Y) => { const [u, w] = headUW(b * X, -Y, g); return f(u, w); };
+    const k = g.sink, tube = k.kind === 'tube', hood = k.kind === 'hood', water = k.kind === 'water', plain = !k.kind, y0 = k.y, z0 = k.z0, z1 = k.z0 + k.len, rect = (ya, yb, za, zb) => [[b * ya, -za], [b * yb, -za], [b * yb, -zb], [b * ya, -zb]], inBar = f => (X, Y) => { const [u, w] = headUW(b * X, -Y, g); return f(u, w, x); };
     if (tube) {                                              // closed tube, the fins are inside
       const p = poly(rect(y0, y0 + k.h, z0, z1)); p.addPath(poly(k.hole.map(([y, z]) => [b * y, -z]))); out.push([rect(y0, y0 + k.h, z0, z1), (X, Y) => T.sink(x, Math.abs(X), -Y), .5, p]);
     } else if (hood) {                                       // roof, bend and side wall; the cut runs through the opening for the camera
       add(hoodOutline(k).map(([y, z]) => [b * y, -z]), (X, Y) => T.sink(x, Math.abs(X), -Y), .5);
     } else if (plain) {
-    if (fins) add(rect(y0 + k.base, y0 + k.h, z0, z1), (X, Y) => T.sink(x, X, -Y) - .3, 1);
+    if (fins) add(rect(y0 + k.base, y0 + k.h, z0, z1), (X, Y) => T.sink(x, X, -Y) - T.finDrop, 1);
     add(rect(y0, y0 + k.base, z0, z1), (X, Y) => T.sink(x, X, -Y), 1);
     }
     const body = g.carrier.map(([y, z]) => [b * y, -z]);
@@ -220,8 +248,8 @@ export function sectionAlong(ctx, H, s, lo, hi, {top = 112, line = .18, res = .5
   } else if (k.kind === 'hood') {                            // only the side wall of the hood lies behind the carrier
     add(k.x0, k.x1, w1, w0, (X, Y) => { const [y, z] = yz(W(Y)); return T.sink(X, y, z); }, 1);
   } else if (!k.kind) {
-  for (let i = 0; i < 18; i++) { const c = -85 + 10 * i; add(c - 1.35, c + 1.35, wt, w1, (X, Y) => { const [y, z] = yz(W(Y)); return T.sink(X, y, z) - .3; }, 1); }
-  for (const m of [-1, 1]) add(m > 0 ? 92.6 : -100, m > 0 ? 100 : -92.6, wt, w1, (X, Y) => { const [y, z] = yz(W(Y)); return T.sink(X, y, z) - .3; }, 1);
+  for (let i = 0; i < 18; i++) { const c = -85 + 10 * i; add(c - 1.35, c + 1.35, wt, w1, (X, Y) => { const [y, z] = yz(W(Y)); return T.sink(X, y, z) - T.finDrop; }, 1); }
+  for (const m of [-1, 1]) add(m > 0 ? 92.6 : -100, m > 0 ? 100 : -92.6, wt, w1, (X, Y) => { const [y, z] = yz(W(Y)); return T.sink(X, y, z) - T.finDrop; }, 1);
   add(-100, 100, w1, w0, (X, Y) => { const [y, z] = yz(W(Y)); return T.sink(X, y, z); }, 1);
   }
   add(-g.carLen / 2, g.carLen / 2, wBack, -2.5, (X, Y) => { const [y, z] = yz(W(Y)); return T.carrier(X, y, z); }, 1);
@@ -229,9 +257,9 @@ export function sectionAlong(ctx, H, s, lo, hi, {top = 112, line = .18, res = .5
   add(g.pcb[0], g.pcb[1], -2.33, -.73, () => T.board, 1);
   const pitch = 50.5 / H.steady.n;
   for (let i = 0; i < H.steady.n; i++) { const c = (i - (H.steady.n - 1) / 2) * pitch; add(c - 1.75, c + 1.75, -.68, .55, () => T.chip, 1); }
-  add(-25, 25, 1.15, 11.15, (X, Y) => T.rod(0, W(Y)), .5);
-  add(-25, 25, g.filtW0, g.filtW0 + g.filtT, (X, Y) => T.filter(0, W(Y)), .5);
-  add(-25, 25, g.lensW0, g.lensW0 + g.lensCT, (X, Y) => T.lens(0, W(Y)), .5);
+  add(-25, 25, 1.15, 11.15, (X, Y) => T.rod(0, W(Y), X), .5);
+  add(-25, 25, g.filtW0, g.filtW0 + g.filtT, (X, Y) => T.filter(0, W(Y), X), .5);
+  add(-25, 25, g.lensW0, g.lensW0 + g.lensCT, (X, Y) => T.lens(0, W(Y), X), .5);
   return best;
 }
 
@@ -239,8 +267,8 @@ export function sectionAlong(ctx, H, s, lo, hi, {top = 112, line = .18, res = .5
 export function sectionFilter(ctx, H, s, lo, hi, along, {line = .1} = {}) {
   const T = H.field(s), wm = H.geo.filtW0 + H.geo.filtT / 2; let best = {hot: -Infinity};
   const edge = T.filter(6, wm), pts = [[-25, -6], [25, -6], [25, 6], [-25, 6]], path = poly(pts);
-  for (const m of [1, -1]) { const q = [[-25.25, -m * 6], [25.25, -m * 6], [25.25, -m * 8.4], [-25.25, -m * 8.4]], h = paintPart(ctx, poly(q), boxOf(q), (X, Y) => T.rail(Math.abs(Y), wm), lo, hi, .5); if (h.hot > best.hot) best = h; }
-  const h = paintPart(ctx, path, boxOf(pts), (X, Y) => edge + (T.filter(Y, wm) - edge) * along(X), lo, hi, .25); if (h.hot > best.hot) best = h;
+  for (const m of [1, -1]) { const q = [[-25.25, -m * 6], [25.25, -m * 6], [25.25, -m * 8.4], [-25.25, -m * 8.4]], h = paintPart(ctx, poly(q), boxOf(q), (X, Y) => T.rail(Math.abs(Y), wm, X), lo, hi, .5); if (h.hot > best.hot) best = h; }
+  const h = paintPart(ctx, path, boxOf(pts), (X, Y) => T.along ? T.filter(Y, wm, X) : edge + (T.filter(Y, wm) - edge) * along(X), lo, hi, .25); if (h.hot > best.hot) best = h;
   ctx.strokeStyle = 'rgba(6,8,12,.6)'; ctx.lineWidth = line; ctx.stroke(path);
   return best;
 }

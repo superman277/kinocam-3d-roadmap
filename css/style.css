@@ -27,7 +27,7 @@
 
   --topbar-h:    46px;
   --rail-w:      52px;
-  --drawer-w:    clamp(240px, 24vw, 292px);
+  --drawer-w:    clamp(256px, 25vw, 316px);
   --ease:        cubic-bezier(.3, .75, .25, 1);
 }
 
@@ -218,6 +218,8 @@ button { cursor: pointer; }
   color: var(--ink-2);
   transition: background 0.14s, color 0.14s;
 }
+.phase-seg__btn small { margin-left: 4px; font-size: 10.5px; font-weight: 400; color: var(--ink-3); }
+@media (max-width: 1180px) { .phase-seg__btn small { display: none; } }
 .phase-seg__btn:hover { color: var(--ink); }
 .phase-seg__btn.is-active {
   background: var(--bg-surface);
@@ -690,12 +692,12 @@ button { cursor: pointer; }
 #sl-speed::-webkit-slider-thumb { width:16px; height:16px; box-shadow:0 0 0 1px #58b69d,0 1px 5px #000b; }
 #sl-speed::-moz-range-thumb { width:14px; height:14px; }
 [data-mode="simple"] .target-rail { display:none; }
-.speed-stops, .motion-views { display:flex; gap:5px; margin-top:8px; }
-.speed-stops button, .motion-views button {
+.speed-stops { display:flex; gap:5px; margin-top:8px; }
+.speed-stops button {
   flex:1; border-radius:5px; background:#1e1f25; color:var(--ink-2); padding:7px 0;
   border:1px solid var(--border); font-variant-numeric:tabular-nums;
 }
-.speed-stops button:hover,.motion-views button:hover { color:white; background:#292c35; }
+.speed-stops button:hover { color:white; background:#292c35; }
 .speed-stops button[aria-pressed=true] { border-color:#4ca88f; color:#90f4d9; background:#15302d; }
 .motion-dy { color:#ffd174; font:600 13px var(--font-mono); }
 .motion-option { display:flex; gap:7px; align-items:center; font-size:12px; color:var(--ink-2); cursor:pointer; }
@@ -754,6 +756,7 @@ button { cursor: pointer; }
   font-weight: 500;
   color: var(--ink-2);
 }
+.seg__btn[hidden] { display: none; }
 .seg__btn:hover { color: var(--ink); }
 .seg__btn.is-active {
   background: var(--bg-surface);
@@ -844,32 +847,6 @@ button { cursor: pointer; }
 .stack-sm { display: flex; flex-direction: column; gap: 8px; }
 
 /* Phase Compact Rows inside Rig Drawer */
-.phase-row {
-  width: 100%;
-  text-align: left;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.phase-row:hover { border-color: var(--border-hi); }
-.phase-row.is-active {
-  border-color: var(--accent);
-  background: rgba(224, 70, 34, 0.08);
-}
-.phase-row__top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 12px;
-}
-.phase-row__meta {
-  font-size: 11px;
-  color: var(--ink-2);
-}
 
 .kv-row {
   display: flex;
@@ -1184,7 +1161,6 @@ button { cursor: pointer; }
    WINDOW 2 — RAY-TRACED LIGHTING LAB (SPLIT 3D + FOLDING INSPECTOR)
    ========================================================================== */
 /* The lab reuses .studio-layout (rail | drawer | stage). */
-.lab-layout { --drawer-w: clamp(256px, 25vw, 316px); }
 
 .lab-stage-col {
   display: flex;
@@ -1283,6 +1259,7 @@ button { cursor: pointer; }
 .lab-kpi__val { font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--ink); }
 .lab-kpi__val.is-ok { color: var(--ok); }
 .lab-kpi__val.is-bad { color: var(--bad); }
+.lab-kpi__val.is-warn { color: var(--warn); }
 
 .lab-scroll {
   flex: 1 1 auto;
@@ -1501,7 +1478,7 @@ button { cursor: pointer; }
 .lab-kpi__val { font-size:14px; }
 .study-bar-row:disabled { cursor:default; }
 #btn-exit-detail { background:#151922e8; }
-.motion-views button,.speed-stops button { cursor:pointer; }
+.speed-stops button { cursor:pointer; }
 @media (max-width:1080px) {
   .lab-kpi,.lab-field { min-width:0; }
   .lab-kpi__val {font-size:12px;}
@@ -1639,12 +1616,6 @@ button { cursor: pointer; }
 .map-ray-legend .map-ray-note { margin-left: auto; }
 .map-irr .axis-row { display: flex; justify-content: space-between; margin-top: 4px; font-size: 10px; color: var(--ink-3); font-family: var(--font-mono); }
 .map-heat { display: flex; flex-direction: column; gap: 7px; }
-.heat-readouts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.heat-readouts div { display: flex; flex-direction: column; gap: 1px; padding: 5px 7px; background: var(--bg-canvas); border: 1px solid var(--border); border-radius: 4px; }
-.heat-readouts span { font-size: 9.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-3); }
-.heat-readouts strong { font: 600 14px var(--font-mono); color: var(--ink); }
-.heat-readouts strong.is-bad { color: var(--bad); }
-.heat-readouts strong.is-warn { color: var(--warn); }
 .heat-bar-row { display: flex; align-items: center; gap: 8px; font-size: 10.5px; }
 .heat-bar { height: 8px; }
 .heat-chart { width: 100%; height: 132px; display: block; border: 1px solid var(--border); border-radius: 3px; background: #0c0c0f; }
@@ -1687,8 +1658,6 @@ button { cursor: pointer; }
 .spec-card p { grid-column: 1 / -1; margin: 0 0 4px; font-size: 11px; line-height: 1.45; color: var(--ink-3); }
 .th-map-window { width: clamp(272px, 26.4vw, 383px); max-height: calc(100% - 62px); }
 #th-kpis .lab-kpi { border-bottom: 0; }
-.th-map-window .heat-readouts strong { font-size: 12.5px; }
-.th-map-window .heat-readouts div { padding: 4px 6px; }
 .th-chart-wrap { position: relative; width: 100%; height: 120px; flex: 0 0 auto; min-height: 76px; }
 .th-chart-wrap .heat-chart { position: absolute; inset: 0; width: 100%; height: 100%; }
 .th-map-window .map-win__head .mono-muted { max-width: 58%; }
@@ -1932,7 +1901,6 @@ button { cursor: pointer; }
 .scan-toggle { width:100%; margin-top:0; }
 .scan-toggle[aria-expanded=true] { border-color:#58999a; color:#98e9e9; }
 .scan-linescan { display:flex; flex-direction:column; gap:7px; margin-bottom:8px; }
-.scan-linescan .motion-views { margin-top:2px; }
 .scan-divider { height:1px; background:var(--border); margin:8px 0 9px; }
 .scan-info,.scan-hint { display:block; font-size:11px; line-height:1.55; margin:6px 0; color:#aab1bf; }
 .scan-info { color:#b3edec; font-variant-numeric:tabular-nums; }
@@ -2038,7 +2006,6 @@ button { cursor: pointer; }
 /* Extended windows smoothly grow their internal plots and bodies */
 .th-map-window.is-resized .map-win__body { display: flex; flex-direction: column; overflow: hidden; }
 .th-map-window.is-resized .th-chart-wrap { flex: 1 1 110px; height: auto; min-height: 76px; }
-.th-map-window.is-resized .heat-readouts,
 .th-map-window.is-resized .heat-bar-row,
 .th-map-window.is-resized .heat-note { flex: 0 0 auto; }
 .lab-map-window.is-resized .map-irr { display: flex; flex-direction: column; height: 100%; min-height: 0; }
@@ -2079,7 +2046,7 @@ button { cursor: pointer; }
 .leica-rail__top.has-ink > .rail-btn.is-active { background: none; }
 .leica-rail__top.has-ink > .rail-btn.is-active::before { display: none; }
 
-.seg__btn, .chip, .phase-row, .target-card, .speed-stops button, .motion-views button, .float-pill, .tb-menu__item, .icon-btn, .dims-group, .study-bar-row {
+.seg__btn, .chip, .target-card, .speed-stops button, .float-pill, .tb-menu__item, .icon-btn, .dims-group, .study-bar-row {
   transition: background-color .16s, border-color .16s, color .16s, box-shadow .16s;
 }
 .tb-btn:active, .btn-outline:active, .btn-primary:active, .chip:active, .float-pill:active, .speed-stops button:active, .target-card:active { transform: translateY(1px); }
@@ -2091,7 +2058,8 @@ button { cursor: pointer; }
 @keyframes menu-in { from { opacity: 0; transform: translateY(-6px); } }
 .tb-menu[open] > summary .tb-caret { transform: rotate(180deg); }
 .tb-caret { transition: transform .2s var(--ease); }
-.win-panel.is-active, #head-panel:not([hidden]) { animation: panel-in .26s ease-out; }
+/* Tabs: the browser blends a picture of the old view into the new one (changeTab in js/ui.js). */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .3s; animation-timing-function: ease-in-out; }
 @keyframes panel-in { from { opacity: 0; } }
 .fw-window { transition: opacity .2s, transform .2s var(--ease), border-color .16s, box-shadow .16s, display .2s allow-discrete; }
 .fw-window[hidden] { opacity: 0; transform: translateY(10px); pointer-events: none; }

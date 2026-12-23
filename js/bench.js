@@ -37,10 +37,11 @@ export function createBench({z, light, up = 'z', middle = [0, 0], reach = 3.4}) 
       void main() {
         vec2 q = ${zUp ? 'P.xy' : 'vec2(P.x, -P.z)'}; vec3 N = ${zUp ? 'vec3(0., 0., 1.)' : 'vec3(0., 1., 0.)'}, V = normalize(cameraPosition - P); vec2 l = planeLight(q);
         float d = length(q - middle) / reach, nv = max(.02, dot(N, V)), open = l.x * l.x;
-        vec4 g = texture2D(uGrain, q * uMm * .0021) - .5, f = texture2D(uGrain, q * uMm * .043) - .5; float rough = .42 + .03 * f.a;
-        vec3 c = base * (1. + .03 * g.a) * (skyLight(N) * l.x + uSunColor * max(0., dot(N, uSunDir)) * l.y);
-        c += mirrored(reflect(-V, N), P, rough) * (.035 + .55 * pow(1. - nv, 4.)) * open;
-        vec3 H = normalize(uSunDir + V); float nh = max(0., dot(N, H)), a = .06, k = nh * nh * (a - 1.) + 1.; c += uSunColor * min(3., a / (k * k)) * .010 * l.y;
+        vec4 g = texture2D(uGrain, q * uMm * .0021) - .5, f = texture2D(uGrain, q * uMm * .043) - .5; float rough = .42 + .03 * f.a, benchMetal = 0.; vec3 own = base * (1. + .03 * g.a), n = N;
+        /*HIGH_TABLE*/
+        vec3 c = own * (1. - benchMetal) * (skyLight(n) * l.x + uSunColor * max(0., dot(n, uSunDir)) * l.y);
+        c += mirrored(reflect(-V, n), P, rough) * (mix(vec3(.035), own, benchMetal) + .55 * pow(1. - nv, 4.)) * open;
+        vec3 H = normalize(uSunDir + V); float nh = max(0., dot(n, H)), a = max(.004, rough * rough * rough * rough * 1.93), k = nh * nh * (a - 1.) + 1.; c += uSunColor * min(3., a / (k * k)) * mix(vec3(.010), own * .25, benchMetal) * l.y;
         float solid = 1. - smoothstep(.16, .96, d);
         /*HIGH_BENCH*/
         gl_FragColor = vec4(c, solid);

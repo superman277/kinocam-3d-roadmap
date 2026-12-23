@@ -28,8 +28,9 @@ import {HEAD_W, wallPlugEfficiency} from './led_sources.js';
 import {createHeatsinkAssembly, createRemoteCooler} from './heatsink3d.js';
 import {holderEnvelope} from './holder.js';
 import {createOpticalPath, createBeltDetail, createLedOpticsOverlay} from './shaders.js';
-import {installLook, createStudioLight, U, extra} from './look.js';
-import {createStage, createPlaneLight, createPass} from './stage.js';
+import {installLook, createStudioLight, U} from './look.js';
+import {createStage, createPlaneLight} from './stage.js';
+import {createStudioView} from './studio/view.js';
 import {createBench, createBackdrop} from './bench.js';
 import {refine, refineAll} from './finishes.js';
 import {weld, partsOf} from './weld.js';
@@ -807,7 +808,7 @@ export async function createScene3D(element,options={}) {
       const file=d.assets?.modules?.[i] || name;
       let root;
       try {
-        root=(await loader.loadAsync(new URL(file+'?v=uvh6',baseUrl).href)).scene;
+        root=(await loader.loadAsync(new URL(file+'?v=sim1',baseUrl).href)).scene;
         for(const node of required) if(!root.getObjectByName(node))
           throw new Error('Missing required GLB node '+node);
         prepare(root,{anisotropy:aniso});
@@ -1020,7 +1021,7 @@ export async function createScene3D(element,options={}) {
     controls.update();
     controls.enableDamping=true;
     reframe(immediate);
-    if(immediate) render(0);
+    if(immediate&&raf) render(0);                          // before the start nothing is drawn: the first picture belongs to the flight in
   }
   // A pointer-down cancels the camera tween, not the inspection. Restore the
   // near head only after leaving the line, or on an explicit view change.
@@ -1054,9 +1055,9 @@ export async function createScene3D(element,options={}) {
     const parent=container.getBoundingClientRect();
     suspended=rect.width<1 || rect.height<1;
     clearTimeout(asleep);
-    if(ready&&!suspended&&highWanted&&!highView)setHighRendering(true);
+    if(ready&&!suspended&&studioLate){const [s,o]=studioLate;studioLate=null;studioView.apply(s,o);}
     if(suspended) {                                        // another tab is open: after a moment the memory of the pictures is given back
-      asleep=setTimeout(()=>{if(!suspended||disposed)return;renderer.setPixelRatio(1);renderer.setSize(2,2,false);stage.sleep();sizeKey='';},2500);
+      asleep=setTimeout(()=>{if(!suspended||disposed)return;renderer.setPixelRatio(1);renderer.setSize(2,2,false);stage.sleep();sizeKey='';},(navigator.deviceMemory??8)>=8?20000:2500);
       return;
     }
     const key=[rect.width,rect.height,rect.left-parent.left,rect.top-parent.top,window.devicePixelRatio,highRes,lightingMode].join();
@@ -1163,6 +1164,8 @@ export async function createScene3D(element,options={}) {
   renderer.domElement.addEventListener('webglcontextrestored',()=>{stage.renew();dirty=true;});
   function start(){if(!raf && !disposed) {previous=0;dirty=true;raf=requestAnimationFrame(loop);}}
   function stop(){cancelAnimationFrame(raf);raf=0;}
+  /** One picture right now, for a change of the tab: the new view is drawn before it is shown. */
+  function paint(){if(disposed)return;resize();if(!suspended){dirty=false;render(0);}}
   function setParams(patch) {
     const old=sim.metrics;
     const m=sim.setParams(patch);
@@ -1282,11 +1285,11 @@ export async function createScene3D(element,options={}) {
     if(token!==barVersion[idx]||disposed)return;
     const pair=new T.Group();pair.name=idx?'NIR_Head':'UV_Head';
     if(fresh){
-      const body=lib.buildMerged(d.nLed,u=>!isMount(u)),mount=lib.buildMerged(d.nLed,isMount);
+      const loose=u=>/^hose_/.test(u.name),body=lib.buildMerged(d.nLed,u=>!isMount(u)&&!loose(u)),mount=lib.buildMerged(d.nLed,isMount);
       body.scale.setScalar(mm);mount.scale.setScalar(mm);
       mount.name='FixedRailMount';mount.visible=frameWipe?.shown??frameOn;mount.traverse(o=>{o.userData.noBox=true});
       pair.add(body,mount,plugs(d.optic));
-      if(isWater(d)){const unit=coolingUnit();unit.scale.setScalar(mm);pair.add(unit);}
+      if(isWater(d)){const unit=coolingUnit(),tubes=lib.buildMerged(d.nLed,loose);unit.scale.setScalar(mm);tubes.scale.setScalar(mm);tubes.traverse(o=>{o.userData.noBox=true});pair.add(unit,tubes);}      // the tubes are as loose as the cables: they do not count for the size of the head
       lib.onTexture.add(()=>{stage.touch();dirty=true});
     }else for(let sign of [-1,1]){
       const part=assemble(d),a=35*Math.PI/180;
@@ -1686,7 +1689,6 @@ export async function createScene3D(element,options={}) {
   }
 
   /* ---------------- High Rendering: a second, richer picture (high.js) with finer models */
-  let highWanted=false,highTicket=0,highView=null;
   /** Everything bright close to the parts: they light their surroundings and are mirrored in metal. */
   function brightThings(){
     const out=[],s=state,lamp=(y,colour,k)=>out.push({at:vec(0,y*mm,.0012),u:vec(wide/2*mm,0,0),w:vec(0,.002,0),colour:new T.Color(colour).multiplyScalar(k)});
@@ -1705,21 +1707,18 @@ export async function createScene3D(element,options={}) {
     for(const o of unseen)o.isMesh=true;
     return built;
   }
-  /** on: loads it, builds its programs while the standard picture goes on, then changes over. off: gives everything back. */
-  async function setHighRendering(on){
-    highWanted=Boolean(on);const ticket=++highTicket;
-    if(!highWanted){if(highView){stage.setHigh(null);highView.dispose();highView=null;}await setHighRes(false);dirty=true;return false;}
-    if(suspended||highView)return Boolean(highView);        // another tab is open: when this one is seen again
-    const {createHigh}=await import('./high.js');
-    if(ticket!==highTicket||disposed)return false;
-    const h=createHigh({renderer,createPass,up:'z',flour:{light:flourLight,z:()=>0,rect:()=>[-wide/2*mm,-inlet*mm,wide/2*mm,end*mm]},bench:{light:benchLight,z:()=>(floorZ-.1)*mm},areas:brightThings});
-    const back=renderer.getRenderTarget();extra.on=true;renderer.setRenderTarget(h.sheet);const built=buildPrograms();renderer.setRenderTarget(back);extra.on=false;
-    await built;
-    if(ticket!==highTicket||disposed){h.dispose();return false;}
-    extra.on=true;highView=h;stage.setHigh(h);dirty=true;
-    await setHighRes(true);
-    return ticket===highTicket;
-  }
+  /** What the Studio menu chose for this view (js/studio/view.js). While another tab is open the change waits. */
+  let studioLate=null;
+  const studioView=createStudioView({renderer,camera,stage,up:'z',flour:{light:flourLight,z:()=>0,rect:()=>[-wide/2*mm,-inlet*mm,wide/2*mm,end*mm]},bench:{light:benchLight,z:()=>(floorZ-.1)*mm,mesh:bench},backdrop,
+    areas:brightThings,bloom:()=>.055,exact:()=>false,plane:()=>null,programs:buildPrograms,dirty:()=>{dirty=true;},focus:()=>camera.position.distanceTo(controls.target),
+    light(l,dir){sun.color.setRGB(...l.sun.colour);sun.spread=l.sun.spread;sun.blur=.0026*l.sun.spread/.135;U.uSunColor.value.copy(sun.color);stage.setSun(dir);},
+    models:on=>setHighRes(on),more(){},
+    frame:()=>[freeWidth(),height,Math.min(2,window.devicePixelRatio||1)],
+    shoot(on,W,H){
+      if(on){stop();shooting=true;clip();camera.clearViewOffset();renderer.setSize(W,H,false);stage.resize(W,H,0,1);backdrop.uniforms.at.value.x=0;backdrop.uniforms.aspect.value=W/H;camera.aspect=W/H;camera.updateProjectionMatrix();}
+      else{shooting=false;renderer.setSize(width,height,false);stage.resize(width,height,inset);camera.aspect=width/height;applyInset();stage.touch(true);start();}
+    }});
+  function setStudio(s,o){if(suspended){studioLate=[s,o];return Promise.resolve();}return studioView.apply(s,o);}
 
   let highResSerial = 0;
   async function setHighRes(enabled) {
@@ -1809,7 +1808,6 @@ export async function createScene3D(element,options={}) {
     // 5. Apply max anisotropic filtering (up to 16x) across every texture in the scene
     if (beltTexture) { beltTexture.anisotropy = on ? maxAniso : Math.min(8, maxAniso); beltTexture.needsUpdate = true; }
 
-    // 6. Enable HDR EffectComposer (GTAO ambient occlusion + SMAA anti-aliasing + supersampled DPR)
     applyLightingMode();
     ghostOptics(lightingMode === 'raytraced');
     
@@ -1907,7 +1905,7 @@ export async function createScene3D(element,options={}) {
     for (const tier of Object.values(tierCache)) {
       if (tier && tier !== activeAssets) for (const a of tier) release(a);
     }
-    highTicket++;release(scene);stage.dispose();highView?.dispose();studio.dispose();renderer.dispose();
+    release(scene);stage.dispose();studioView.dispose();studio.dispose();renderer.dispose();
     overlay.remove();
     if(!supplied) canvas.remove();
     else ['style','width','height'].forEach((key,i)=>{
@@ -1921,7 +1919,7 @@ export async function createScene3D(element,options={}) {
     canvas,scene,camera,renderer,controls,simulation:sim,fallbackModules,
     setParams,setState:setParams,setPreset,setCameraPreset:setPreset,fitRulerToDy,
     setBarDesign,resetView,setAnimated,swapLEDBar,setUvPackage,setLedOpticsOverlay,setHeatsinksVisible,setLedOpticalGeometry,
-    setLightingMode,setSimpleHud,setTurntable,isTurning:()=>turning,setHighRendering,isHigh:()=>Boolean(highView),setHighRes,isHighRes:()=>highRes,start,stop,resize,dispose,
+    setLightingMode,setSimpleHud,setTurntable,isTurning:()=>turning,setStudio,studio:studioView,isHigh:()=>Boolean(studioView.high),setHighRes,isHighRes:()=>highRes,start,stop,paint,resize,dispose,
     setDimensions(list){hud.setDims(list);dirty=true;},
     setCornerReadout(box){hud.setCorner(box);dirty=true;},
     /** Fly to a box (mm, world), seen from dir (default 3/4 view). */
@@ -2080,7 +2078,7 @@ export async function createScene3D(element,options={}) {
   // the cut versions of the parts are compiled while nobody waits for them
   setTimeout(()=>{if(disposed)return;const box=new T.BoxGeometry(1e-6,1e-6,1e-6),room=new T.Scene();for(const m of new Set([frameWipe,headWipe,phaseWipe].flatMap(w=>w.samples())))room.add(new T.Mesh(m.vertexColors?weldSample():box,m));renderer.compileAsync(room,camera).catch(()=>{});},2600);
   pose(0);                                                  // what is not part of this version is hidden before the first shadows are drawn
-  stage.prime();
+  stage.prime();await stage.settle();
   setPreset(options.preset||'isometric',true);
   arrive();
   if(options.autoStart!==false) start();

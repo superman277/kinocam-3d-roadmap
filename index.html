@@ -6,10 +6,11 @@
   <link rel="icon" href="assets/kinocam_visualizer.ico">
   <title>KinoCam — Hyperspectral 3D Instrument Console</title>
   <meta name="description" content="KinoCam dual-station VIS + NIR inline inspection 3D studio and optical lighting lab.">
-  <link rel="stylesheet" href="css/style.css?v=uvh6">
+  <link rel="stylesheet" href="css/style.css?v=sim1">
+  <link rel="stylesheet" href="css/studio.css?v=sim1">
   <style>
     #head-panel{display:block;width:100%;height:100%;border:0;min-height:0;flex:1;background:#101116}
-    #head-panel[hidden],.view-head #panel-optics,.view-head #panel-thermal,.view-head #menu-view,.view-head #btn-pause{display:none!important}
+    #head-panel[hidden],.view-head #panel-optics,.view-head #panel-thermal,.view-head #menu-view,.view-head #btn-pause,.view-scope #menu-view,.view-scope #btn-pause{display:none!important}
     #access-pin {background:#17191f;color:#eee;border:1px solid #444;border-radius:8px;max-width:330px;margin:auto;padding:16px}
     #access-pin::backdrop{background:#070709b0} #access-pin .fold__body{padding:10px}
     #access-code{font-size:19px;text-align:center;letter-spacing:.35em}
@@ -20,71 +21,87 @@
   "imports": {
     "three": "./vendor/cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
     "three/addons/": "./vendor/cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
-    "./js/bench.js": "./js/bench.js?v=uvh6",
-    "./js/corners.js": "./js/corners.js?v=uvh6",
-    "./js/finishes.js": "./js/finishes.js?v=uvh6",
-    "./js/look.js": "./js/look.js?v=uvh6",
-    "./js/stage.js": "./js/stage.js?v=uvh6",
-    "./js/weld.js": "./js/weld.js?v=uvh6",
-    "./js/band_solver.js": "./js/band_solver.js?v=uvh6",
-    "./js/dims.js": "./js/dims.js?v=uvh6",
-    "./js/drawer_follow.js": "./js/drawer_follow.js?v=uvh6",
-    "./js/effi_section.js": "./js/effi_section.js?v=uvh6",
-    "./js/filters.js": "./js/filters.js?v=uvh6",
-    "./js/flight.js": "./js/flight.js?v=uvh6",
-    "./js/floating_windows.js": "./js/floating_windows.js?v=uvh6",
-    "./js/head_panel.js": "./js/head_panel.js?v=uvh6",
-    "./js/heatsink3d.js": "./js/heatsink3d.js?v=uvh6",
-    "./js/high.js": "./js/high.js?v=uvh6",
-    "./js/holder.js": "./js/holder.js?v=uvh6",
-    "./js/ink.js": "./js/ink.js?v=uvh6",
-    "./js/led_optics_ui.js": "./js/led_optics_ui.js?v=uvh6",
-    "./js/led_sources.js": "./js/led_sources.js?v=uvh6",
-    "./js/machine_report.js": "./js/machine_report.js?v=uvh6",
-    "./js/morph.js": "./js/morph.js?v=uvh6",
-    "./js/num_field.js": "./js/num_field.js?v=uvh6",
-    "./js/pc_panel.js": "./js/pc_panel.js?v=uvh6",
-    "./js/pc_screen.js": "./js/pc_screen.js?v=uvh6",
-    "./js/physics_engine.js": "./js/physics_engine.js?v=uvh6",
-    "./js/report.js": "./js/report.js?v=uvh6",
-    "./js/rod_heat.js": "./js/rod_heat.js?v=uvh6",
-    "./js/rod_lab.js": "./js/rod_lab.js?v=uvh6",
-    "./js/rod_markup.js": "./js/rod_markup.js?v=uvh6",
-    "./js/rod_mesh.js": "./js/rod_mesh.js?v=uvh6",
-    "./js/rod_trace.js": "./js/rod_trace.js?v=uvh6",
-    "./js/rod_view.js": "./js/rod_view.js?v=uvh6",
-    "./js/scan_figure.js": "./js/scan_figure.js?v=uvh6",
-    "./js/scan_preview.js": "./js/scan_preview.js?v=uvh6",
-    "./js/scene3d.js": "./js/scene3d.js?v=uvh6",
-    "./js/shaders.js": "./js/shaders.js?v=uvh6",
-    "./js/targets.js": "./js/targets.js?v=uvh6",
-    "./js/thermal.js": "./js/thermal.js?v=uvh6",
-    "./js/thermal_ui.js": "./js/thermal_ui.js?v=uvh6",
-    "./js/thermal_view.js": "./js/thermal_view.js?v=uvh6",
-    "./js/wipe.js": "./js/wipe.js?v=uvh6",
-    "./bar/js/bar.js": "./bar/js/bar.js?v=uvh6",
-    "./bar/js/blower.js": "./bar/js/blower.js?v=uvh6",
-    "./bar/js/colormaps.js": "./bar/js/colormaps.js?v=uvh6",
-    "./bar/js/cooling_unit.js": "./bar/js/cooling_unit.js?v=uvh6",
-    "./bar/js/density.js": "./bar/js/density.js?v=uvh6",
-    "./bar/js/flour_spectrum.js": "./bar/js/flour_spectrum.js?v=uvh6",
-    "./bar/js/flow.js": "./bar/js/flow.js?v=uvh6",
-    "./bar/js/fluorescence.js": "./bar/js/fluorescence.js?v=uvh6",
-    "./bar/js/head_dims.js": "./bar/js/head_dims.js?v=uvh6",
-    "./bar/js/lens_config.js": "./bar/js/lens_config.js?v=uvh6",
-    "./bar/js/loads.js": "./bar/js/loads.js?v=uvh6",
-    "./bar/js/optics_core.js": "./bar/js/optics_core.js?v=uvh6",
-    "./bar/js/presets.js": "./bar/js/presets.js?v=uvh6",
-    "./bar/js/quick_heat.js": "./bar/js/quick_heat.js?v=uvh6",
-    "./bar/js/scene.js": "./bar/js/scene.js?v=uvh6",
-    "./bar/js/split.js": "./bar/js/split.js?v=uvh6",
-    "./bar/js/stack.js": "./bar/js/stack.js?v=uvh6",
-    "./bar/js/thermal_core.js": "./bar/js/thermal_core.js?v=uvh6",
-    "./bar/js/uvhead.js": "./bar/js/uvhead.js?v=uvh6",
-    "./bar/js/uvhead_heat.js": "./bar/js/uvhead_heat.js?v=uvh6",
-    "./bar/js/uvhead_optics.js": "./bar/js/uvhead_optics.js?v=uvh6",
-    "./bar/js/uvhead_scene.js": "./bar/js/uvhead_scene.js?v=uvh6",
-    "./bar/js/voxel_surface.js": "./bar/js/voxel_surface.js?v=uvh6"
+    "./js/bench.js": "./js/bench.js?v=sim1",
+    "./js/corners.js": "./js/corners.js?v=sim1",
+    "./js/finishes.js": "./js/finishes.js?v=sim1",
+    "./js/look.js": "./js/look.js?v=sim1",
+    "./js/stage.js": "./js/stage.js?v=sim1",
+    "./js/weld.js": "./js/weld.js?v=sim1",
+    "./js/band_solver.js": "./js/band_solver.js?v=sim1",
+    "./js/dims.js": "./js/dims.js?v=sim1",
+    "./js/drawer_follow.js": "./js/drawer_follow.js?v=sim1",
+    "./js/effi_section.js": "./js/effi_section.js?v=sim1",
+    "./js/filters.js": "./js/filters.js?v=sim1",
+    "./js/flight.js": "./js/flight.js?v=sim1",
+    "./js/floating_windows.js": "./js/floating_windows.js?v=sim1",
+    "./js/head_panel.js": "./js/head_panel.js?v=sim1",
+    "./js/heatsink3d.js": "./js/heatsink3d.js?v=sim1",
+    "./js/high.js": "./js/high.js?v=sim1",
+    "./js/holder.js": "./js/holder.js?v=sim1",
+    "./js/ink.js": "./js/ink.js?v=sim1",
+    "./js/led_optics_ui.js": "./js/led_optics_ui.js?v=sim1",
+    "./js/led_sources.js": "./js/led_sources.js?v=sim1",
+    "./js/machine_report.js": "./js/machine_report.js?v=sim1",
+    "./js/morph.js": "./js/morph.js?v=sim1",
+    "./js/num_field.js": "./js/num_field.js?v=sim1",
+    "./js/pc_panel.js": "./js/pc_panel.js?v=sim1",
+    "./js/pc_screen.js": "./js/pc_screen.js?v=sim1",
+    "./js/physics_engine.js": "./js/physics_engine.js?v=sim1",
+    "./js/report.js": "./js/report.js?v=sim1",
+    "./js/rod_heat.js": "./js/rod_heat.js?v=sim1",
+    "./js/rod_lab.js": "./js/rod_lab.js?v=sim1",
+    "./js/rod_markup.js": "./js/rod_markup.js?v=sim1",
+    "./js/rod_mesh.js": "./js/rod_mesh.js?v=sim1",
+    "./js/rod_trace.js": "./js/rod_trace.js?v=sim1",
+    "./js/rod_view.js": "./js/rod_view.js?v=sim1",
+    "./js/scan_figure.js": "./js/scan_figure.js?v=sim1",
+    "./js/scan_preview.js": "./js/scan_preview.js?v=sim1",
+    "./js/scene3d.js": "./js/scene3d.js?v=sim1",
+    "./js/shaders.js": "./js/shaders.js?v=sim1",
+    "./js/studio/air3d.js": "./js/studio/air3d.js?v=sim1",
+    "./js/studio/air_view.js": "./js/studio/air_view.js?v=sim1",
+    "./js/studio/bvh.js": "./js/studio/bvh.js?v=sim1",
+    "./js/studio/collect.js": "./js/studio/collect.js?v=sim1",
+    "./js/studio/gpu.js": "./js/studio/gpu.js?v=sim1",
+    "./js/studio/heat3d.js": "./js/studio/heat3d.js?v=sim1",
+    "./js/studio/heat_grid.js": "./js/studio/heat_grid.js?v=sim1",
+    "./js/studio/light3d.js": "./js/studio/light3d.js?v=sim1",
+    "./js/studio/panel.js": "./js/studio/panel.js?v=sim1",
+    "./js/studio/preview.js": "./js/studio/preview.js?v=sim1",
+    "./js/studio/settings.js": "./js/studio/settings.js?v=sim1",
+    "./js/studio/speed.js": "./js/studio/speed.js?v=sim1",
+    "./js/studio/sim_panel.js": "./js/studio/sim_panel.js?v=sim1",
+    "./js/studio/textures.js": "./js/studio/textures.js?v=sim1",
+    "./js/studio/tracer.js": "./js/studio/tracer.js?v=sim1",
+    "./js/studio/view.js": "./js/studio/view.js?v=sim1",
+    "./js/targets.js": "./js/targets.js?v=sim1",
+    "./js/thermal.js": "./js/thermal.js?v=sim1",
+    "./js/thermal_ui.js": "./js/thermal_ui.js?v=sim1",
+    "./js/thermal_view.js": "./js/thermal_view.js?v=sim1",
+    "./js/wipe.js": "./js/wipe.js?v=sim1",
+    "./bar/js/bar.js": "./bar/js/bar.js?v=sim1",
+    "./bar/js/blower.js": "./bar/js/blower.js?v=sim1",
+    "./bar/js/colormaps.js": "./bar/js/colormaps.js?v=sim1",
+    "./bar/js/cooling_unit.js": "./bar/js/cooling_unit.js?v=sim1",
+    "./bar/js/density.js": "./bar/js/density.js?v=sim1",
+    "./bar/js/flour_spectrum.js": "./bar/js/flour_spectrum.js?v=sim1",
+    "./bar/js/flow.js": "./bar/js/flow.js?v=sim1",
+    "./bar/js/fluorescence.js": "./bar/js/fluorescence.js?v=sim1",
+    "./bar/js/head_dims.js": "./bar/js/head_dims.js?v=sim1",
+    "./bar/js/lens_config.js": "./bar/js/lens_config.js?v=sim1",
+    "./bar/js/loads.js": "./bar/js/loads.js?v=sim1",
+    "./bar/js/optics_core.js": "./bar/js/optics_core.js?v=sim1",
+    "./bar/js/presets.js": "./bar/js/presets.js?v=sim1",
+    "./bar/js/quick_heat.js": "./bar/js/quick_heat.js?v=sim1",
+    "./bar/js/scene.js": "./bar/js/scene.js?v=sim1",
+    "./bar/js/split.js": "./bar/js/split.js?v=sim1",
+    "./bar/js/stack.js": "./bar/js/stack.js?v=sim1",
+    "./bar/js/thermal_core.js": "./bar/js/thermal_core.js?v=sim1",
+    "./bar/js/uvhead.js": "./bar/js/uvhead.js?v=sim1",
+    "./bar/js/uvhead_heat.js": "./bar/js/uvhead_heat.js?v=sim1",
+    "./bar/js/uvhead_optics.js": "./bar/js/uvhead_optics.js?v=sim1",
+    "./bar/js/uvhead_scene.js": "./bar/js/uvhead_scene.js?v=sim1",
+    "./bar/js/voxel_surface.js": "./bar/js/voxel_surface.js?v=sim1"
   }
 }
 </script>
@@ -128,11 +145,11 @@
         <div class="phase-seg" role="group" aria-label="Delivery Phase">
           <button id="btn-phase-1" class="phase-seg__btn is-active" type="button" data-phase-select="1" aria-pressed="true"
                   title="Phase 1 (mid-February): UV light at 365 nm and near infrared at 980 nm">
-            Phase 1
+            Phase 1 <small>mid-Feb</small>
           </button>
           <button id="btn-phase-2" class="phase-seg__btn" type="button" data-phase-select="2" aria-pressed="false"
                   title="Phase 2 (date open): four pulsed UV colours (365–395 nm) and near infrared">
-            Phase 2
+            Phase 2 <small>date open</small>
           </button>
         </div>
       </div>
@@ -234,14 +251,14 @@
 
         <span class="topbar__sep" aria-hidden="true"></span>
 
-        <!-- High Rendering: a richer picture for computers with a graphics card. Its files are loaded when it is switched on, not before -->
-        <label class="adv-toggle hires-toggle" title="Richer light, reflections and glass. Made for computers with a graphics card">
-          <input id="chk-high" type="checkbox" autocomplete="off">
-          <span class="adv-toggle__track" aria-hidden="true"></span>
-          <span class="adv-toggle__label"><span class="tb-long">High Rendering</span><span class="tb-short">High</span></span>
-        </label>
+        <!-- Studio: picture quality, light, surfaces and the simulations. The files of a setting are loaded when it is chosen, not before -->
+      <button id="btn-studio" class="tb-btn studio-btn" type="button" aria-expanded="false" aria-controls="studio-panel" title="Picture quality, light, surfaces and simulations">
+        <svg class="st-spark" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .8l1.7 4.6 4.6 1.7-4.6 1.7L8 13.4 6.3 8.8 1.7 7.1l4.6-1.7z"/><path d="M13.2 10.6l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>
+        <span class="tb-long">Rendering</span><span data-studio-name>Standard</span>
+        <svg class="tb-caret" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg>
+      </button>
 
-        <!-- Global Advanced Mode Toggle (OFF by default — client view vs. engineering view) -->
+      <!-- Global Advanced Mode Toggle (OFF by default — client view vs. engineering view) -->
         <label class="adv-toggle" title="Show optical and thermal engineering controls">
           <input id="chk-advanced-mode" type="checkbox" autocomplete="off">
           <span class="adv-toggle__track" aria-hidden="true"></span>
@@ -266,7 +283,7 @@
         <!-- 52 px Monochrome Left Icon Rail -->
         <aside class="leica-rail" aria-label="Tool rail">
           <div class="leica-rail__top">
-            <button class="rail-btn is-active" type="button" data-drawer="rig" title="Belt width, camera height, delivery phase" aria-pressed="true">
+            <button class="rail-btn is-active" type="button" data-drawer="rig" title="Belt width, camera height, light" aria-pressed="true">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
                 <rect x="3" y="3" width="14" height="5" rx="1"/>
                 <line x1="6" y1="8" x2="6" y2="17"/>
@@ -313,7 +330,7 @@
               <span>Dims</span>
             </button>
 
-            <button class="rail-btn adv-only" type="button" data-drawer="render" title="Blender Cycles Ray Tracing (Advanced)" aria-pressed="false">
+            <button class="rail-btn adv-only" type="button" hidden data-drawer="render" title="Blender Cycles Ray Tracing (Advanced)" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
                 <circle cx="10" cy="10" r="3.2"/>
                 <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/>
@@ -323,13 +340,6 @@
           </div>
 
           <div class="leica-rail__bottom">
-            <button id="btn-rail-lab" class="rail-btn rail-btn--accent" type="button" title="Open the Lighting Lab">
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
-                <path d="M4 15L10 5l6 10H4z"/>
-                <line x1="10" y1="5" x2="10" y2="15"/>
-              </svg>
-              <span>Lab</span>
-            </button>
             <button id="btn-rail-collapse" class="rail-btn" type="button" title="Show or hide the panel">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
                 <path d="M12.5 5.5L8 10l4.5 4.5"/>
@@ -388,29 +398,9 @@
               </details>
 
               <details class="fold" open>
-                <summary class="fold__head"><span>Delivery Phase</span></summary>
+                <summary class="fold__head"><span>Light</span></summary>
                 <div class="fold__body">
-                  <button id="roadmap-card-p1" class="phase-row is-active" type="button" data-phase-select="1" aria-pressed="true">
-                    <span class="phase-row__top">
-                      <strong>Phase 1</strong>
-                      <span class="mono-muted">Mid-Feb</span>
-                    </span>
-                    <span class="phase-row__meta">VIS 365 nm + NIR 980 nm</span>
-                  </button>
-
-                  <button id="roadmap-card-p2" class="phase-row" type="button" data-phase-select="2" aria-pressed="false">
-                    <span class="phase-row__top">
-                      <strong>Phase 2</strong>
-                      <span class="mono-muted">TBD</span>
-                    </span>
-                    <span class="phase-row__meta">T-Link · 4 pulsed UV (365–395 nm)</span>
-                  </button>
-                </div>
-              </details>
-
-              <details class="fold">
-                <summary class="fold__head"><span>Illumination</span></summary>
-                <div class="fold__body">
+                  <div class="kv-row"><span>This phase</span><strong id="phase-light" class="mono-val">UV 365 + NIR 980 nm</strong></div>
                   <div class="kv-row">
                     <span>UV drivers</span>
                     <strong id="head-drivers" class="mono-val">2 T-Lights, 1 per bar</strong>
@@ -425,9 +415,6 @@
                   <div class="kv-row"><span>NIR station</span><strong id="nir-count" class="mono-val">2 × 6 LEDs</strong></div>
                   <div class="kv-row"><span>NIR power</span><strong id="nir-watts" class="mono-val">13.0 W</strong>
                   </div>
-                  <button id="btn-open-study" class="btn-outline btn-block" type="button">
-                    Open Lighting Lab →
-                  </button>
                 </div>
               </details>
             </div>
@@ -506,10 +493,6 @@
                   <div class="kpi-line">
                     <span class="kpi-line__lbl">Belt covered</span>
                     <strong id="simple-coverage-val" class="kpi-line__val">86.3%</strong>
-                  </div>
-                  <div class="kpi-line">
-                    <span class="kpi-line__lbl">A line every</span>
-                    <strong id="simple-step-val" class="kpi-line__val">0.30 mm</strong>
                   </div>
                   <div class="kpi-line">
                     <span class="kpi-line__lbl">Gaps between lines</span>
@@ -732,10 +715,6 @@
                 <div class="kv-row adv-only"><span>Across-belt pitch (Δx)</span><strong class="mono-val" id="motion-dx"></strong></div>
                 <div class="kv-row adv-only"><span>Line pitch</span><strong class="mono-val" id="motion-pitch"></strong></div>
                 <div class="kv-row adv-only"><span id="motion-gap"></span><strong class="mono-val" id="motion-fps"></strong></div>
-                <div class="motion-views">
-                  <button class="btn-outline btn-xs" type="button" id="motion-focus">Line close-up</button>
-                  <button class="btn-outline btn-xs" type="button" id="motion-reset">Full rig</button>
-                </div>
                 <label class="motion-option adv-only" title="Refit the line view when belt speed changes"><input id="motion-auto" type="checkbox" checked> Follow Δy on speed change</label>
                 <div class="ctrl adv-only">
                   <label class="ctrl__row" for="flour-sigma" title="Total top-to-bottom height difference of the flour surface">Flour height (peak-to-valley) <output id="sigma-value">5.0 mm</output></label>
@@ -815,10 +794,6 @@
           <div class="stage-top-right">
             <button id="btn-stage-line-focus" class="float-pill" type="button" hidden>Line close-up</button>
             <button id="btn-exit-detail" class="float-pill" type="button" hidden>Full rig</button>
-            <button id="btn-stage-open-lab" class="float-pill" type="button" title="The light heads in detail">
-              <span class="float-pill__dot" aria-hidden="true"></span>
-              Lighting Lab ↗
-            </button>
           </div>
 
           <!-- Minimal 1-Line Bottom-Left Telemetry Strip -->
@@ -1326,6 +1301,6 @@
       </div>
     </form>
   </dialog>
-  <script type="module" src="js/ui.js?v=uvh6"></script>
+  <script type="module" src="js/ui.js?v=sim1"></script>
 </body>
 </html>

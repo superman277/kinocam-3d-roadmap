@@ -9,7 +9,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {refine} from '../../js/finishes.js';
 import {HEAD_ASSETS} from './uvhead_optics.js';
 
-const at = (file, kind = 'rodlens') => new URL('../assets/' + HEAD_ASSETS[kind] + '/' + file + '?v=uvh6', import.meta.url).href;
+const at = (file, kind = 'rodlens') => new URL('../assets/' + HEAD_ASSETS[kind] + '/' + file + '?v=sim1', import.meta.url).href;
 const RAD = Math.PI / 180;
 /** Unit vectors of a bar in the head frame: along its light and across it. */
 function axes(tilt) { const S = Math.sin(tilt * RAD), C = Math.cos(tilt * RAD); return {S, C, LIGHT: {P: [0, -S, -C], N: [0, S, -C]}, ACROSS: {P: [0, C, -S], N: [0, C, S]}}; }

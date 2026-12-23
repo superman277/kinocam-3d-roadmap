@@ -24,7 +24,7 @@ Open http://127.0.0.1:8100/ in a WebGL2 browser. The original viewer can probe /
 
 **Do not run the old static-site generator (`build_standalone.py --site`) on this repository.** It would replace the light heads with the first version of the viewer.
 
-Every file is asked for with a version ending (`?v=uvh6`), so nobody gets a mix of old and new files. After an edit, replace the ending everywhere: most of them sit in the import maps at the top of `index.html` and `bar/index.html`, the rest in the few scripts that load data, models and workers. Searching the folder for the old ending finds them all.
+Every file is asked for with a version ending (`?v=sim1`), so nobody gets a mix of old and new files. After an edit, replace the ending everywhere: most of them sit in the import maps at the top of `index.html` and `bar/index.html`, the rest in the few scripts that load data, models and workers. Searching the folder for the old ending finds them all.
 
 ## What the tabs show
 
@@ -33,7 +33,7 @@ Every file is asked for with a version ending (`?v=uvh6`), so nobody gets a mix 
 - Rig: belt width, camera height, example mounting frame. Motion: belt speed, exposure and the line scan window. Data: what the line covers. Target: flour or a test card on the belt. Dims: every size of the machine, drawn in the 3D view.
 - Line close-up takes the near head out of sight and shows the scanned lines on the flour. The picture on the PC screen is made from the same lines.
 - Keys: space stops the belt, 0 to 8 choose a view (they are listed in the View menu), Escape closes what is open.
-- High Rendering, the switch in the top bar, is meant for computers with a graphics card. It works for all 3D views at once. Its files are loaded when it is switched on and everything is given back when it is switched off.
+- **Rendering** in the top bar opens the menu for picture and simulations, see below. It works for all 3D views at once. Its files are loaded when they are needed and everything is given back when Standard is chosen again.
 - Report > This machine writes a report and a list of dimensions, as PDF or Excel. Both describe the heads that are mounted at that moment, with the numbers of the Lighting Lab. The earlier 24-LED study is only listed in Advanced and loaded when its report is asked for.
 
 **Lighting Lab.** Choose UV 365 or NIR 980. Each keeps its own settings while the page is open, and the Instrument tab follows.
@@ -44,15 +44,56 @@ Every file is asked for with a version ending (`?v=uvh6`), so nobody gets a mix 
 - It also compares them. Every row uses its own standard current and its own warm LEDs.
 - Point at a part to read its name. Section cuts the model at any face you click.
 
-**Thermal.** Temperatures in the 3D view, in a section and over time. Heat colours match the scale beside the picture. Split moves the parts of a bar apart. Rail mount shows the bracket. The streaks explain the way of the air. Their speed is not to scale. For the head with fans, Sink sets the air per bar, switches between the simulated cooler and one that is only as good as its data sheet, and shows the results of the flour simulation. For the head without fan it switches between the simulated and the pessimistic case. For the water-cooled head it also sets the water flow and hangs the NIR lamp on the same cooling unit; the streaks show the way of the water through the metal.
+**Thermal.** Temperatures in the 3D view, in a section and over time. Heat colours match the scale beside the picture. The big numbers at the left follow the time slider. Split moves the parts of a bar apart. Rail mount shows the bracket. The streaks explain the way of the air. Their speed is not to scale. For the head with fans, Sink sets the air per bar, switches between the simulated cooler and one that is only as good as its data sheet, and shows the results of the flour simulation. For the head without fan it switches between the simulated and the pessimistic case. For the water-cooled head it also sets the water flow and hangs the NIR lamp on the same cooling unit; the streaks show the way of the water through the metal.
 
-The client view has LED count, optic and cooler choices, and says things in plain words ("Light on the line", "A line every 0.32 mm"). Advanced adds drive, flour height, sample count and room temperature, and uses the terms of the engineers ("Line power", "Δy"). In the markup, `adv-only` and `expert` belong to Advanced, `simple-only` and `plain-only` to the client view. The presentation PIN is a UI convenience. It provides no data security.
+The client view has LED count, optic and cooler choices, and says things in plain words ("Light on the line", "A line every 0.32 mm"). Advanced adds drive, flour height, room and power, and for the B01 bar the sample count and the solver, and uses the terms of the engineers ("Line power", "Δy"). In the markup, `adv-only` and `expert` belong to Advanced, `simple-only` and `plain-only` to the client view. The presentation PIN is a UI convenience. It provides no data security.
+
+## Rendering and simulation
+
+The menu has two tabs. The choice is kept on the computer. If a choice brings the page down, the next start uses Standard.
+
+**Rendering.** Four ready sets, and below them every setting with a preview that is path traced on the spot.
+
+| Set | For | What it does |
+|---|---|---|
+| Standard | any computer | the picture described under "How it stays smooth" |
+| High | graphics card | light in full range, mirroring bench, light between parts, glass that bends, surfaces with real grain |
+| Ultra | fast graphics card | the same with 256 pictures at rest, 2K surfaces, 8x edges and steady edges in motion |
+| Max | RTX class | path tracing: every bounce of the light is followed, up to 8,192 samples per point, 4K surfaces (0.9 GB), also while the camera moves |
+
+- Light: six set-ups of the studio, with brightness, direction, warmth and hardness of the shadows. Surfaces: housings, metal, belt, flour and bench. Quality, effects and camera (exposure, tones, depth of field that focuses on the middle of the view, grain).
+- Photo saves a path traced picture of the view, up to 8K wide.
+- Colour scales of temperature and light always stay exact, whatever is chosen.
+- So far browsers give no access to the ray tracing units of a graphics card. The tracing runs on its general units. Where it is too slow while the camera moves, the drawn picture takes over.
+
+**Simulation.** Three solvers for the four UV line heads. They run on the graphics chip, tell beforehand how long they will take on this computer, show the result in the 3D view while they work, and say how it compares with the design.
+
+| Solver | What is solved | Checked against |
+|---|---|---|
+| Heat | Warm-up or final state of carrier, cooler and glass drawer in cells of 2 to 0.5 mm (glass 0.5 to 0.13 mm), with real fins, gaps and contacts | The design calculation of all four heads, see below |
+| Light | The ray trace of the design with 10 million to 10 billion rays | Standard head 26.87 % on the line, the others 26.7 %: the same within the error of 0.01 points |
+| Air | Warm air rising from fins or hood, or the jets of the fans, as smoke, warmth or speed | Standard head: 48.6 W into the air, the formula of the design gives 48.4 W |
+
+Final state in °C, 2 mm cells / design calculation:
+
+| Head | LED | Cooler | UV filter |
+|---|---|---|---|
+| New UV head | 72.6 / 77.3 | fins 51.8 / 55.0 | 91.1 / 93.0 |
+| With fans | 56.2 / 57.8 | tube 35.4 / 36.1 | 82.3 / 78.7 |
+| Without fan | 56.9 / 60.9 | hood 47.6 / 50.6 | 62.6 / 67.0 |
+| Water-cooled | 35.9 / 36.4 | water 26.7 / 26.7 | 47.2 / 45.6 |
+
+- Heat: finite volumes, implicit steps in time, conjugate gradients with 32 bit numbers (`js/studio/heat3d.js`, grids in `heat_grid.js`, coolers in `bar/js/head_films.js`). The LEDs end up 0.5 to 5 °C cooler than in the design calculation, because 0.5 to 2.5 W per bar leave through rails and lens. The design leaves that out to be on the safe side, and the numbers of the Lighting Lab stay with it. How well the cooler gives its heat to air or water is taken from the design: the formula for the fins, the calculated resistance of the tube, heat to air and radiation of the hood, the film in the water channel. With water, the 0.75 l in the circuit warm up too.
+- The first run on a computer is estimated from a short speed test. Every run corrects the estimate for the next one.
+- Light: `js/studio/light3d.js`, one ray per point of a picture. A run replaces the light map on screen until the head is changed.
+- Air: incompressible flow with buoyancy on a staggered grid (`js/studio/air3d.js`). Heat and smoke move through the faces of the cells, so none is made or lost. Fins are finer than the cells and count as an open share, laminar friction and heat from both walls. On the smooth hood of the head without fan the warm layer is thinner than any cell. There the heat is given by the design, and only the way of the air is solved. The water-cooled head hardly warms the air, so there is nothing to show. There is no turbulence model, and cameras and frame do not stand in the way.
+- Nothing of this has been measured.
 
 ## How the numbers are made
 
 **Light.** The standard view loads one of 50 saved ray traces, each with one million rays and a separate 8,192-ray sample for display. The heads with fans, without fan and with water have the same light parts and share their traces (`sameLight` in `bar/js/uvhead_optics.js`). The new head uses its own tracer (`bar/js/uvhead_optics.js`): chip and glow of the LED, quartz rod, 2 mm ZWB2 at 75 %, lens, true rail edges and the two end mirrors. It gives the same 26.9 % as the design calculation. Light power is given for warm LEDs at the temperature the heat model finds, in both tabs.
 
-**Heat, new UV head.** The fields come from the 3D heat calculation of the design at 8 LEDs, 1.1 A and 25 °C. The viewer scales them to LED count, current and room temperature: everything above the mean fin temperature grows with the heat, the fins follow still-air convection plus radiation. Warm-up uses seven masses per bar. The big heatsinks need about an hour.
+**Heat, new UV head.** The fields come from the 3D heat calculation of the design at 8 LEDs, 1.1 A and 25 °C. The viewer scales them to LED count, current and room temperature: everything above the mean fin temperature grows with the heat, the fins follow still-air convection plus radiation. Warm-up uses seven masses per bar. The big heatsinks need about an hour. A run of the heat solver takes its place in the Thermal tab until the setting changes; **On screen** in the menu switches between the two.
 
 **Heat, UV head with fans.** Same method. The tube follows the thermal resistance that was calculated for seven air flows, from 7 m³/h (filter mat full) to 25 (no mat); new mats give 16. "Data sheet" uses the poorer value of the tube's maker and poor contacts. The truth should lie between the two. The flow simulations behind it are in the [simulation report](docs/uv-head-fan/UV_head_with_fans_simulation_report.pdf).
 
@@ -66,6 +107,7 @@ The client view has LED count, optic and cooler choices, and says things in plai
 
 - The side panel slides over the 3D view and the picture glides aside (`js/drawer_follow.js`). Nothing is rebuilt while something moves.
 - Camera moves are damped springs that can change their goal on the way (`js/flight.js`). The mouse wheel sets a distance and the camera glides there.
+- Changing the tab blends the old view into the new one, which is drawn before it is shown. The light heads load quietly behind the machine on computers with enough memory.
 - Both 3D views share one stage (`js/stage.js`). While something moves it draws one picture per frame, as sharp as the graphics chip can manage smoothly. As soon as the view rests it adds up 44 slightly different pictures and 72 directions of the sky. That gives smooth edges, soft shadows and dark corners. From then on only what moves by itself is drawn on top: belt, light, screen.
 - All parts use one lean shader for a photo studio with soft boxes (`js/look.js`). The light of the studio is worked out when the page starts, so no picture of a room has to be loaded. `js/finishes.js` turns the names of materials into finishes, `js/bench.js` draws the bench.
 - Parts that always move together are merged into one mesh (`js/weld.js`). How much sky each point sees is measured once on the graphics chip (`js/corners.js`), so moving pictures keep their dark corners.
@@ -77,7 +119,9 @@ The client view has LED count, optic and cooler choices, and says things in plai
 - The two camera images on the PC screen are ring buffers on the graphics card, one row per line (`js/pc_screen.js`). Painted textures use no sRGB format: browsers need some 50 ms to copy a big canvas into one, and 3 ms into a plain one.
 - Everything also works with the system setting for less movement.
 
-**High Rendering** (`js/high.js`) adds to the same stage: light in full range up to a last pass with bloom, tone curve and sharp enlargement, a bench that mirrors the machine (sharp where a part touches it, soft further away), light that bounces from flour, light line, LEDs and screen onto the parts, glass that bends what lies behind it, more than twice as many samples, finer flour and dust in the light (`bar/js/dust.js`). Bloom is off while colours stand for temperatures.
+**High Rendering** (`js/high.js`, surfaces in `js/studio/textures.js`) adds to the same stage: light in full range up to a last pass with bloom, tone curve and sharp enlargement, a bench that mirrors the machine (sharp where a part touches it, soft further away), light that bounces from flour, light line, LEDs and screen onto the parts, glass that bends what lies behind it, more than twice as many samples, finer flour and dust in the light (`bar/js/dust.js`). Bloom is off while colours stand for temperatures.
+
+**Path tracing** (`js/studio/tracer.js`): the parts on screen are collected into one list of triangles, a worker builds a ray tree, and shaders follow the rays in short steps. What moves by itself, belt and screen, stays drawn. A noise filter that respects edges covers the first seconds and fades out. While the camera moves every point takes over what was known about its place before, also from the finished still picture, and when the camera stops the still picture grows out of the last moving ones.
 
 ## Flour fluorescence
 
@@ -129,13 +173,14 @@ B01 bar, NIR station and comparison:
 
 ## Check and rebuild
 
-Use Node 22 or newer. The tests cover all heads: light, energy balance, drive, heat and warm-up against the numbers of the design.
+Use Node 22 or newer. The tests cover all heads: light, energy balance, drive, heat and warm-up against the numbers of the design. `studio.mjs` solves the heat grids of all four heads once more on the processor, in double precision. It needs about half a minute.
 
     node bar/test.mjs
     node bar/check_presets.mjs
     node tests/rod.mjs
     node tests/rod-controls.mjs
     node tests/machine.mjs
+    node tests/studio.mjs
 
 After a change of geometry or model, run `node bar/precompute.mjs` (all stations) `node bar/precompute.mjs head` (new UV heads only) or `node bar/precompute.mjs rodbox` (one of them). How the 3D models and heat data of the new heads are made is in [docs/uv-head](docs/uv-head/README.md), [docs/uv-head-fan](docs/uv-head-fan/README.md), [docs/uv-head-no-fan](docs/uv-head-no-fan/README.md) and [docs/uv-head-water](docs/uv-head-water/README.md). Studies of the B01 bar:
 

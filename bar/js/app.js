@@ -32,6 +32,8 @@ function paintSlider(el) {
 }
 /** A number that glides to its new value. */
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
+/** Width of the page. While it still loads behind the main page it has none of its own. */
+const pageWidth = () => innerWidth || parent.innerWidth || 1280;
 function roll(el, value, digits = 2, unit = '') {
   if (!el) return;
   const write = v => { el.textContent = v.toFixed(digits) + unit; }, from = el._to;
@@ -62,8 +64,6 @@ let opticsWorker,listWorker;
 
 /* ---------------- scene ---------------- */
 const scene = createScene($('lab-viewport-stage'));
-let highOn=false;                                          // High Rendering, switched on the main page
-scene.onHigh(state=>{if(window!==parent)parent.postMessage({kind:'highState',state},location.origin)});
 window.KinoCamHead = scene;                               // for checks from outside, like KinoCamApp on the main page
 scene.setDesign(state.d);
 scene.setMode('optics');
@@ -78,7 +78,7 @@ scene.onLight(on=>{
 /** Temperatures and outlines of a new head: loaded when it is first chosen, then every setting is worked out at once. */
 const headData={},headAsked={},headMemo=new Map();
 function fetchHead(kind){
-  headAsked[kind]??=Promise.all([loadHeat(kind),fetch(new URL('../assets/'+HEAD_ASSETS[kind]+'/uvhead.json?v=uvh6',import.meta.url)).then(r=>r.json())]).then(([heat,shape])=>{
+  headAsked[kind]??=Promise.all([loadHeat(kind),fetch(new URL('../assets/'+HEAD_ASSETS[kind]+'/uvhead.json?v=sim1',import.meta.url)).then(r=>r.json())]).then(([heat,shape])=>{
     headData[kind]={heat,geo:shape.geo};
     if(state.lm){if(state.d.optic===kind)renderLabKpis();renderList();if(state.tab==='optics')drawMap()}
     if(state.d.optic!==kind)return;
@@ -133,6 +133,7 @@ function fitCanvas(c, Hcss) {
 
 /* ---------------- tabs, rails, drawers ---------------- */
 const windows = [];
+let studioDock = 0;                                        // width of the Studio menu of the main page
 for (const id of ['sec-depth-num', 'th-ambient', 'fl-time', 'fl-cal', 'ray-value']) numberField($(id));
 for (const btn of document.querySelectorAll('.win-tab')) btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 function switchTab(tab){
@@ -159,6 +160,14 @@ function switchTab(tab){
   if(tab==='thermal'&&!$('th-drawer-split').hidden)showSplit(splitChoice);
   syncRightWindows();
 }
+/** The Studio menu of the main page opens at the right. Where that leaves little room, the drawings fold up until it is closed again. */
+let foldedFor = [];
+function makeRoom(px) {
+  const was = studioDock; studioDock = px; document.documentElement.style.setProperty('--studio', px + 'px');
+  if (px && !was && pageWidth() - px < 1180) foldedFor = ['lab-map-window', 'th-map-window', 'fl-window'].filter(id => !$(id).classList.contains('is-min'));
+  for (const id of foldedFor) $(id).classList.toggle('is-min', Boolean(px)); if (!px) { foldedFor = []; requestAnimationFrame(() => { if (state.tab === 'optics') drawMap(); else paintThermal(true); }); }
+  syncRightWindows();
+}
 function syncRightWindows() {
   const fl = $('fl-window'), mapWin = $('lab-map-window'), thWin = $('th-map-window');
   const flOpen = fl && !fl.hidden && !fl.classList.contains('is-min');
@@ -173,7 +182,7 @@ function syncRightWindows() {
   const dockW = exploded && state.tab !== 'thermal' ? 0 : activeWin && !activeWin.hidden && !activeWin.classList.contains('is-min')
     ? (activeWin.offsetWidth || 350)
     : (state.tab === 'optics' && flOpen ? (fl.offsetWidth || 350) : 0);
-  scene.setRightDockWidth(dockW);
+  scene.setRightDockWidth(dockW + studioDock);
   placeSection();
 }
 for (const id of ['lab-viewport-stage', 'thermal-viewport-stage']) new ResizeObserver(() => placeSection()).observe($(id));
@@ -429,6 +438,7 @@ $('split-heat').onclick=e=>{
   showSplit(splitChoice);
 };
 function syncControls() {
+  if(isHead(state.d)&&$('th-drawer-solver').classList.contains('is-active')){const shut=$('thermal-layout').classList.contains('is-collapsed');document.querySelector('[data-th-drawer="run"]').click();$('thermal-layout').classList.toggle('is-collapsed',shut)}      // that solver is for the earlier bars, the new heads have theirs in the Studio menu
   const d = state.d, head = isHead(d), words = textOf(d), docs = '../docs/' + (words.docs ?? 'uv-head') + '/';
   document.body.classList.toggle('new-head', head);for (const t of Object.values(HEAD_TEXT)) document.body.classList.toggle(t.body, t === words);
   if(head)fetchHead(d.optic);
@@ -441,7 +451,6 @@ function syncControls() {
   fillSinks();
   setSeg($('seg-nled'),'data-nled',d.nLed);
   const el=ledPower(25);
-  $('drive-w').textContent=(d.nLed*el.pEl).toFixed(2)+' W';
   $('cur-note').textContent=el.pEl.toFixed(2)+' W / LED';
   const nir=isNir(), maxCurrent=currentLimit(d), input=d.nLed*2*el.pEl, string=head?stringPower(d):null;
   for(let b of document.querySelectorAll('[data-head]')){
@@ -469,8 +478,7 @@ function syncControls() {
   $('th-scale-mid').textContent=tEnd()/120+' min';$('th-scale-end').textContent=tEnd()/60+' min';
   flour.sync(!nir&&!exploded,null,state.advanced);
   $('ray-band').style.setProperty('--ray-color',nir?'#ff7850':'#9e7aff');
-  document.querySelector('[data-plane="xu"]').style.display=nir?'none':'';
-  $('th-filter').parentElement.style.display=nir?'none':'';
+  document.querySelector('[data-plane="xu"]').hidden=nir;
   $('rng-current').max=maxCurrent;
   $('cur-cap').textContent=maxCurrent.toFixed(2)+' A';
   $('rng-current').value=d.current;$('val-current').textContent=d.current.toFixed(2)+' A';
@@ -486,7 +494,8 @@ function syncControls() {
 let tOptics = 0, tThermal = 0;
 function changed(kind) {
   const d = state.d;
-  state.th.id++;dropWorker();state.th.busy=false;state.th.info=null;$('btn-th-solve').disabled=true;
+  simulation?.changed(designKey(d));
+  cancelAnimationFrame(sweep);state.th.id++;dropWorker();state.th.busy=false;state.th.info=null;$('btn-th-solve').disabled=true;
   state.th.steady=null;state.th.snaps=[];state.th.playing=false;
   clearTimeout(tThermal);
   // the old numbers stay, dimmed, until the new ones are there: nothing jumps
@@ -536,7 +545,7 @@ async function runOptics() {
     }
     return;
   }
-  opticsWorker=new Worker(new URL('./optics_worker.js?v=uvh6',import.meta.url),{type:'module'});
+  opticsWorker=new Worker(new URL('./optics_worker.js?v=sim1',import.meta.url),{type:'module'});
   $('lab-status').textContent = 'Tracing rays…';
   opticsWorker.onmessage = e => {
     const m = e.data; if (m.id !== state.optId) return;
@@ -759,7 +768,7 @@ function runList() {
   const key = JSON.stringify([d.L,d.led, d.nLed, d.current, d.tilt, d.filter, d.filterZ0, d.hFlour, d.bars]);
   if (key === state.listKey) return;
   state.listKey = key; state.list = {};renderList();
-  listWorker?.terminate();listWorker=new Worker(new URL('./optics_worker.js?v=uvh6', import.meta.url),{type:'module'});
+  listWorker?.terminate();listWorker=new Worker(new URL('./optics_worker.js?v=sim1', import.meta.url),{type:'module'});
   listQueue=opticsFor(d.led);
   renderList();
   nextList(key);
@@ -846,31 +855,23 @@ function drawMap() {
   const px = x => (x + xHalf) / (2 * xHalf) * W, py = y => (yHalf - y) / (2 * yHalf) * H;
 
   if (!state.smooth) {
-    // Ray-traced mode: 2D belt map & 1D profiles follow the exact number of rays displayed (#ray-count)
+    // Rays: the map shows where the drawn ones land (#ray-count). The curves below always come from the whole trace: a few hundred rays say nothing about W/cm²
     const uniform = $('ray-uniform')?.checked ?? true;
-    const {selected, totalDrawn} = state.showRays
+    const {selected} = state.showRays
       ? selectDisplayedRays(t.paths, d, {spill: state.showSpill, maxRays: state.nShow, uniform})
-      : {selected: [], totalDrawn: 0};
+      : {selected: []};
     const rayHead = new Float64Array(nx * ny);
-    const profRay = new Float64Array(nx), acrossRay = new Float64Array(ny);
     const hits = [];
     for (const h of selected) {
       const ys = d.bars === 2 ? [h.y, -h.y] : [h.y];
       for (const yw of ys) {
         hits.push({x: h.x, y: yw, inBand: h.inBand});
         const ix = Math.floor((h.x + xHalf) / xBin), iy = Math.floor((yw + yHalf) / yBin);
-        if (ix >= 0 && ix < nx && iy >= 0 && iy < ny) {
-          rayHead[iy * nx + ix] += 1;
-          if (Math.abs(h.x) <= 25) acrossRay[iy] += 1;
-          if (Math.abs(h.x) <= 25 && Math.abs(yw) <= 2) profRay[ix] += 1;
-        }
+        if (ix >= 0 && ix < nx && iy >= 0 && iy < ny) rayHead[iy * nx + ix] += 1;
       }
     }
     let rayMx = 0;
     for (let i = 0; i < rayHead.length; i++) if (rayHead[i] > rayMx) rayMx = rayHead[i];
-    // Scale sampled hits to physical W/cm² using the active ray sample count
-    const sampleScale = totalDrawn > 0 ? (t.nRays / totalDrawn) * k : k;
-    const EmaxRay = rayMx * sampleScale;
     $('map-legend').style.background = isNir()
       ? 'linear-gradient(90deg, #1b1214, #6b352c, #ff7850, #ffd8a8)'
       : 'linear-gradient(90deg, #12121b, #4c4680, #9e7aff, #f0e6ff)';
@@ -907,7 +908,7 @@ function drawMap() {
     ctx.strokeRect(px(-25), py(2), px(25) - px(-25), py(-2) - py(2)); ctx.setLineDash([]);
     ctx.fillStyle = 'rgba(244,244,246,.88)'; ctx.font = '10px "JetBrains Mono", monospace';
     ctx.fillText('50 × 4 mm line', px(-25) + 3, py(2) - 4);
-    drawProfiles(sampleScale, {prof: profRay, across: acrossRay});
+    drawProfiles(k);
     return;
   }
 
@@ -931,16 +932,14 @@ function drawMap() {
   ctx.fillText('50 × 4 mm line', px(-25) + 3, py(2) - 4);
   drawProfiles(k);
 }
-function drawProfiles(k, override = null) {
+function drawProfiles(k) {
   const t = state.trace, lm = state.lm, {nx, ny, xBin, yBin, xHalf, yHalf} = t;
   const profEl = $('prof-canvas');
   const soloH = $('lab-map-window')?.classList.contains('is-solo') && !$('lab-map-window')?.classList.contains('is-resized') ? 174 : 124;
   const {ctx, W, H} = fitCanvas(profEl, soloH);
   const bandBins = Math.round(4 / yBin), lenBins = Math.round(50 / xBin);
-  const srcProf = override ? override.prof : lm.prof;
-  const srcAcross = override ? override.across : lm.across;
-  const along = Array.from(srcProf, v => v * k / bandBins);                    // mean over the 4 mm band
-  const across = Array.from(srcAcross, v => v * k / lenBins);                  // mean over the 50 mm length
+  const along = Array.from(lm.prof, v => v * k / bandBins);                    // mean over the 4 mm band
+  const across = Array.from(lm.across, v => v * k / lenBins);                  // mean over the 50 mm length
   const half = (W - 12) / 2;
   const arrowHead = (x, y, dir, col) => {
     ctx.beginPath();
@@ -1020,13 +1019,17 @@ function drawProfiles(k, override = null) {
 function word(plain,expert){return state.advanced?expert:plain}
 /** Stops a heat calculation. A worker that waits for work keeps its model and stays, so the next answer comes sooner. */
 function dropWorker(all=false){const th=state.th;scene.setQuiet(false);if(th.worker&&(all||!th.worker.idle)){th.worker.terminate();th.worker=null}}
+/** Heat of the new head that is shown from now on. */
+function useHead(H){
+  const th=state.th,d=state.d,s=H.steady;th.head=H;th.snaps=H.snaps;
+  th.steady={tj:H.tj,stats:{filter:{max:s.filter},heatsink:{mean:s.fins},board:{max:s.board}},heat:{pEl:s.pEl/d.nLed,pOpt:s.pOpt/d.nLed}};
+}
 function runHeadHeat(){
   const th=state.th,d=state.d;
   dropWorker(true);clearTimeout(tThermal);
   if(!headData[d.optic]){fetchHead(d.optic);setState('Loading heat data…',.2);return}
-  const H=headState(d),s=H.steady;
-  th.id++;th.busy=false;th.stale=false;th.quick=true;th.info=null;th.key=designKey(d);th.head=H;th.snaps=H.snaps;
-  th.steady={tj:H.tj,stats:{filter:{max:s.filter},heatsink:{mean:s.fins},board:{max:s.board}},heat:{pEl:s.pEl/d.nLed,pOpt:s.pOpt/d.nLed}};
+  const key=designKey(d);
+  th.id++;th.busy=false;th.stale=false;th.quick=true;th.info=null;th.key=key;useHead(th.run?.use&&th.run.key===key?th.run.H:headState(d));const H=th.head;
   setState('',1);busyLook('th',false);renderSinkFacts();
   scene.setHeadHeat(H);
   if(state.tab==='thermal'){scene.setMode('thermal');paintThermal(true)}
@@ -1037,12 +1040,11 @@ function runThermal(detailed=false) {
   const th = state.th, d = state.d;th.head=null;
   if (!state.trace || state.traceKey !== opticsKey(d) + state.nRays) { clearTimeout(tOptics);setState('Tracing LED loads…',0);runOptics(); th.stale = true; return; }
   clearTimeout(tThermal);dropWorker(!quick);
-  th.worker ??= new Worker(new URL('./thermal_worker.js?v=uvh6', import.meta.url), {type: 'module'});th.worker.idle=false;
+  th.worker ??= new Worker(new URL('./thermal_worker.js?v=sim1', import.meta.url), {type: 'module'});th.worker.idle=false;
   scene.setQuiet(!quick);                                   // a full 3D solve is done in half the time when nothing else is drawn
   const id = ++th.id, key = designKey(d), t0 = performance.now();
   const mesh=quick?1:th.mesh;
   $('btn-th-solve').disabled=!quick;
-  $('th-filter-label').textContent='Filter';
   if(state.tab==='thermal')scene.setMode('building');th.info=null;
   $('th-clock').textContent=word('Warm','Steady');
   busyLook('th',true);
@@ -1103,12 +1105,21 @@ const ledX = d => d.nLed % 2 ? 0 : 50.5 / d.nLed / 2;       // the LED nearest t
 
 // time controls
 const timeEl = $('th-time');
-timeEl.addEventListener('input', () => { state.th.t = +timeEl.value; state.th.steadyView = false; paintThermal(true); });
-$('btn-th-reset').addEventListener('click', () => { state.th.t = 0; state.th.steadyView = false; paintThermal(true); });
-$('btn-th-steady').addEventListener('click', () => { state.th.steadyView = !state.th.steadyView; paintThermal(true); });
+timeEl.addEventListener('input', () => { cancelAnimationFrame(sweep); state.th.follow = false; state.th.t = +timeEl.value; state.th.steadyView = false; paintThermal(true); });
+let sweep = 0;
+/** Runs through the warm-up to another time within a moment, so the heat can be seen coming or going. end: the final state. */
+function sweepTo(target, end) {
+  const th = state.th, last = th.snaps.length ? th.snaps[th.snaps.length - 1].t : 0, from = th.steadyView ? last : Math.min(th.t, last), to = end ? last : target; cancelAnimationFrame(sweep); if (th.playing) { th.playing = false; $('btn-th-play').textContent = '▶ Play'; }
+  if (calm.matches || document.hidden || !last || Math.abs(from - to) < 1) { th.t = target; th.steadyView = end; paintThermal(true); return; }
+  const start = performance.now(), a = Math.cbrt(from), b = Math.cbrt(to);      // even steps in temperature, not in time: most of it happens early
+  const step = now => { const k = Math.min(1, Math.max(0, (now - start) / 650)), e = k < .5 ? 4 * k ** 3 : 1 - (2 - 2 * k) ** 3 / 2; th.steadyView = false; th.t = (a + (b - a) * e) ** 3; if (k >= 1) { th.t = target; th.steadyView = end; paintThermal(true); return; } paintThermal(true); sweep = requestAnimationFrame(step); };
+  sweep = requestAnimationFrame(step);
+}
+$('btn-th-reset').addEventListener('click', () => sweepTo(0, false));
+$('btn-th-steady').addEventListener('click', () => { if (!state.th.steadyView) sweepTo(tEnd(), true); });
 for (const b of document.querySelectorAll('[data-th-speed]')) b.addEventListener('click', () => { state.th.speed = +b.dataset.thSpeed; setSeg(b.parentElement, 'data-th-speed', state.th.speed); });
 $('btn-th-play').addEventListener('click', () => {
-  const th = state.th; th.playing = !th.playing;
+  cancelAnimationFrame(sweep); const th = state.th; th.playing = !th.playing;
   if (th.playing) { th.steadyView = false; if (th.t >= tEnd() - 1) th.t = 0; th.last = performance.now(); requestAnimationFrame(play); }
   $('btn-th-play').textContent = th.playing ? '❚❚ Pause' : '▶ Play';
 });
@@ -1140,7 +1151,7 @@ function paintThermal(force) {
   const field = head ? head.at(useSteady ? Infinity : Math.min(th.t, solved)) : useSteady ? th.steady?.T : smp?.T;
   if (!field) return;
   const st = th.steady, Ta = state.d.ambient, led = LEDS[state.d.led];
-  const tj = useSteady ? st.tj : smp.hist.tj, fmax = useSteady ? st.stats.filter?.max : smp.hist.filterMax;
+  const tj = useSteady ? st.tj : smp.hist.tj;
   let lo = Ta, hi = Math.max(led.tjMax, Ta + 10);
   if (th.scale === 'gradient') {
     if (head) { lo = Math.min(field.fins - 2, field.carrier); hi = Math.max(field.filterMax, field.chip); }
@@ -1151,14 +1162,6 @@ function paintThermal(force) {
   timeEl.value = String(Math.round(useSteady ? tEnd() : th.t)); timeEl.style.setProperty('--fill', (100 * (useSteady ? tEnd() : th.t) / tEnd()) + '%');
   $('btn-th-steady').setAttribute('aria-pressed', String(useSteady));
   $('th-clock').textContent = useSteady ? word('Warm', 'Steady') : 't = ' + fmtClock(th.t) + (th.t > solved + 1 ? ' (solving)' : '');
-  const cls = v => v >= led.tjMax ? 'is-bad' : v >= 85 ? 'is-warn' : '';
-  $('th-tj').textContent = tj.toFixed(1) + ' °C'; $('th-tj').className = cls(tj);
-  $('th-filter').classList.toggle('is-warn',fmax>=85);
-  $('th-filter').textContent = fmax != null ? fmax.toFixed(1) + ' °C' : '–';
-  const sinkVal = useSteady ? st?.stats?.heatsink?.mean : st?.tj;
-  if ($('th-third-label')) $('th-third-label').textContent = useSteady ? textOf(state.d).cooler : word('LED, warm', 'Steady Tj');
-  $('th-steady').textContent = sinkVal != null ? sinkVal.toFixed(1) + ' °C' : '…';
-  $('th-steady').className = !useSteady && st ? cls(st.tj) : '';
   const dec = th.scale === 'gradient' ? 1 : 0;
   $('th-bar-lo').textContent = lo.toFixed(dec) + ' °C'; $('th-bar-hi').textContent = (th.scale === 'absolute' ? '≥' : '') + hi.toFixed(dec) + ' °C';
   if (head) drawHeadSection(head, field, lo, hi, tj); else drawSection(field, lo, hi, tj);
@@ -1182,7 +1185,9 @@ function renderThKpis(useSteady, smp) {
   $('kpi-led-lbl').textContent = useSteady ? word('LED, warm', 'Steady LED') : 'LED now';
   $('kpi-led').className = 'lab-kpi__val ' + (tjNow >= LEDS[state.d.led].tjMax ? 'is-bad' : tjNow < 85 ? 'is-ok' : '');
   const glide = useSteady && !th.playing;
-  for (const [id, v] of [['kpi-led', tjNow], ['kpi-sink', sink], ['kpi-board', h ? h.boardMax : st.stats.board.max]]) { if (!glide) $(id)._to = undefined; roll($(id), v, 1, ' °C'); }
+  // the hottest place next to the LEDs: the filter, and without one the board
+  const filter = h ? h.filterMax : st.stats.filter?.max; $('kpi-hot-lbl').textContent = filter == null ? 'Board' : 'UV filter'; $('kpi-hot').classList.toggle('is-warn', filter >= 85);
+  for (const [id, v] of [['kpi-led', tjNow], ['kpi-sink', sink], ['kpi-hot', filter ?? (h ? h.boardMax : st.stats.board.max)]]) { if (!glide) $(id)._to = undefined; roll($(id), v, 1, ' °C'); }
   $('kpi-warmup').textContent = t95 !== null ? fmtClock(t95) + ' min' : th.busy ? 'solving…' : '> ' + tEnd() / 60 + ' min';
   $('th-power-facts').innerHTML = `
     <span>Electrical / bar</span><strong>${pEl.toFixed(1)} W</strong>
@@ -1560,9 +1565,56 @@ function drawChart(t) {
 
 window.addEventListener('resize', () => { if (state.tab === 'optics') drawMap(); else paintThermal(true); });
 
+/* ---------------- simulation ---------------- */
+/** The solvers of the Studio menu (js/studio/sim_panel.js in the main page) for the head on screen. They are loaded when the menu asks for them first. */
+let simulation=null,simulationAsked=null;
+window.KinoCamSim={
+  /** Which head it is: '' for the earlier B01 bar and the NIR bar, which these solvers do not know. */
+  get head(){return isHead(state.d)?state.d.optic:''},
+  /** Length of its warm-up in s. */
+  get end(){return headEnd(state.d.optic)},
+  get tab(){return state.tab},
+  get ready(){return isHead(state.d)&&Boolean(headData[state.d.optic])&&scene.headReady()&&Boolean(state.trace)},
+  get parts(){return simulation},
+  /** The outlines and stored temperatures of this head are here. */
+  get known(){return Boolean(headData[state.d.optic])},
+  /** The whole head from outside: the only view where moving air can be followed. */
+  whole(){
+    if(exploded)toggleExplode();if(scene.drawerOut())toggleDrawer();if(scene.inspecting())showSplit('');if(secState.active)scene.setSectionActive(false);scene.preset('air');
+    for(const b of document.querySelectorAll('[data-view]'))b.classList.toggle('is-active',b.dataset.view==='overview');if(state.tab==='thermal')paintThermal(true);
+  },
+  load:()=>simulationAsked??=import('./simulate.js').then(m=>simulation=m.createSimulation({
+    renderer:scene.renderer,scene,
+    /** The setting on screen as text, its outlines (while they load: undefined), and everything a run needs. */
+    key:()=>designKey(state.d),geo:()=>headData[state.d.optic]?.geo,
+    design:()=>({d:clone(state.d),key:designKey(state.d),D:headData[state.d.optic]?.heat,geo:headData[state.d.optic]?.geo,H:headState(state.d),trace:state.trace,lm:state.lm}),
+    Vector3:scene.camera.position.constructor,
+    /** Temperatures on screen, at the time of the slider. */
+    heatNow(){if(!headData[state.d.optic])return null;const H=state.th.key===designKey(state.d)&&state.th.head||headState(state.d);if(!H)return null;const s=state.th.steadyView||state.tab!=='thermal'?H.at(Infinity):H.at(state.th.t),k=(s.fins-H.steady.room)/Math.max(1,H.steady.fins-H.steady.room);return {room:H.steady.room,fins:s.fins,airQ:state.d.airQ,airOut:H.steady.airOut===null?null:H.steady.room+(H.steady.airOut-H.steady.room)*Math.max(0,Math.min(1,k))}},
+    /** Light map of a run: takes the place of the stored one for this design. */
+    light(res,lm,done){
+      const old=state.trace;state.optId++;state.trace={...res,paths:old?.paths??[]};state.lm=lm;state.traceKey=opticsKey(state.d)+state.nRays;
+      renderLabKpis();renderLosses();renderList();if(state.tab==='optics')drawMap();
+    },
+    /** Rays as they are followed right now. null: back to the usual picture. */
+    rays(paths){
+      if(!state.trace)return;if(!paths){if(state.usual){state.trace.paths=state.usual.paths;state.smooth=state.usual.smooth;state.nShow=state.usual.nShow;state.usual=null;drawRays();drawMap()}return}
+      state.usual??={paths:state.trace.paths,smooth:state.smooth,nShow:state.nShow};state.trace.paths=paths;state.smooth=false;state.nShow=512;drawRays();
+    },
+    /** A run has something new to show. */
+    heat(run,t,done){
+      const th=state.th;th.run=run;if(run?.key!==designKey(state.d))return;
+      if(!run.use){if(th.key===run.key)runHeadHeat();return}
+      if(!run.shown){run.shown=true;th.follow=true}useHead(run.H);scene.setHeadHeat(run.H);th.stale=false;th.key=run.key;
+      if(th.follow){th.playing=false;th.t=Number.isFinite(t)?t:tEnd();th.steadyView=done||!Number.isFinite(t)}
+      if(state.tab==='thermal'){scene.setMode('thermal');paintThermal(true);if(done)renderSinkFacts()}
+    },
+  })).catch(e=>{simulationAsked=null;throw e}),
+};
+
 /* ---------------- start ---------------- */
 // Phone: the head first. Panels open from the rail, the drawings from their title bar.
-if (innerWidth <= 760) {
+if (pageWidth() <= 760) {
   for (const id of ['lab-layout', 'thermal-layout']) $(id).classList.add('is-collapsed');
   for (const id of ['lab-map-window', 'th-map-window']) $(id).classList.add('is-min');
 }
@@ -1590,12 +1642,21 @@ function show(tab,advanced){
   if(entering){syncControls();rayWords();if(state.lm&&state.trace){renderLabKpis();renderLosses();renderList();drawMap()}if(state.th.steady)paintThermal(true)}
  switchTab(tab);requestAnimationFrame(()=>{panels[tab]?.refresh();scene.resize()});
 }
+/** The main page changes the tab itself and needs the new view drawn at once (js/head_panel.js). */
+let onScreen='sleep';
+window.KinoCamShow=(tab,advanced)=>{
+  const fresh=onScreen==='sleep';onScreen=tab;show(tab,advanced);if(tab==='sleep')return;
+  panels[tab]?.refresh();scene.resize();syncRightWindows();if(fresh)scene.land();scene.paint();      // from another tab: already in place. Between the two views of the head the camera glides
+};
 if(window!==parent){
+ // hidden in the background: the programs are built before anyone looks
+ scene.onReady(()=>{if(window.frameElement?.hidden)setTimeout(()=>scene.warm().catch(()=>{}),200)});
  window.addEventListener('message',e=>{
    if(e.origin!==location.origin||e.source!==parent)return;
    if(e.data?.kind==='headMode')show(e.data.tab,e.data.advanced);
    if(e.data?.kind==='rigState')scene.setRigState(e.data.rig);
-   if(e.data?.kind==='high'&&e.data.on!==highOn){highOn=e.data.on;scene.setHigh(highOn)}
+   if(e.data?.kind==='dock')makeRoom(pageWidth()>900?e.data.px:0);
+   if(e.data?.kind==='studio')scene.setStudio(e.data.settings,{quick:e.data.quick});
  });
  parent.postMessage({kind:'barReady'},location.origin);
 }else show('optics',false);

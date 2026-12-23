@@ -31,13 +31,13 @@ function stretchedBox(o, out) {
   }
   return out.copy(known.box);
 }
-/** World bounding box (mm) of the visible meshes under an object. */
-function boxOf(obj) {
+/** World bounding box (mm) of the visible meshes under an object. without: names of parts and groups that do not count. */
+function boxOf(obj, without = null) {
   if (!obj) return null;
   obj.updateMatrixWorld(true);
   const box = new T.Box3(), tmp = new T.Box3();
   // Switched-off parts do not count. The object itself does, also while the line close-up takes the head out of sight.
-  const shown = o => { for (let p = o; p && p !== obj.parent; p = p.parent) if (!p.visible) return false; return true; };
+  const shown = o => { for (let p = o; p && p !== obj.parent; p = p.parent) if (!p.visible || without?.test(p.name)) return false; return true; };
   obj.traverse(o => {
     if (!o.isMesh || !shown(o) || o.userData.noBox || /Airflow|Coolant_Flow|Fan_Blur/.test(o.name)) return;
     if (o.morphTargetInfluences?.length) stretchedBox(o, tmp);
@@ -56,9 +56,9 @@ const size = b => [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z];
 function boxDims(name, tag, b, color) {
   const [sx, sy, sz] = size(b);
   return [
-    {name: name + ' · X', tag: tag + ' X', value: sx, a: [b.min.x, b.min.y, b.min.z], b: [b.max.x, b.min.y, b.min.z], dir: [0, -1, 0], off: 10, color},
-    {name: name + ' · Y', tag: tag + ' Y', value: sy, a: [b.max.x, b.min.y, b.min.z], b: [b.max.x, b.max.y, b.min.z], dir: [1, 0, 0], off: 10, color},
-    {name: name + ' · Z', tag: tag + ' Z', value: sz, a: [b.max.x, b.min.y, b.min.z], b: [b.max.x, b.min.y, b.max.z], dir: [1, -1, 0].map(v => v / Math.SQRT2), off: 12, color},
+    {name: name + ' · across the belt', tag: tag + ' X', value: sx, a: [b.min.x, b.min.y, b.min.z], b: [b.max.x, b.min.y, b.min.z], dir: [0, -1, 0], off: 10, color},
+    {name: name + ' · along the belt', tag: tag + ' Y', value: sy, a: [b.max.x, b.min.y, b.min.z], b: [b.max.x, b.max.y, b.min.z], dir: [1, 0, 0], off: 10, color},
+    {name: name + ' · height', tag: tag + ' Z', value: sz, a: [b.max.x, b.min.y, b.min.z], b: [b.max.x, b.min.y, b.max.z], dir: [1, -1, 0].map(v => v / Math.SQRT2), off: 12, color},
   ];
 }
 
@@ -125,18 +125,19 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
       g.push({id: 'enclosure', name: 'Head enclosure (VIS, +10 mm)', dims: boxDims('Head enclosure (VIS, +10 mm)', 'Enclosure', head, '#86efac')});
     }
     // The suggested frame only when it is shown (Rig → Suggested mounting frame).
-    const all = view.isFrameVisible?.() === false ? null : (view.frameParts?.() || []).map(boxOf).filter(Boolean)
+    const all = view.isFrameVisible?.() === false ? null : (view.frameParts?.() || []).map(o => boxOf(o)).filter(Boolean)
       .reduce((a, b) => a ? {min: a.min.min(b.min), max: a.max.max(b.max)} : b, null);
     if (all) {
       g.push({id: 'gantry', name: 'Mounting frame (example)', dims: boxDims('Mounting frame', 'Frame', all, COLORS[3])});
     }
-    const bar = boxOf(view.getLedHardware('UV').bar);
+    // the head itself, without the cables and the clamp on the rail (the enclosure above counts them)
+    const headBox = ch => boxOf(view.getLedHardware(ch).bar, /^(FixedRailMount|Lead_end)$/), bar = headBox('UV');
     const headDims = (id, name, tag, b, y, color, look) => g.push({id, name, view: look, dims: [
       ...boxDims(tag, tag, b, color),
       {name: 'Lowest point → mean flour', tag: 'Gap to flour', value: b.min.z, a: [b.max.x + 4, y, 0], b: [b.max.x + 4, y, b.min.z], dir: [1, 0, 0], off: 6, color},
     ]});
     if (bar) headDims('led', 'UV head (installed)', 'UV head', bar, y0, COLORS[4]);
-    const bar2 = boxOf(view.getLedHardware('NIR').bar);
+    const bar2 = headBox('NIR');
     if (bar2) headDims('led2', 'NIR head (installed)', 'NIR head', bar2, y0 + sp, '#fca5a5', [1, .42, .5]);   // from downstream: the UV head stands in front on the other side
     const t1 = boxOf(view.scene.getObjectByName('TLight_1')), pc = boxOf(view.scene.getObjectByName('PC_Indus_Chassis'));
     const tl = d.t_light, p = d.pc_indus;
@@ -227,7 +228,8 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
     return view?.getConfig ? buildFor(tab, view) : [];
   }
 
-  const valueText = d => d.deg ? fmt(d.value) + '°' : `${fmt(d.value)}${d.text2 ? ' × ' + d.text2 : ''} mm`;
+  /** Unit of a value: mm unless it says something else, '' for a number of pieces. */
+  const unit = d => d.deg ? 'deg' : d.unit ?? 'mm', valueText = d => d.deg ? fmt(d.value) + '°' : `${fmt(d.value)}${d.text2 ? ' × ' + d.text2 : ''} ${unit(d)}`.trim();
   function render() {
     const el = panels[tab];
     if (!el) return;
@@ -290,13 +292,13 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
     if (!view?.getConfig) return [];
     const out = [];
     for (const [t, label] of [['studio', 'Instrument'], ['optics', 'Lighting Lab'], ['thermal', 'Thermal']])
-      for (const gr of buildFor(t, view)) for (const d of gr.dims) out.push([label, gr.name, d.name, d.deg ? fmt(d.value) : fmt(d.value) + (d.text2 ? ' x ' + d.text2 : ''), d.deg ? 'deg' : 'mm']);
+      for (const gr of buildFor(t, view)) for (const d of gr.dims) out.push([label, gr.name, d.name, d.deg ? fmt(d.value) : fmt(d.value) + (d.text2 ? ' x ' + d.text2 : ''), unit(d)]);
     return out;
   }
 
   function table() {
     const rows = [['Group', 'Dimension', 'Value', 'Unit']];
-    for (const gr of groups) for (const d of gr.dims) rows.push([gr.name, d.name, fmt(d.value) + (d.text2 ? ' x ' + d.text2 : ''), d.deg ? 'deg' : 'mm']);
+    for (const gr of groups) for (const d of gr.dims) rows.push([gr.name, d.name, fmt(d.value) + (d.text2 ? ' x ' + d.text2 : ''), unit(d)]);
     return rows;
   }
 

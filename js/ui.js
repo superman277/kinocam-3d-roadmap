@@ -33,6 +33,8 @@ import { makeFloatingWindow } from './floating_windows.js';
 import { followDrawer } from './drawer_follow.js';
 import { glideMarkers } from './ink.js';
 import { numberField } from './num_field.js';
+import { createStudioPanel } from './studio/panel.js';
+import { createSimPanel } from './studio/sim_panel.js';
 
 const DEFAULT_SHEET_URL =
   'https://docs.google.com/spreadsheets/d/1OKvaHnzRDPgl_QShqen0bXhV_-IW65CeumdWnQP373c/edit';
@@ -325,8 +327,6 @@ const dom = {
   drawerTitle: $('drawer-title'),
   btnDrawerClose: $('btn-drawer-close'),
   btnRailCollapse: $('btn-rail-collapse'),
-  btnRailLab: $('btn-rail-lab'),
-  btnStageOpenLab: $('btn-stage-open-lab'),
   drawerPanes: {
     rig: $('drawer-rig'),
     motion: $('drawer-motion'),
@@ -338,8 +338,6 @@ const dom = {
 
   // Phase switch & compact rows
   phaseSelectTriggers: Array.from(document.querySelectorAll('[data-phase-select]')),
-  roadmapCardP1: $('roadmap-card-p1'),
-  roadmapCardP2: $('roadmap-card-p2'),
   btnPhase1: $('btn-phase-1'),
   btnPhase2: $('btn-phase-2'),
 
@@ -361,7 +359,6 @@ const dom = {
 
   // Simple & Advanced Readouts
   simpleCoverageVal: $('simple-coverage-val'),
-  simpleStepVal: $('simple-step-val'),
   simpleStatusVal: $('simple-status-val'),
   telemetrySimple: $('telemetry-simple'),
   tileDy: $('tile-dy'),
@@ -467,25 +464,36 @@ function paintRangeFill(el) {
   el.style.setProperty('--fill', pct.toFixed(2) + '%');
 }
 
+/** Supplies of the UV head. Phase 2 adds the T-Link, which triggers the four colours. */
+function showDrivers(){const h=headState.get('nichia'),two=!h||isHead(h);$('head-drivers').textContent=sim.metrics.phase===2?(two?'2 T-Lights':'1 driver')+' + T-Link':two?'2 T-Lights, 1 per bar':'1 for both bars'}
 function changeHead(d){
  headState.set(d.led,d);appState.sceneView?.setBarDesign(d);
  const nir=d.led==='nir', prefix=nir?'nir':'head', w=2*d.nLed*ledPoint(d,25).pEl;
- if(!nir)$('head-drivers').textContent=isHead(d)?'2 T-Lights, 1 per bar':'1 for both bars';
+ if(!nir)showDrivers();
  $(prefix+'-count').textContent='2 × '+d.nLed+' LEDs';
  $(prefix+'-watts').textContent=w.toFixed(1)+' W';
 }
 /**
- * High Rendering: one switch for all 3D views. The view on screen changes over as soon as its programs are built; a hidden one does it
- * when it is opened.
+ * The Studio menu (js/studio/panel.js): one set of settings for all 3D views. The view on screen changes over as soon as its programs are built; a hidden
+ * one does it when it is opened.
  */
-async function setHighRendering(on) {
-  const box = $('chk-high'), label = box.closest('label');
-  const show = state => { label.classList.toggle('is-loading', state === 'loading'); label.setAttribute('aria-busy', String(state === 'loading')); };
-  box.checked = on; show(on ? 'loading' : 'off');
-  headPanel?.syncHigh(on, state => { if (['optics', 'thermal'].includes(appState.activeTab)) show(state); });
-  try { await appState.sceneView?.setHighRendering(on); }
-  catch (error) { console.error('KinoCam: High Rendering could not be started', error); if (on) { setHighRendering(false); return; } }
-  if (!['optics', 'thermal'].includes(appState.activeTab)) show('ready');
+let studio = null;
+const headView = () => { try { return headPanel?.frame?.contentWindow?.KinoCamHead ?? null; } catch { return null; } };
+const onHeads = () => ['optics', 'thermal'].includes(appState.activeTab);
+function initStudio() {
+  studio = createStudioPanel({
+    host: document.querySelector('.console-shell'), button: $('btn-studio'),
+    views: () => ({
+      main: appState.sceneView, head: headPanel && { setStudio: (s, o) => headPanel.syncStudio(s, Boolean(o?.quick)) },
+      info: () => (onHeads() ? headView() : appState.sceneView)?.studio?.info(),
+    }),
+    photo: (s, size, tell, alive) => { const v = onHeads() ? headView() : appState.sceneView; if (!v) throw Error('The 3D view is not ready yet'); return v.studio.photo(s, size, tell, alive); },
+    sim: host => createSimPanel(host, {
+      head: () => headPanel?.frame?.contentWindow ?? null, renderer: () => appState.sceneView?.renderer,
+      go: changeTab, wake: () => headPanel?.wake(),
+    }),
+    onWidth: px => { document.documentElement.style.setProperty('--studio', px + 'px'); headPanel?.syncDock(px); updateViewportSafeRect({ animate: true }); },
+  });
 }
 function setAdvancedMode(enabled) {
   if (enabled && !appState.advancedMode && !headPanel?.isUnlocked()) {
@@ -585,9 +593,22 @@ function mountViewportInto(targetStage) {
   }
 }
 
-function switchTab(tabName) {
+/**
+ * Changes the tab softly: the browser keeps a picture of the old view and blends it into the new one, which is drawn before it is shown. Where that is not
+ * possible, or the light heads are still loading, the new view fades in.
+ */
+let tabWanted = null;                                       // the blend begins with the next frame: until then this tab is on its way
+function changeTab(tabName) {
+  if (tabName === (tabWanted ?? appState.activeTab)) return; tabWanted = tabName;
+  const heads = ['optics', 'thermal'].includes(tabName), soft = document.startViewTransition && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches && (!heads || headPanel?.ready && headView()?.warmed);
+  if (!soft) { switchTab(tabName); const to = heads ? headPanel?.frame : tabName === 'matrix' ? dom.panelMatrix : dom.panelStudio; to?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' }); return; }
+  const blend = document.startViewTransition(() => { if (tabWanted !== tabName) return; switchTab(tabName, true); if (tabName === 'studio') { panelFollow?.refresh(); try { appState.sceneView?.paint?.(); } catch (e) { console.warn('KinoCam: tab', e); } } });
+  for (const p of [blend.ready, blend.finished]) p.catch(() => {});      // a page that is too busy leaves the blend out, the tab has changed all the same
+}
+/** now: draw the new view before returning. */
+function switchTab(tabName, now = false) {
+  tabWanted = null;
   const prevTab = appState.activeTab;
-  const useHead=headPanel?.syncTab(tabName);
   appState.activeTab = tabName;
   const isStudio = tabName === 'studio';
   const isMatrix = tabName === 'matrix';
@@ -613,6 +634,8 @@ function switchTab(tabName) {
     dom.panelThermal.classList.toggle('is-active', isThermal);
     dom.panelThermal.hidden = !isThermal;
   }
+
+  const useHead = headPanel?.syncTab(tabName, now);        // after the old panel has gone: the light heads measure the space they get
 
   if (prevTab === 'optics' && !isOptics) ledOpticsCtrl?.onLeaveLab?.();
   if (prevTab === 'thermal' && !isThermal) thermalCtrl?.onLeave?.();
@@ -673,7 +696,7 @@ function computeStageSafeRect(stage = activeStageEl()) {
   const box = stage.getBoundingClientRect(), inset = stage._inset || 0;
   const sr = { left: box.left + inset, top: box.top, width: box.width - inset, height: box.height };
   if (sr.width < 120 || sr.height < 120) return { left: 0, right: 0, top: 0, bottom: 0 };
-  let left = 0, right = 0, top = 0, bottom = 0;
+  let left = 0, right = studio?.open && innerWidth > 900 ? Math.min(0.62, (studio.width() + 8) / sr.width) : 0, top = 0, bottom = 0;
   for (const w of stage.querySelectorAll('.fw-window')) {
     if (w.hidden || w.classList.contains('is-min')) continue;
     const r = w.getBoundingClientRect();
@@ -1168,14 +1191,7 @@ function updatePhaseUI(phase) {
   const isP2 = phase === 2;
   document.documentElement.dataset.phase = String(phase);
 
-  if (dom.roadmapCardP1) {
-    dom.roadmapCardP1.classList.toggle('is-active', !isP2);
-    dom.roadmapCardP1.setAttribute('aria-pressed', String(!isP2));
-  }
-  if (dom.roadmapCardP2) {
-    dom.roadmapCardP2.classList.toggle('is-active', isP2);
-    dom.roadmapCardP2.setAttribute('aria-pressed', String(isP2));
-  }
+  $('phase-light').textContent = isP2 ? '4 pulsed UV + NIR' : 'UV 365 + NIR 980 nm'; showDrivers();
 
   dom.btnPhase1.classList.toggle('is-active', !isP2);
   dom.btnPhase1.setAttribute('aria-pressed', String(!isP2));
@@ -1230,9 +1246,6 @@ function updateReadouts(m) {
   if (dom.simpleCoverageVal) {
     dom.simpleCoverageVal.textContent = `${pct.toFixed(0)}%`;
     dom.simpleCoverageVal.className = `kpi-line__val ${slitState === 'warn' ? 'is-warn' : 'is-ok'}`;
-  }
-  if (dom.simpleStepVal) {
-    dom.simpleStepVal.textContent = fmtMm(m.step_mm);
   }
   if (dom.simpleStatusVal) {
     dom.simpleStatusVal.textContent = m.unsampled_mm > 0 ? fmtMm(m.unsampled_mm) + ' not seen' : 'None';
@@ -1401,6 +1414,9 @@ function attachSceneView(view) {
   maybeInitThermal();
   dimsCtrl?.onSceneReady?.(view);
   shareCornerReadout();
+  // the light heads load quietly behind the machine, so their tabs open at once. Not on phones and small computers: they load them when they are asked for
+  if (innerWidth > 900 && (navigator.deviceMemory ?? 8) >= 8) setTimeout(() => (window.requestIdleCallback ?? setTimeout)(() => headPanel?.wake(), { timeout: 4000 }), 2500);
+  setTimeout(() => studio?.start(), 1200);                  // the picture settings of last time, once the machine is on screen
   try {
     pcScreen.attach(view);
     if ($('menu-pc')?.open) refreshPcPanel();
@@ -1742,6 +1758,8 @@ function setCyclesBackendState(available, version) {
   appState.rtBackendAvailable = available;
   appState.rtBackendVersion = version;
   if (dom.rtLiveFieldset) dom.rtLiveFieldset.disabled = !available;
+  // Blender renders only with the local server. Everywhere else the Rendering menu does this work, so there is no button for it
+  const rail = document.querySelector('.rail-btn[data-drawer="render"]'); if (rail) rail.hidden = !available; if (!available && appState.activeDrawer === 'render') openDrawer('rig');
 
   if (available) {
     if (dom.backendStatusBadge) {
@@ -2276,14 +2294,13 @@ function exportMatrixCsv() {
 function wireControls() {
   // 3-Window Navigation (Instrument / Lighting Lab / Scope)
   for (const btn of dom.tabButtons) {
-    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    btn.addEventListener('click', () => changeTab(btn.dataset.tab));
   }
 
   // Global Advanced Mode Toggle (unchecked by default!)
   dom.chkAdvancedMode?.addEventListener('change', () => {
     setAdvancedMode(dom.chkAdvancedMode.checked);
   });
-  $('chk-high').addEventListener('change', () => setHighRendering($('chk-high').checked));
   // Leica Icon Rail & Collapsible Single Context Drawer
   for (const btn of dom.railBtns) {
     btn.addEventListener('click', () => {
@@ -2297,9 +2314,6 @@ function wireControls() {
   }
   dom.btnDrawerClose?.addEventListener('click', () => setDrawerCollapsed(true));
   dom.btnRailCollapse?.addEventListener('click', () => setDrawerCollapsed(!appState.drawerCollapsed));
-  dom.btnRailLab?.addEventListener('click', () => switchTab('optics'));
-  dom.btnStageOpenLab?.addEventListener('click', () => switchTab('optics'));
-  $('btn-open-study')?.addEventListener('click', () => switchTab('optics'));
   $('btn-stage-line-focus')?.addEventListener('click', () => motionView('belt'));
   $('btn-exit-detail')?.addEventListener('click', () => motionView('isometric'));
 
@@ -2424,8 +2438,6 @@ function wireControls() {
   for (const btn of document.querySelectorAll('[data-speed]')) {
     btn.addEventListener('click', () => applyParams({speed_mm_s:Number(btn.dataset.speed)}, {syncControls:true}));
   }
-  $('motion-focus').addEventListener('click',()=>motionView('belt'));
-  $('motion-reset').addEventListener('click',()=>motionView('isometric'));
   $('flour-sigma').addEventListener('input', e=>{
     paintRangeFill(e.target);
     $('sigma-value').textContent=e.target.valueAsNumber.toFixed(1)+' mm';
@@ -2652,6 +2664,7 @@ function init() {
   updatePhaseUI(sim.metrics.phase);
   updateReadouts(sim.metrics);
 
+  initStudio();
   dimsCtrl = createDimsController({
     getSceneView: () => appState.sceneView,
     getMetrics: () => appState.sceneView?.getState?.() || sim.metrics,

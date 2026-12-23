@@ -9,6 +9,8 @@
  *     real surfaces (rectangles), so nothing is guessed from the picture
  *   - glass bends what lies behind it; the way through the round rod is worked out exactly
  *   - more than twice as many shadow and sky samples, finer flour, dust in the light
+ *   - real surfaces: grain, brushing, weave, flour and bench come from studio/textures.js in true size
+ *   - what a camera adds: exposure, tone curve, grain of the film, darker corners, colour fringes. All of it is chosen in the Studio menu
  *
  * The stage draws, this file knows how. All names of shared values start with h.
  */
@@ -29,6 +31,7 @@ const EXACT = /* glsl */`{
 function shaderText(up) {
   const z = up === 'z', UP = z ? 'vec3(0., 0., 1.)' : 'vec3(0., 1., 0.)', flat = p => z ? `(${p}).xy` : `vec2((${p}).x, -(${p}).z)`, high = p => z ? `(${p}).z` : `(${p}).y`;
   const pars = /* glsl */`
+  uniform highp sampler2DArray uTexA, uTexB; uniform vec4 uTex[5]; uniform vec3 uTint[5]; uniform float uTexOn, uRelief, hMirrorOn; uniform mat4 modelMatrix;
   uniform sampler2D hFlour, hBench, hMirror, hBehind; uniform highp sampler2D hMirrorDepth; uniform vec4 hFlourBox, hFlourRect, hBenchBox, hMirrorLens, hView; uniform vec3 hFlourTint, hBenchTint, hMirrorEye, hTilt;
   uniform float hFlourZ, hBenchZ; uniform mat4 hMirrorMatrix, hEyeMatrix; uniform vec4 uGlass; uniform int hAreas; uniform vec3 hAreaC[${MANY}], hAreaU[${MANY}], hAreaW[${MANY}], hAreaL[${MANY}];
   vec2 hShare(sampler2D t, vec4 box, vec2 q) { vec4 m = texture2D(t, (q - box.xy) / (box.zw - box.xy)); return vec2(m.r / max(m.g, .001), m.b / max(m.a, .001)); }
@@ -91,7 +94,7 @@ function shaderText(up) {
         vec3 T1 = normalize(cross(N, V)), T2 = cross(N, T1); float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))); vec4 sum = vec4(0.); int taps = hTilt.z > .5 ? 1 : 6;
         for (int i = 0; i < 6; i++) {
           if (i >= taps) break;
-          vec2 x = taps == 1 ? fract(hTilt.xy + vec2(noise, noise * 61.8)) : vec2((float(i) + noise) / 6., fract(float(i) * .618034 + noise)); float r = .034 * sqrt(-2. * log(1. - x.x * .985)), a = 6.2831853 * x.y;
+          vec2 x = taps == 1 ? fract(hTilt.xy + vec2(noise, noise * 61.8)) : vec2((float(i) + noise) / 6., fract(float(i) * .618034 + noise)); float r = .19 * rough * rough * sqrt(-2. * log(1. - x.x * .985)), a = 6.2831853 * x.y;
           vec3 R = reflect(-V, normalize(N + (T1 * cos(a) + T2 * sin(a)) * r)), Hh = P; float t = 110. / uMm;
           for (int k = 0; k < 3; k++) {                       // where does the ray end? the depth of the mirror image tells
             vec4 m = hMirrorMatrix * vec4(k == 0 ? P : P + R * t, 1.); vec2 uv = m.xy / m.w * .5 + .5; if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) break; Hh = vec3(uv, 1.); if (k == 2) break;
@@ -99,10 +102,12 @@ function shaderText(up) {
           }
           if (Hh.z == 1.) { vec4 s = texture2D(hMirror, Hh.xy * hMirrorLens.zw); sum += vec4(min(s.rgb, vec3(4.)), 1.) * s.a; }
         }
-        sum /= float(taps); float share = .050 + .62 * pow(1. - nv, 4.); c += (sum.rgb - mirrored(reflect(-V, N), P, rough) * open * sum.a) * share * solid;
-        c += base * hGlow(P, N);
+        sum *= hMirrorOn / float(taps); vec3 share = mix(vec3(.050), own, benchMetal) + .62 * pow(1. - nv, 4.) * (1. - rough); c += (sum.rgb - mirrored(reflect(-V, n), P, rough) * open * sum.a) * share * solid;
+        c += own * (1. - benchMetal) * hGlow(P, N);
       }`,
-    grain: 'vec4 fine = texture2D(uGrain, q * .29 + .5) - .5; s = normalize(s + vec3(fine.xy * 1.25, 0.)); albedo *= 1. + .30 * fine.a;',
+    grain: `if (uTexOn > .5) { vec4 X = uTex[3], h = texture(uTexA, vec3(q * X.x, 3.)), k = texture(uTexB, vec3(q * X.x, 3.)), h2 = texture(uTexA, vec3(q.yx * X.x * .31 + .37, 3.)); s = normalize(vSlope); s = normalize(s + vec3((h.xy * 2. - 1.) * .85 * uRelief + (h2.xy * 2. - 1.) * .35 + b.xy * .8 + c.xy * .35, 0.)); albedo = min(vec3(.800, .758, .690) * uTint[3] * k.rgb * 2. * (1. + .16 * c.a + .10 * b.a), vec3(.97)) * (1. + (h.w - .5) * .9); }
+      else { vec4 fine = texture2D(uGrain, q * .29 + .5) - .5; s = normalize(s + vec3(fine.xy * 1.25, 0.)); albedo *= 1. + .30 * fine.a; }`,
+    table: `if (uTexOn > .5) { vec4 X = uTex[4]; vec3 k = vec3(q * uMm * X.x, 4.); vec4 h = texture(uTexA, k), w = texture(uTexB, k), w2 = texture(uTexB, vec3(q.yx * uMm * X.x * .237 + .41, 4.)); vec2 s = (h.xy * 2. - 1.) * X.y * uRelief; own = min(base * uTint[4] * w.rgb * 2. * (.86 + .28 * dot(w2.rgb, vec3(.3333))), vec3(.92)); rough = clamp((rough + X.z) * (1. + (h.z - .5) * 1.5), .04, 1.); n = normalize(N + ${z ? 'vec3(s, 0.)' : 'vec3(s.x, 0., -s.y)'}); benchMetal = clamp(w.a * 2. - 1., 0., 1.); }`,
     flour: 'col += albedo * hGlow(vWorld + vUp * (.4 / uMm), N) * .9;',
   };
 }
@@ -111,18 +116,18 @@ function shaderText(up) {
  * up: 'z' or 'y'. flour: {light, z, rect: [x0, y0, x1, y1]}, bench: {light, z}. areas(): lights near the parts, [{at, u, w, colour}] in world units.
  * bloom(): strength of the glow around bright things. 0 while colours stand for numbers: a glow would mix neighbouring colours.
  */
-export function createHigh({renderer, createPass, up = 'z', flour, bench, areas, bloom = () => .055}) {
+export function createHigh({renderer, createPass, up = 'z', flour, bench, areas, bloom = () => .055, exact = () => false, surfaces, samples = 4}) {
   const half = (samples = 0, depth = false, texture = false) => {
-    const t = new T.WebGLRenderTarget(4, 4, {type: T.HalfFloatType, format: T.RGBAFormat, depthBuffer: depth, samples, minFilter: T.LinearFilter, magFilter: T.LinearFilter, generateMipmaps: false, resolveDepthBuffer: false}); t.scissorTest = true;
+    const t = new T.WebGLRenderTarget(4, 4, {type: T.HalfFloatType, format: T.RGBAFormat, depthBuffer: depth, samples, minFilter: T.LinearFilter, magFilter: T.LinearFilter, generateMipmaps: false, resolveDepthBuffer: texture}); t.scissorTest = true;
     if (texture) { t.depthTexture = new T.DepthTexture(4, 4, T.UnsignedIntType); t.depthTexture.minFilter = t.depthTexture.magFilter = T.NearestFilter; }
     return t;
   };
   // sheet: while something moves, with smooth edges. rest: on top of the still picture, whose edges are smooth already
-  const sheet = half(4, true), rest = half(0, true), aux = half(), mirror = half(0, true, true), steps = Array.from({length: 5}, () => half()), eye = new T.PerspectiveCamera(); eye.matrixAutoUpdate = eye.matrixWorldAutoUpdate = false;
+  const sheet = half(samples, true, true), rest = half(0, true), aux = half(), mirror = half(0, true, true), steps = Array.from({length: 5}, () => half()), eye = new T.PerspectiveCamera(); eye.matrixAutoUpdate = eye.matrixWorldAutoUpdate = false;
   const list = n => Array.from({length: n}, V3);
   Object.assign(U, {hFlour: {value: null}, hBench: {value: null}, hMirror: {value: mirror.texture}, hMirrorDepth: {value: mirror.depthTexture}, hBehind: {value: aux.texture}, hFlourBox: {value: new T.Vector4()}, hFlourRect: {value: new T.Vector4()}, hBenchBox: {value: new T.Vector4()},
     hMirrorLens: {value: new T.Vector4(.1, 10, 1, 1)}, hView: {value: new T.Vector4(1, 1, 0, 0)}, hFlourTint: {value: new T.Color(.74, .70, .63)}, hBenchTint: {value: new T.Color(.040, .044, .051)}, hMirrorEye: {value: V3()}, hTilt: {value: V3()}, hFlourZ: {value: 0}, hBenchZ: {value: 0},
-    hMirrorMatrix: {value: new T.Matrix4()}, hEyeMatrix: {value: new T.Matrix4()}, hAreas: {value: 0}, hAreaC: {value: list(MANY)}, hAreaU: {value: list(MANY)}, hAreaW: {value: list(MANY)}, hAreaL: {value: list(MANY)}});
+    hMirrorOn: {value: 1}, uRelief: {value: 1.5}, ...surfaces.uniforms, hMirrorMatrix: {value: new T.Matrix4()}, hEyeMatrix: {value: new T.Matrix4()}, hAreas: {value: 0}, hAreaC: {value: list(MANY)}, hAreaU: {value: list(MANY)}, hAreaW: {value: list(MANY)}, hAreaL: {value: list(MANY)}});
   Object.assign(extra, shaderText(up), {key: '/high-' + up});
 
   /* ---------------- last pass */
@@ -134,7 +139,12 @@ export function createHigh({renderer, createPass, up = 'z', flour, bench, areas,
   const add = {blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneFactor, blendSrcAlpha: T.OneFactor, blendDstAlpha: T.OneFactor};
   const rise = createPass(`${head} void main() { vec2 q = vUv * part.xy, d = texel; vec3 s = at(q) * 4. + (at(q + vec2(d.x, 0.)) + at(q - vec2(d.x, 0.)) + at(q + vec2(0., d.y)) + at(q - vec2(0., d.y))) * 2. + at(q + d) + at(q - d) + at(q + vec2(d.x, -d.y)) + at(q + vec2(-d.x, d.y)); gl_FragColor = vec4(s / 16. * .85, 1.); }`, {t: from, texel: step, part}, add);
   const last = createPass(/* glsl */`
-    varying vec2 vUv; uniform sampler2D t, glow; uniform vec4 part, size; uniform float bloom, soft; const float toneMappingExposure = 1.; ${TONE}
+    varying vec2 vUv; uniform sampler2D t, glow; uniform vec4 part, size; uniform float bloom, soft, expo, vig, noise, fringe, time; uniform int curve; const float toneMappingExposure = 1.; ${TONE}
+    vec3 film(vec3 c) { c *= .72; return clamp(c * (2.51 * c + .03) / (c * (2.43 * c + .59) + .14), 0., 1.); }
+    vec3 gentle(vec3 v) {                                    // colours of bright light fade to white slowly (AgX)
+      v = mat3(.842479062253094, .0423282422610123, .0423756549057051, .0784335999999992, .878468636469772, .0784336, .0792237451477643, .0791661274605434, .879142973793104) * v; v = (clamp(log2(max(v, vec3(1e-10))), -12.47393, 4.026069) + 12.47393) / 16.5; vec3 a = v * v, b = a * a;
+      v = 15.5 * b * a - 40.14 * b * v + 31.96 * b - 6.868 * a * v + .4298 * a + .1191 * v - .00232; v = mat3(1.19687900512017, -.0528968517574562, -.0529716355144438, -.0980208811401368, 1.15190312990417, -.0980434501171241, -.0990297440797205, -.0989611768448433, 1.15107367264116) * v; return clamp(pow(max(v, vec3(0.)), vec3(2.2)), 0., 1.);
+    }
     vec3 px(vec2 q) { return max(texture2D(t, min(q, part.zw)).rgb, vec3(0.)); }
     /** Sharp enlargement (Catmull-Rom in five look-ups). */
     vec3 large(vec2 q) {
@@ -142,25 +152,50 @@ export function createHigh({renderer, createPass, up = 'z', flour, bench, areas,
       vec3 s = px(vec2(b.x, a.y)) * (g.x * w0.y) + px(vec2(a.x, b.y)) * (w0.x * g.y) + px(b) * (g.x * g.y) + px(vec2(d.x, b.y)) * (w3.x * g.y) + px(vec2(b.x, d.y)) * (g.x * w3.y); return max(s / (g.x * w0.y + w0.x * g.y + g.x * g.y + w3.x * g.y + g.x * w3.y), vec3(0.));
     }
     void main() {
-      vec2 q = vUv * part.xy; vec3 c = soft > .5 ? large(q) : px(q); c += texture2D(glow, q).rgb * bloom;
-      vec2 e = vUv - .5; c *= 1. - .16 * smoothstep(.30, .95, dot(e, e) * 1.9);          // a lens darkens the corners a little
-      c = CustomToneMapping(c); c = mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-5)), vec3(1. / 2.4)) - .055, step(.0031308, c));
+      vec2 q = vUv * part.xy, e = vUv - .5; vec3 c = soft > .5 ? large(q) : px(q); if (fringe > 0.) { vec2 d = e * dot(e, e) * fringe * part.xy; c.r = px(q + d).r; c.b = px(q - d).b; } c += texture2D(glow, q).rgb * bloom;
+      c *= expo * (1. - vig * smoothstep(.30, .95, dot(e, e) * 1.9));          // a lens darkens the corners a little
+      c = curve == 1 ? film(c) : curve == 2 ? gentle(c) : CustomToneMapping(c); c = mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-5)), vec3(1. / 2.4)) - .055, step(.0031308, c));
+      if (noise > 0.) { uvec3 v = uvec3(gl_FragCoord.xy, time) * 1664525u + 1013904223u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; v ^= v >> 16u; v.x += v.y * v.z; v.y += v.z * v.x; float r = (float(v.x >> 8u) + float(v.y >> 8u)) * 5.9604645e-8 - 1.;      // whole numbers: a sine turns into stripes for large values
+        c += r * noise * (.35 + .65 * (1. - abs(2. * dot(c, vec3(.333)) - 1.))); }
       c += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) - .5) / 255.; gl_FragColor = vec4(c, 1.);
-    }`, {t: {value: sheet.texture}, glow: {value: steps[0].texture}, part, size: {value: new T.Vector4()}, bloom: {value: .055}, soft: {value: 0}});
+    }`, {t: {value: sheet.texture}, glow: {value: steps[0].texture}, part, size: {value: new T.Vector4()}, bloom: {value: .055}, soft: {value: 0}, expo: {value: 1}, vig: {value: .16}, noise: {value: 0}, fringe: {value: 0}, time: {value: 0}, curve: {value: 0}});
+  /**
+   * Steady edges while the camera moves: every picture looks at another place in the pixel and is mixed with the ones before, moved to where their
+   * points are now (temporal anti-aliasing). What does not fit to its neighbours is thrown away, so nothing leaves a trail.
+   */
+  const history = [half(), half()], steady = createPass(/* glsl */`varying vec2 vUv; uniform sampler2D t, old; uniform highp sampler2D deep; uniform vec4 part, size; uniform mat4 back, before; uniform float share;
+    vec3 sq(vec3 c) { return c / (1. + max(c.r, max(c.g, c.b))); } vec3 un(vec3 c) { return c / max(1e-3, 1. - max(c.r, max(c.g, c.b))); }
+    void main() { vec2 q = vUv * part.xy; vec3 c = sq(texture2D(t, q).rgb), a = c, b = c * c; float z = texture2D(deep, q).r; for (int i = 0; i < 8; i++) { vec2 o = vec2(i < 3 ? i - 1 : i == 3 ? -1 : i == 4 ? 1 : i - 6, i < 3 ? -1 : i < 5 ? 0 : 1) * size.zw; vec3 n = sq(texture2D(t, min(q + o, part.zw)).rgb); a += n; b += n * n; z = min(z, texture2D(deep, min(q + o, part.zw)).r); }
+      a /= 9.; vec3 w = sqrt(max(vec3(0.), b / 9. - a * a)) * 1.15 + .002; vec4 p = back * vec4(vUv * 2. - 1., z * 2. - 1., 1.); p = before * vec4(p.xyz / p.w, 1.); vec2 u = p.xy / p.w * .5 + .5; float k = u.x < 0. || u.y < 0. || u.x > 1. || u.y > 1. ? 1. : share;
+      vec3 h = clamp(sq(texture2D(old, min(u * part.xy, part.zw)).rgb), a - w, a + w); gl_FragColor = vec4(un(mix(h, c, k)), 1.); }`,
+    {t: {value: null}, old: {value: null}, deep: {value: sheet.depthTexture}, part, size: {value: new T.Vector4()}, back: {value: new T.Matrix4()}, before: {value: new T.Matrix4()}, share: {value: 1}});
+  let page = 0, last3 = 0, turnNo = 0; const now4 = new T.Matrix4();
   const same = createPass('varying vec2 vUv; uniform sampler2D t; void main() { gl_FragColor = texture2D(t, vUv); }', {t: {value: null}});
   const mat = new T.Matrix4(), bx = V3(), by = V3(), bz = V3(), at = V3(); let w = 4, h = 4, scale = 1;
 
   /** Size of the part of a sheet that is used: all of it at rest, less while something moves on a slow chip. */
   function area(t, k = scale) { const x = Math.max(1, Math.round(t.width * k)), y = Math.max(1, Math.round(t.height * k)); t.viewport.set(0, 0, x, y); t.scissor.set(0, 0, x, y); return t; }
   const pass = (p, source, target) => { from.value = source.texture; step.value.set(1 / source.width, 1 / source.height); const sx = source.viewport.z / source.width, sy = source.viewport.w / source.height; part.value.set(sx, sy, sx - .5 / source.width, sy - .5 / source.height); renderer.setRenderTarget(target); p.draw(renderer); };
+  const look = {bounce: true, mirror: true, bloom: 1, exposure: 0, vignette: .16, grain: 0, fringe: 0, curve: 0, taa: false};
   const me = {
-    sheet, rest, aux, mirror, eye, PASSES: 96, SKIES: 128,
-    resize(width, height) { w = width; h = height; sheet.setSize(w, h); rest.setSize(w, h); aux.setSize(w, h); mirror.setSize(Math.ceil(w * .7), Math.ceil(h * .7)); let x = w, y = h; for (const s of steps) { x = Math.max(2, x >> 1); y = Math.max(2, y >> 1); s.setSize(x, y); } last.uniforms.size.value.set(w, h, 1 / w, 1 / h); },
+    sheet, rest, aux, mirror, eye, PASSES: 96, SKIES: 128, look, samples, surfaces,
+    /** What the menu changes: bounce, mirror, bloom (times), exposure (stops), vignette, grain, fringe, curve (0 true colours, 1 film, 2 gentle), taa, relief. */
+    set(o) { Object.assign(look, o); U.hMirrorOn.value = look.mirror ? 1 : 0; if (o.relief !== undefined) U.uRelief.value = o.relief; if (!look.taa) last3 = 0; },
+    /** Place in the pixel for the next moving picture, or null. */
+    jitter() { if (!look.taa) return null; const i = turnNo++ % 16 + 1, h = b => { let f = 1, r = 0, k = i; while (k > 0) { f /= b; r += f * (k % b); k = Math.floor(k / b); } return r - .5; }; return [h(2), h(3)]; },
+    /** Mixes a moving picture with the ones before. camera: without the shift inside the pixel. */
+    calm(camera) {
+      const k = steady.uniforms; now4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); k.back.value.copy(now4).invert(); k.t.value = sheet.texture; k.old.value = history[page].texture; k.size.value.set(w, h, 1 / w, 1 / h); k.share.value = last3 === scale ? .10 : 1; const sx = sheet.viewport.z / w, sy = sheet.viewport.w / h; part.value.set(sx, sy, sx - .5 / w, sy - .5 / h);
+      page = 1 - page; area(history[page]); const auto = renderer.autoClear; renderer.autoClear = false; renderer.setRenderTarget(history[page]); steady.draw(renderer); renderer.autoClear = auto; k.before.value.copy(now4); last3 = scale; return history[page];
+    },
+    /** The view stood still or jumped: the pictures before do not count any more. */
+    forget() { last3 = 0; },
+    resize(width, height) { w = width; h = height; sheet.setSize(w, h); rest.setSize(w, h); aux.setSize(w, h); for (const q of history) q.setSize(w, h); last3 = 0; mirror.setSize(Math.ceil(w * .7), Math.ceil(h * .7)); let x = w, y = h; for (const s of steps) { x = Math.max(2, x >> 1); y = Math.max(2, y >> 1); s.setSize(x, y); } last.uniforms.size.value.set(w, h, 1 / w, 1 / h); },
     /** Values that can change from picture to picture. k: used share of the sheets. still: number of the pass at rest, or -1. */
     prepare(camera, k = 1, still = -1) {
       scale = k; for (const t of [sheet, rest, aux, mirror, ...steps]) area(t);
       U.hFlour.value = flour.light.uniforms.uPlane.value; U.hFlourBox.value.copy(flour.light.uniforms.uPlaneBox.value); U.hFlourRect.value.fromArray(flour.rect()); U.hFlourZ.value = flour.z(); U.hBench.value = bench.light.uniforms.uPlane.value; U.hBenchBox.value.copy(bench.light.uniforms.uPlaneBox.value); U.hBenchZ.value = bench.z();
-      const lights = areas().slice(0, MANY); U.hAreas.value = lights.length; lights.forEach((l, i) => { U.hAreaC.value[i].copy(l.at); U.hAreaU.value[i].copy(l.u); U.hAreaW.value[i].copy(l.w); U.hAreaL.value[i].set(l.colour.r, l.colour.g, l.colour.b); });
+      const lights = look.bounce ? areas().slice(0, MANY) : []; U.hAreas.value = lights.length; if (!look.bounce) U.hFlourZ.value = 1e6; lights.forEach((l, i) => { U.hAreaC.value[i].copy(l.at); U.hAreaU.value[i].copy(l.u); U.hAreaW.value[i].copy(l.w); U.hAreaL.value[i].set(l.colour.r, l.colour.g, l.colour.b); });
       U.hEyeMatrix.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); U.hView.value.set(sheet.viewport.z / w, sheet.viewport.w / h, 0, 0); U.hTilt.value.set(still < 0 ? 0 : (still * .7548776662) % 1, still < 0 ? 0 : (still * .5698402910) % 1, still < 0 ? 0 : 1);
     },
     /** The camera behind the mirror: same lens, looking up from below the bench. */
@@ -172,17 +207,18 @@ export function createHigh({renderer, createPass, up = 'z', flour, bench, areas,
     /** The mirror image gets blurred: the light that bounces is left out there. */
     simple(draw) { const keep = [U.hAreas.value, U.hFlourZ.value, U.hBenchZ.value]; U.hAreas.value = 0; U.hFlourZ.value = U.hBenchZ.value = 1e6; draw(); [U.hAreas.value, U.hFlourZ.value, U.hBenchZ.value] = keep; },
     /** Is the bench in front of the camera at all? */
-    above(camera) { return (up === 'z' ? camera.position.z : camera.position.y) > bench.z() + 1e-6; },
+    above(camera) { return look.mirror && (up === 'z' ? camera.position.z : camera.position.y) > bench.z() + 1e-6; },
     copy(source, target) { same.uniforms.t.value = source.texture; renderer.setRenderTarget(target); same.draw(renderer); },
     /** Bloom, tone curve, screen. */
-    finish(source = sheet) {
-      const auto = renderer.autoClear; renderer.autoClear = false; last.uniforms.bloom.value = bloom();
+    finish(source = sheet, screen = null) {
+      const auto = renderer.autoClear; renderer.autoClear = false; const true_ = exact(), k = last.uniforms; k.bloom.value = bloom() * look.bloom; k.expo.value = true_ ? 1 : 2 ** look.exposure; k.vig.value = look.vignette; k.noise.value = look.grain * .10; k.fringe.value = look.fringe * .030; k.curve.value = true_ ? 0 : look.curve; k.time.value = look.grain ? performance.now() % 997 : 0;
       last.uniforms.t.value = source.texture; pass(bright, source, steps[0]); for (let i = 1; i < steps.length; i++) pass(down, steps[i - 1], steps[i]); for (let i = steps.length - 1; i > 0; i--) pass(rise, steps[i], steps[i - 1]);
-      const sx = sheet.viewport.z / w, sy = sheet.viewport.w / h; part.value.set(sx, sy, sx - .5 / w, sy - .5 / h); last.uniforms.soft.value = scale < .999 ? 1 : 0; renderer.setRenderTarget(null); last.draw(renderer); renderer.autoClear = auto;
+      const sx = sheet.viewport.z / w, sy = sheet.viewport.w / h; part.value.set(sx, sy, sx - .5 / w, sy - .5 / h); last.uniforms.soft.value = scale < .999 ? 1 : 0; renderer.setRenderTarget(screen); last.draw(renderer); renderer.autoClear = auto;
     },
-    sleep() { for (const t of [sheet, rest, aux, mirror, ...steps]) t.dispose(); },
-    dispose() {
-      this.sleep(); for (const p of [bright, down, rise, last, same]) p.dispose(); extra.on = false; for (const k of ['pars', 'env', 'light', 'glass', 'out', 'bench', 'flour', 'grain', 'over', 'key']) extra[k] = '';
+    sleep() { for (const t of [sheet, rest, aux, mirror, ...history, ...steps]) t.dispose(); last3 = 0; },
+    /** quiet: another one of these takes over, the additions to the shaders stay. */
+    dispose(quiet = false) {
+      this.sleep(); for (const p of [bright, down, rise, last, same, steady]) p.dispose(); if (quiet) return; extra.on = false; for (const k of ['pars', 'env', 'light', 'glass', 'out', 'bench', 'flour', 'grain', 'table', 'over', 'key']) extra[k] = '';
       for (const k of ['hFlour', 'hBench', 'hMirror', 'hMirrorDepth', 'hBehind']) U[k].value = null;
     },
   };

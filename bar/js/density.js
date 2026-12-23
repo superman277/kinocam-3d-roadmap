@@ -8,7 +8,7 @@ export const SLICES = {value: 40}, MOVING = 48;
 export const COVER = {value: 1};
 // Convert the two bar frames into (X, transverse Y, height above flour).
 // Reuse the instrument's track-length field.
-export function densityMesh(paths,d,spill,{flow={value:0},flowOn={value:0},gain={value:1}}={}) {
+export function densityMesh(paths,d,spill,{flow={value:0},flowOn={value:0},gain={value:1},haze={value:1}}={}) {
   const segments=[];
   for(const {pts,status} of paths){
     if(pts.length<2)continue;
@@ -33,7 +33,7 @@ export function densityMesh(paths,d,spill,{flow={value:0},flowOn={value:0},gain=
   const slices={value:geo.instanceCount};
   const material=new T.ShaderMaterial({
     uniforms:{density:{value:tex},extent:{value:extent},way:{value:way},a:{value:a},b:{value:b},reach:{value:reach},slices,cover:COVER,
-      tint:{value:new T.Color(d.led==='nir'?0xff5523:0x9c60ff)},thin:{value:new T.Vector3(...(d.led==='nir'?[.98,.30,.13]:[.47,.25,.95]))},thick:{value:new T.Vector3(...(d.led==='nir'?[1,.66,.55]:[.76,.65,1]))},flow,flowOn,gain},
+      tint:{value:new T.Color(d.led==='nir'?0xff5523:0x9c60ff)},thin:{value:new T.Vector3(...(d.led==='nir'?[.98,.30,.13]:[.47,.25,.95]))},thick:{value:new T.Vector3(...(d.led==='nir'?[1,.66,.55]:[.76,.65,1]))},flow,flowOn,gain,haze},
     vertexShader:`
       uniform vec3 way,a,b,reach;
       uniform float slices;
@@ -49,7 +49,7 @@ export function densityMesh(paths,d,spill,{flow={value:0},flowOn={value:0},gain=
     fragmentShader:`
       uniform highp sampler3D density;
       uniform vec3 tint,thin,thick,extent,way,reach;
-      uniform float flow,flowOn,gain,slices,cover;
+      uniform float flow,flowOn,gain,haze,slices,cover;
       varying vec3 at;
       #include <clipping_planes_pars_fragment>
       void main(){
@@ -61,7 +61,7 @@ export function densityMesh(paths,d,spill,{flow={value:0},flowOn={value:0},gain=
         if(v<.004)discard;
         // soft waves travel with the light, from the LEDs down to the flour
         v*=1.+flowOn*.30*sin(6.2832*(q.y*extent.y/13.+flow*1.1));
-        float a=v*gain*(reach.z/slices)*.144;
+        float a=v*gain*haze*(reach.z/slices)*.144;
         // the sum of all slices ends at a pale violet or a pale red, never with one colour channel clipped before the others
         if(cover>.5){a=1.-exp(-a);gl_FragColor=vec4(mix(thin,thick,smoothstep(.06,.55,v))*a,a);}
         else gl_FragColor=vec4(mix(tint,vec3(1.),smoothstep(.25,1.,v))*a,0.);

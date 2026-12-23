@@ -20,8 +20,9 @@ import {voxelSurface} from './voxel_surface.js';
 import {heatSurface, createHeatVolume} from './heat_look.js';
 import {createBeltDetail} from '../../js/shaders.js';
 import {smoothWheel} from '../../js/flight.js';
-import {installLook, createStudioLight, U, highAware, extra} from '../../js/look.js';
-import {createStage, createPlaneLight, createPass} from '../../js/stage.js';
+import {installLook, createStudioLight, U, highAware} from '../../js/look.js';
+import {createStage, createPlaneLight} from '../../js/stage.js';
+import {createStudioView} from '../../js/studio/view.js';
 import {createBench, createBackdrop} from '../../js/bench.js';
 import {refineAll} from '../../js/finishes.js';
 import {weld, partsOf, weldMaterial} from '../../js/weld.js';
@@ -86,7 +87,8 @@ export function createScene(host) {
   const bench = createBench({z: -83.1, light: benchLight, up: 'y', middle: [0, 80], reach: 2600}), backdrop = createBackdrop();
   scene.add(backdrop.mesh, bench);
 
-  let dirty = true;
+  let dirty = true, exploded = false;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const camera = new THREE.PerspectiveCamera(32, 1, 4, 9000);
   const stage = createStage({renderer, scene, camera, up: 'y', sun, planes: [flourLight, benchLight], live: {pixels: 1.3e6, min: .7}, onRatio: () => clipPanel()});
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -97,6 +99,8 @@ export function createScene(host) {
 
   const inspector=inspection(scene);
   let splitView='',splitGap=8,heatOn=true;
+  let rigHold=false;                                       // the bar is still on its way back together: belt and frame wait
+  const rigShown=()=>!splitView&&!exploded&&!rigHold, apart=()=>rigHold||exploded||splitView==='bar';
   const lut = new Float32Array(256 * 3);
   for (let i = 0; i < 256; i++) lut.set(turbo(i / 255), i * 3);
   function inspect(kind,gap,show){
@@ -105,7 +109,9 @@ export function createScene(host) {
     splitView=kind;heatOn=show;splitGap=gap;
     if(isHead(design)){
       if(changed){
-        inspector.build(null,null,'');
+        const back=!kind&&head.anim.explode.v>.05;           // the parts go back first, then the machine appears around them
+        if(!back)stage.dissolve(.45);
+        inspector.build(null,null,'');rigHold=back;slideOpen(false,true);
         if(kind==='bar'){head.setSpread(gap/8);head.animate('explode',true)}
         else if(kind==='mount'){head.setSpread(1);head.anim.explode.v=head.anim.explode.to=0}
         poseHead();setMode(mode);manual=false;
@@ -119,6 +125,7 @@ export function createScene(host) {
     }
     fly=null;
     if(changed){
+      stage.dissolve(.45);
       inspector.build(assemble,design,kind);
       setMode(mode);
       manual=false;
@@ -251,7 +258,7 @@ export function createScene(host) {
     for (const o of rigRefs.spans) o.scale.x = w / 40;
     for (const [o, x] of rigRefs.rails) o.position.x = x + o.userData.rail * (w - 40) * 0.001 / 2;
     for (const o of rigRefs.rollers) o.rotation.x = -beltTravelMm / 23;
-    adapter.visible = !splitView && !exploded && Boolean(rigState.showFrame);
+    adapter.visible = rigShown() && Boolean(rigState.showFrame);
     if (head.ready) head.setPose({mount: Boolean(rigState.showFrame)});
     shadows();
     for (const o of rigRefs.frameNodes) o.visible = Boolean(rigState.showFrame);
@@ -261,8 +268,8 @@ export function createScene(host) {
   const gltfLoader = new GLTFLoader();
   const modelsBase = new URL('../../assets/models/', import.meta.url);
   Promise.all([
-    gltfLoader.loadAsync(new URL('conveyor.glb?v=uvh6', modelsBase).href).catch(() => null),
-    gltfLoader.loadAsync(new URL('gantry.glb?v=uvh6', modelsBase).href).catch(() => null),
+    gltfLoader.loadAsync(new URL('conveyor.glb?v=sim1', modelsBase).href).catch(() => null),
+    gltfLoader.loadAsync(new URL('gantry.glb?v=sim1', modelsBase).href).catch(() => null),
   ]).then(([conv, gant]) => {
     if (conv?.scene) {
       const fb = conv.scene.getObjectByName('Flour_Bed');
@@ -331,7 +338,7 @@ export function createScene(host) {
     for (const l of [flourLight, benchLight]) l.uniforms.uPlaneBox.value.set(...l.box);
     irr.position.set(0, isNir ? 0.160 : 0, 0);
     irrStation.value = isNir ? 160 : 0;
-    rigGroup.visible = !exploded && !splitView;
+    rigGroup.visible = rigShown();
     shadows();
   }
 
@@ -353,7 +360,20 @@ export function createScene(host) {
   /** The new head in the open view is cut just past the glass, so the light path can be seen. */
   const openPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), OPEN_X), ledPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 3.16);
   const cadMaterial = weldMaterial.clone(); cadMaterial.name = 'weld B01'; cadMaterial.userData = {keep: true};
-  const headOpen = () => isHead(design) && head.ready && head.pose.open && !splitView && head.anim.explode.v < .001 && head.anim.explode.to === 0;
+  let appliedCut = null; const SHUT_X = 116, headOpen = () => isHead(design) && head.ready && cutAt < SHUT_X - .01 && !splitView && head.anim.explode.v < .001 && head.anim.explode.to === 0;
+  let cutAt = OPEN_X, cutTo = OPEN_X;
+  /** Opens or shuts the head. now: at once, when the picture changes over anyway. */
+  function slideOpen(open, now = false) {
+    cutTo = open ? OPEN_X : SHUT_X; if (now || calm.matches || !shownOnce || !head.ready) cutAt = cutTo; openPlane.constant = cutAt;
+    if (head.ready) head.setPose({open: open && cutAt === cutTo});      // the front plates are there until the cut has passed them
+  }
+  /** One picture of that movement. Returns true while it goes on. */
+  function slideStep(dt) {
+    if (cutAt === cutTo) return false; const way = SHUT_X - OPEN_X, k = Math.min(1, Math.max(.02, Math.abs(cutTo - cutAt) / way)), v = way / .55 * (.35 + 1.3 * Math.sin(Math.PI * Math.min(.93, Math.max(.07, k))));
+    cutAt = cutTo > cutAt ? Math.min(cutTo, cutAt + v * dt) : Math.max(cutTo, cutAt - v * dt); openPlane.constant = cutAt;
+    if (cutAt === cutTo) { head.setPose({open: cutTo === OPEN_X}); applySectionClipping(); } else if (cutPlane() !== appliedCut) applySectionClipping();
+    shadows(); return true;
+  }
   function cutPlane() {
     if (sec.active && sec.placed) return sec.plane;
     if (!splitView && mode === 'thermal' && clip.on) return isHead(design) ? ledPlane : slicePlane;
@@ -448,7 +468,9 @@ export function createScene(host) {
     });
   }
 
-  function applySectionClipping() {
+  /** soft: the picture before the cut fades over the new one. */
+  function applySectionClipping(soft = false) {
+    if (soft === true) stage.dissolve(.3);
     dirty = true;
     const on = sec.active && sec.placed;
     if (on) {
@@ -464,7 +486,7 @@ export function createScene(host) {
       activeGizmo.quaternion.copy(tmpQuat);
     }
 
-    const cut = cutPlane(), planes = cut ? [cut] : [];
+    const cut = cutPlane(), planes = cut ? [cut] : []; appliedCut = cut;
     if (isHead(design)) {
       head.setClipping(planes);
     }
@@ -479,7 +501,7 @@ export function createScene(host) {
   }
 
   function setSectionActive(on) {
-    sec.active = Boolean(on);
+    const was = sec.active && sec.placed && !on; sec.active = Boolean(on);
     if (sec.active) {
       sec.picking = !sec.placed;
       sec.panelOpen = true;
@@ -491,7 +513,7 @@ export function createScene(host) {
       sec.showGizmo = false;
       hoverGizmo.userData.hasHit = false;
     }
-    applySectionClipping();
+    applySectionClipping(was);
     emitSectionState();
   }
 
@@ -532,7 +554,7 @@ export function createScene(host) {
   function flipSection() {
     if (!sec.placed) return;
     sec.flipped = !sec.flipped;
-    applySectionClipping();
+    applySectionClipping(true);
     emitSectionState();
   }
 
@@ -550,7 +572,7 @@ export function createScene(host) {
     if (axis === 'x') sec.normal.set(-1, 0, 0);
     else if (axis === 'y') sec.normal.set(0, -1, 0);
     else sec.normal.set(0, 0, -1);
-    applySectionClipping();
+    applySectionClipping(true);
     emitSectionState();
   }
 
@@ -702,7 +724,7 @@ export function createScene(host) {
           sec.panelOpen = false;
           hoverGizmo.userData.hasHit = false;
           hoverGizmo.visible = false;
-          applySectionClipping();
+          applySectionClipping(true);
           emitSectionState();
         }
       }
@@ -732,6 +754,7 @@ export function createScene(host) {
     drawer: {dir: [1, .36, -.52], box: [[-100, 0, -80], [198, 184, 80]]},
     service: {dir: [1, -.40, -.80]},                       // from below: LEDs, print and glass can be seen
     mount: {dir: [-1, .30, .62], box: [[-122, 0, -84], [104, 186, 84]]},
+    air: {dir: [1, .20, .78], box: [[-110, 0, -90], [110, 330, 90]]},      // with room for the warm air above
   };
   const fanViews = {                                         // half as high, and the tubes reach further out in the open view
     closeup: {dir: [1, .15, .34], box: [[-10, -2, -78], [30, 88, 78]]},
@@ -739,6 +762,7 @@ export function createScene(host) {
     drawer: {dir: [1, .36, -.52], box: [[-100, 0, -80], [198, 97, 80]]},
     service: headViews.service,
     mount: {dir: [-1, .30, .62], box: [[-122, 0, -84], [104, 97, 84]]},
+    air: {dir: [.50, .62, 1], box: [[-330, 0, -95], [120, 130, 95]]},
   };
   const boxViews = {                                         // no fan: slim, and the hood reaches over the plugs
     closeup: {dir: [1, .15, .34], box: [[-10, -2, -50], [30, 95, 50]]},
@@ -746,6 +770,7 @@ export function createScene(host) {
     drawer: {dir: [1, .36, -.52], box: [[-128, 0, -48], [198, 95, 48]]},
     service: headViews.service,
     mount: {dir: [-1, .30, .62], box: [[-132, 0, -66], [68, 95, 66]]},
+    air: {dir: [1, .20, .78], box: [[-120, 0, -70], [70, 250, 70]]},
   };
   const waterViews = {                                       // the lowest head, with its water tubes at the back
     closeup: {dir: [1, .15, .34], box: [[-10, -2, -47], [30, 82, 47]]},
@@ -789,19 +814,21 @@ export function createScene(host) {
     if (fly.k >= 1) fly = null;
     dirty = true;
   }
-  const calm = matchMedia('(prefers-reduced-motion: reduce)'), clampUnit = v => Math.max(0, Math.min(1, v));
+  const clampUnit = v => Math.max(0, Math.min(1, v));
 
   /** Open or closed, whole head or one bar, according to the view. */
   let drawerOut = false;
   function poseHead() {
     if (!head.ready) return;
-    head.setPose({open: lastPreset === 'closeup' && !exploded && !splitView && !drawerOut, only: splitView === 'bar' ? 'bar' : '', sinks: showSink, mount: Boolean(rigState.showFrame) || splitView === 'mount'});
+    slideOpen(lastPreset === 'closeup' && !exploded && !splitView && !drawerOut, exploded || Boolean(splitView));
+    head.setPose({only: splitView === 'bar' ? 'bar' : '', sinks: showSink, mount: Boolean(rigState.showFrame) || splitView === 'mount'});
     if (!splitView && !exploded) head.anim.explode.to = 0;
     applySectionClipping(); shadows();
   }
 
   let showSink = true, showMap = true, overlay = null;
   function setSink(on) {
+    if (showSink !== on) stage.dissolve(.3);
     dirty = true;
     showSink = on;
     if (isHead(design)) { poseHead(); return; }
@@ -812,7 +839,7 @@ export function createScene(host) {
   function setMap(on) {
     dirty = true;
     showMap = on;
-    irr.visible = mode === 'optics' && !exploded && !splitView && on && lit;
+    irr.visible = mode === 'optics' && rigShown() && on && lit;
   }
 
   function clear(g) {
@@ -822,19 +849,19 @@ export function createScene(host) {
     }
   }
 
-  let assemble, exploded = false, lit = true;
+  let assemble, lit = true;
   function loadHead(kind) {
     const h = headSet[kind]; if (h.asked) return; h.asked = true;
     h.load().then(lib => {
       lib.onTexture.add(() => changed());
-      if (isHead(design) && head === h) buildCad(design);
-      readyListener?.();
+      if (isHead(design) && head === h) { if (shownOnce) stage.dissolve(.4); buildCad(design); }
+      for (const f of readyListeners) f();
     }).catch(e => { h.asked = false; host.insertAdjacentText('beforeend', 'UV head model could not be loaded'); console.error(e); });
   }
   loadHead('rodlens');
   /** The drawer contact: the light is on only while both drawers are in. */
   for (const h of Object.values(headSet)) h.onLight(on => { if (h !== head) return; lit = on; if (on) strike(); setMode(mode); lightListener?.(on); });
-  let lightListener = null, readyListener = null;
+  let lightListener = null; const readyListeners = [];
   getBar().then(fn => {
     assemble = fn;
     if (design) buildCad(design);
@@ -843,7 +870,7 @@ export function createScene(host) {
     console.error(e);
   });
 
-  const showBlower = () => { blower.visible = !splitView && !exploded && showSink && !isHead(design); };
+  const showBlower = () => { blower.visible = rigShown() && showSink && !isHead(design); };
   function rebuildDuctGhost(d) {
     for (const c of [...blower.children]) disposeBar(c);
     if (d?.sink === 'duct') { const run = blowerRun(d); weld(run, partsOf(run), {name: 'Blower_Weld'}); blower.add(run); } showBlower();
@@ -905,7 +932,7 @@ export function createScene(host) {
     ductGhost.visible = !splitView && mode === 'thermal' && showSink;
   }
 
-  let builtFor = '';
+  let builtFor = '', shownDesign = '';
   function buildCad(d) {
     dirty = true;
     // room temperature, current and air are numbers of the calculation: the parts stay as they are
@@ -981,7 +1008,7 @@ export function createScene(host) {
     clear(rays);
     if (!show || !paths) return;
     if (smooth) {
-      const mesh = densityMesh(paths, d, spill, {flow, flowOn, gain});
+      const mesh = densityMesh(paths, d, spill, {flow, flowOn, gain, haze: hazeGain});
       if (mesh) { rays.add(mesh); glowPlanes(cutLight); dusty(); }
       return;
     }
@@ -1080,7 +1107,7 @@ export function createScene(host) {
     head.paintHeat(...headHeat); changed();
   }
   function setCut(on, xCut) {
-    clip = {on}; if (Number.isFinite(xCut)) slicePlane.constant = xCut;
+    const soft = clip.on !== on && mode === 'thermal'; if (soft) stage.dissolve(.3); clip = {on}; if (Number.isFinite(xCut)) slicePlane.constant = xCut;
     applySectionClipping();
   }
 
@@ -1089,7 +1116,7 @@ export function createScene(host) {
     mode = m;
     const isNew = isHead(design);
     heat.visible = !splitView && m === 'thermal' && !isNew;
-    rigGroup.visible = !splitView && !exploded;
+    rigGroup.visible = rigShown();
     railPiece.visible = isNew && splitView === 'mount';
     head.root.visible = isNew;
     if (isNew) { head.setHeat(m === 'thermal' && (!splitView || heatOn)); head.setGlow(lit ? gain.value : 0); }
@@ -1097,7 +1124,7 @@ export function createScene(host) {
     if(splitView)inspector.paint(m==='thermal'?heatState:null,lut);
     ductGhost.visible = !splitView && m === 'thermal' && design?.sink === 'duct' && showSink;
     cad.visible = !splitView && m !== 'thermal' && !isNew;
-    rays.visible = !splitView && m === 'optics' && !exploded && lit;
+    rays.visible = rigShown() && m === 'optics' && lit;
     setMap(showMap);
     ko.visible = !splitView && m === 'optics' && koOn;
     applySectionClipping();
@@ -1170,7 +1197,7 @@ export function createScene(host) {
     dirty = true;
   }
   /** Nothing is drawn under the panel at the left. */
-  function clipPanel() { renderer.setScissor(Math.floor(leftInset), 0, stageW, stageH); renderer.setScissorTest(leftInset > .5); }
+  function clipPanel() { if (shooting) { renderer.setScissorTest(false); return; } renderer.setScissor(Math.floor(leftInset), 0, stageW, stageH); renderer.setScissorTest(leftInset > .5); }
   /** Width in px that the panel covers: now, and when it has stopped moving. */
   function setLeftInset(now, goal = now, still = false) {
     const turned = Math.abs(goal - leftGoal) > .5;
@@ -1199,7 +1226,7 @@ export function createScene(host) {
     dockNow = dockGoal();
     stage.resize(w, ht, leftInset); backdrop.uniforms.aspect.value = w / ht;
     applyOffset();
-    if(splitView&&!manual)fitHead();
+    if (splitView && !manual) fitHead(); else if (!manual && design) reFit(!shownOnce);      // another shape of the window: the view that was chosen still has to fit
     if (h.clientWidth && h.clientHeight && !document.hidden) { stage.draw(0, false); dirty = false; }
   }
   function setRightDockWidth(px) {
@@ -1263,7 +1290,7 @@ export function createScene(host) {
   /** The cut face follows when the head closes for the exploded view or opens again. */
   function refreshCut() { const c = cutPlane(); if (c === lastCut && c) return; lastCut = c; applySectionClipping(); }
   /* ---------------- High Rendering: a second, richer picture (js/high.js) */
-  let highWanted = false, highBusy = false, highView = null, highListener = null;
+  let shooting = false, dustOn = false; const hazeGain = {value: 1};
   /** Everything bright close to the parts: the line on the flour and the rows of LEDs light their surroundings and are mirrored in metal. */
   function brightThings() {
     if (!design || !lit || mode !== 'optics' || splitView || exploded) return [];
@@ -1274,31 +1301,29 @@ export function createScene(host) {
   }
   let addDust = null;
   /** Dust in the light and more threads of air, for High Rendering. */
-  function dusty() { for (const v of rays.children) { const d = v.getObjectByName('Dust'); if (addDust && highView && v.material.uniforms?.density && !d) { addDust(v); stage.regroup(); } else if (d && !highView) { d.removeFromParent(); d.geometry.dispose(); d.material.dispose(); } } for (const h of Object.values(headSet)) h.air.rich = Boolean(highView); }
+  function dusty() { for (const v of rays.children) { const d = v.getObjectByName('Dust'); if (addDust && dustOn && v.material.uniforms?.density && !d) { addDust(v); stage.regroup(); } else if (d && !dustOn) { d.removeFromParent(); d.geometry.dispose(); d.material.dispose(); } } for (const h of Object.values(headSet)) h.air.rich = dustOn; }
   /** Programs for everything that can be seen, built in the background. */
   function buildPrograms() {
     const unseen = []; scene.traverse(o => { if (!o.isMesh) return; let q = o; while (q && q.visible) q = q.parent; if (q || o.userData.welded) unseen.push(o); });
     for (const o of unseen) o.isMesh = false; const built = renderer.compileAsync(scene, camera).catch(() => {}); for (const o of unseen) o.isMesh = true; return built;
   }
-  /** on: loads it, builds its programs while the standard picture goes on, then changes over. off: gives everything back. */
-  async function setHigh(on) {
-    highWanted = Boolean(on); if (highBusy) return;
-    if (!highWanted) { if (highView) { stage.setHigh(null); highView.dispose(); highView = null; SLICES.value = 40; COVER.value = 1; dusty(); dirty = true; } highListener?.('off'); return; }
-    if (highView) { highListener?.('ready'); return; }
-    if (window.frameElement?.hidden) return;                 // a hidden view changes over when it is seen again
-    highBusy = true; highListener?.('loading');
-    try {
-      const [{createHigh}, dust] = await Promise.all([import('../../js/high.js'), import('./dust.js')]); addDust = dust.addDust;
-      const h = createHigh({renderer, createPass, up: 'y', flour: {light: flourLight, z: () => rigGroup.visible ? design?.hFlour || 0 : -1e5, rect: () => { const w = rigState.belt_width_mm / 2, off = flourLight.box[1]; return [-w, off + 10, w, off + 570]; }}, bench: {light: benchLight, z: () => bench.position.y}, areas: brightThings, bloom: () => mode === 'thermal' && (!splitView || heatOn) ? 0 : .055});
-      const back = renderer.getRenderTarget(); extra.on = true; renderer.setRenderTarget(h.sheet); const built = buildPrograms(); renderer.setRenderTarget(back); extra.on = false; await built;
-      if (highWanted) { extra.on = true; highView = h; stage.setHigh(h); SLICES.value = 96; COVER.value = 0; dusty(); dirty = true; } else h.dispose();
-    } finally { highBusy = false; }
-    if (highWanted !== Boolean(highView) && !window.frameElement?.hidden) return setHigh(highWanted); highListener?.(highView ? 'ready' : 'off');
-  }
-  let hiddenFor = 0;
+  /** What the Studio menu chose for this view (js/studio/view.js). While the view is hidden the change waits. */
+  let studioLate = null; const seen = () => window.frameElement?.hidden !== true;
+  const studioView = createStudioView({renderer, camera, stage, up: 'y', flour: {light: flourLight, z: () => rigGroup.visible ? design?.hFlour || 0 : -1e5, rect: () => { const w = rigState.belt_width_mm / 2, off = flourLight.box[1]; return [-w, off + 10, w, off + 570]; }}, bench: {light: benchLight, z: () => bench.position.y, mesh: bench}, backdrop,
+    areas: brightThings, bloom: () => mode === 'thermal' && (!splitView || heatOn) ? 0 : .055, exact: () => mode === 'thermal' && (!splitView || heatOn) || irr.visible, plane: cutPlane, programs: buildPrograms, dirty: () => { dirty = true; }, focus: () => camera.position.distanceTo(controls.target),
+    light(l, dir) { sun.color.setRGB(...l.sun.colour); sun.spread = l.sun.spread; sun.blur = 1.3 * l.sun.spread / .135; keyDir.copy(dir).applyQuaternion(tq.clone().invert()); const k = studioTurn; studioTurn = -1; turnStudio(k); },
+    more(s) { if (s && !addDust) import('./dust.js').then(m => { addDust = m.addDust; dusty(); }); dustOn = Boolean(s?.dust); hazeGain.value = s ? s.haze : 1; SLICES.value = s ? 96 : 40; COVER.value = s ? 0 : 1; dusty(); dirty = true; },
+    frame: () => [Math.max(60, stageW - leftGoal), stageH, Math.min(2, window.devicePixelRatio || 1)],
+    shoot(on, W, H) {
+      if (on) { shooting = true; renderer.setScissorTest(false); camera.clearViewOffset(); renderer.setSize(W, H, false); stage.resize(W, H, 0, 1); backdrop.uniforms.aspect.value = W / H; camera.aspect = W / H; camera.updateProjectionMatrix(); }
+      else { shooting = false; lastSize = ''; resize(); shadows(); }
+    }});
+  function setStudio(s, o) { if (!seen()) { studioLate = [s, o]; return Promise.resolve(); } return studioView.apply(s, o); }
+  let hiddenFor = 0, airVolume = null, warmed = false; const beats = new Set();
   function loop(now) {
+    if (shooting) { lastFrameMs = 0; requestAnimationFrame(loop); return; }
     if (window.frameElement?.hidden !== true && document.body.clientWidth && !document.hidden) {
-      if (hiddenFor < 0) resize(); hiddenFor = 0; if (highWanted !== Boolean(highView) && !highBusy) setHigh(highWanted);
+      if (hiddenFor < 0) resize(); hiddenFor = 0; if (studioLate) { const [s, o] = studioLate; studioLate = null; studioView.apply(s, o); }
       const dt = Math.min(.25, (now - (lastFrameMs || now)) / 1000);
       if (rigState.animated && !quiet && !splitView && !exploded && rigState.speed_mm_s > 0 && lastFrameMs) {
         beltTravelMm = (beltTravelMm + rigState.speed_mm_s * Math.min(.05, dt)) % 560;
@@ -1313,22 +1338,25 @@ export function createScene(host) {
       const dock = dockGoal();
       if (dock !== dockNow) { dockNow = calm.matches || Math.abs(dock - dockNow) < .4 ? dock : dockNow + (dock - dockNow) * (1 - Math.exp(-8 * dt)); applyOffset(); }
       let sliding = false;
+      if (rigHold && head.anim.explode.to === 0 && head.anim.explode.v <= dt * 1000 / head.anim.explode.ms) { stage.dissolve(.45); rigHold = false; head.anim.explode.v = 0; head.place(); slideOpen(lastPreset === 'closeup' && !drawerOut, true); setMode(mode); }      // all parts are back: now the machine around them
+      if (head.root.visible && slideStep(dt)) { sliding = true; dirty = true; }
       const life = head.root.visible ? head.update(dt) : 0;
       if (life) {
         dirty = true; if (life > 1) stage.touch(life > 2);
         if (head.anim.explode.v !== wasAt.explode || head.anim.drawer.v !== wasAt.drawer) { wasAt = {explode: head.anim.explode.v, drawer: head.anim.drawer.v}; sliding = true; if (!headOpen() || wasAt.explode < .001) refreshCut(); }
       }
-      turnStudio(isHead(design) ? clampUnit(head.anim.explode.v * 1.4) : exploded || splitView === 'bar' ? 1 : 0);
+      turnStudio(apart() ? 1 : 0);                           // changes over together with the picture, never in sight
       if (rays.visible && flowOn.value && !calm.matches) { flow.value += dt; dirty = true; }
       if (gain.value < 1 && (rays.visible || irr.visible)) { gain.value = Math.min(1, gain.value + dt / .7); irrGain.value = gain.value; head.setGlow(gain.value); stage.touch(); dirty = true; }
       if (controls.autoRotate) dirty = true;
       controls.update(controls.autoRotate && !fly ? dt : 0);
+      if (airVolume) airVolume.visible = !exploded && !splitView && !drawerOut; for (const f of beats) if (f(dt)) dirty = true;
       if (dirty || stage.busy) { dirty = false; stage.draw(dt, !sliding); }
       overlay?.();
     } else {
       lastFrameMs = 0;
       // another tab is open: after a moment the memory of the pictures is given back
-      if (hiddenFor >= 0 && lastSize && (hiddenFor ||= now) && now - hiddenFor > 2500) { hiddenFor = -1; lastSize = ''; renderer.setPixelRatio(1); renderer.setSize(2, 2, false); stage.sleep(); }
+      if (hiddenFor >= 0 && lastSize && (hiddenFor ||= now) && now - hiddenFor > ((navigator.deviceMemory ?? 8) >= 8 ? 20000 : 2500)) { hiddenFor = -1; lastSize = ''; renderer.setPixelRatio(1); renderer.setSize(2, 2, false); stage.sleep(); }
     }
     requestAnimationFrame(loop);
   }
@@ -1337,20 +1365,23 @@ export function createScene(host) {
   return {
     inspect,inspecting:()=>!!splitView,
     explode(on) {
-      exploded = on;
       if (on && sec.active) setSectionActive(false);
+      const back = !on && isHead(design) && head.anim.explode.v > .05; if (!back) stage.dissolve(.45);
+      exploded = on; rigHold = back;
       if (isHead(design)) {
-        drawerOut = false; head.animate('drawer', false);
+        drawerOut = false; head.animate('drawer', false, on);
         head.setSpread(1); poseHead(); head.animate('explode', on);
         setMode(mode); preset(on ? 'service' : 'closeup');
         return;
       }
       buildCad(design);
-      rigGroup.visible = !on;
       setMode(mode);
       preset(on ? 'service' : 'closeup');
     },
-    setDesign(d) { design = d; buildCad(d); if (!manual) fitHead(); },
+    setDesign(d) {
+      const look = JSON.stringify([d.led, d.optic, d.nLed, d.sink]); if (design && look !== shownDesign && !(isHead(d) && !headSet[d.optic].ready)) stage.dissolve(.4); shownDesign = look;
+      design = d; buildCad(d); if (!manual) fitHead();
+    },
     setRigState(next) { Object.assign(rigState, next || {}); applyRigState(false); },
     setOverlay(fn) { overlay = fn; },
     setMap, setSink,
@@ -1362,11 +1393,23 @@ export function createScene(host) {
     },
     drawerOut: () => drawerOut,
     onLight(fn) { lightListener = fn; },
-    onReady(fn) { readyListener = fn; if (head.ready) fn(); },
+    onReady(fn) { readyListeners.push(fn); if (head.ready) fn(); },
     headReady: () => head.ready,
-    setHigh, isHigh: () => Boolean(highView), onHigh(fn) { highListener = fn; },
+    setStudio, studio: studioView, isHigh: () => Boolean(studioView.high),
     /** The belt stands still, so nothing has to be drawn: processor and graphics chip of a laptop share one budget of power. */
     setQuiet(on) { quiet = on; },
+    /** Solved air of the Simulation menu instead of the drawn threads. null: the threads come back. */
+    setAirVolume(mesh) { if (airVolume) airVolume.removeFromParent(); airVolume = mesh; for (const h of Object.values(headSet)) { h.air.replaced = Boolean(mesh); h.showAir(); } if (mesh) head.root.add(mesh); stage.regroup(); dirty = true; },
+    /** Way to the lamp in the frame of the head. */
+    lampWay(v) { const d = U.uSunDir?.value ?? sun.dir; return v.set(d.x, -d.z, d.y).normalize(); },
+    /** Ends a flight of the camera at once. */
+    land() { if (fly) { controls.target.copy(fly.t1); camera.position.copy(fly.t1).addScaledVector(fly.d1, fly.r1); fly = null; } dockNow = dockGoal(); applyOffset(); controls.update(0); dirty = true; },
+    /** One picture right now, for a change of the tab. */
+    paint() { if (hiddenFor < 0) lastSize = ''; hiddenFor = 0; lastFrameMs = 0; if (studioLate) { const [s, o] = studioLate; studioLate = null; studioView.apply(s, o); } resize(); if (head.root.visible) head.update(0); if (stageW && stageH) { dirty = false; stage.draw(0, false); } },
+    /** Builds everything the first picture needs while the page is still hidden. */
+    async warm() { await Promise.all([buildPrograms(), stage.warm()]); warmed = true; }, get warmed() { return warmed || shownOnce; },
+    /** f(seconds) before every picture. It returns true when something has to be drawn. */
+    beat(f) { beats.add(f); return () => beats.delete(f); }, shown: () => seen(),
     setTurn, turning: () => controls.autoRotate, onTurn(fn) { turnListener = fn; },
     setFlow(on) { flowOn.value = on ? 1 : 0; dirty = true; },
     setAir(on) { for (const h of Object.values(headSet)) h.air.wanted = on; head.setHeat(mode === 'thermal' && (!splitView || heatOn)); dirty = true; },

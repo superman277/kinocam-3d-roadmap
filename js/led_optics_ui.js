@@ -980,7 +980,6 @@ export function createLedOpticsController({ getSceneView, getBeltWidthMm, switch
         else openDrawer(target);
       });
     }
-    $('btn-open-study')?.addEventListener('click', () => switchTab?.('optics'));
     $('btn-lab-drawer-close')?.addEventListener('click', () => setDrawerCollapsed(true));
     $('btn-lab-rail-collapse')?.addEventListener('click', () => setDrawerCollapsed(!state.drawerCollapsed));
     $('btn-map-win-min')?.addEventListener('click', () => {

@@ -25,7 +25,7 @@ function heatPart(name, kind) {
 export function createHeadView(kind = 'rodlens') {
   const root = new T.Group();                           // three.x = X, three.y = Z, three.z = -Y
   root.name = 'UV_line_head_view'; root.rotation.x = -Math.PI / 2; root.visible = false;
-  const uniforms = {body: {value: null}, glass: {value: null}, bodySize: {value: new T.Vector3(1, 1, 1)}, body0: {value: new T.Vector3()}, bodySym: {value: 1}, kCar: {value: 1}, bodyRange: {value: new T.Vector4()},
+  const uniforms = {body: {value: null}, glass: {value: null}, bodySize: {value: new T.Vector3(1, 1, 1)}, body0: {value: new T.Vector3()}, bodySym: {value: 1}, kCar: {value: 1}, bodyRange: {value: new T.Vector4()}, sinkTop: {value: 46.5}, glassLong: {value: 0},
     glassSize: {value: new T.Vector2(1, 1)}, glassW0: {value: 0}, glassLo: {value: new T.Vector4()}, glassHi: {value: new T.Vector4()}, glassK: {value: new T.Vector4(1, 1, 1, 1)},
     base: {value: 25}, leg: {value: 25}, fBody: {value: 1}, fGlass: {value: 1}, tBoard: {value: 25}, tChip: {value: 25}, lo: {value: 25}, hi: {value: 130}};
   let lib = null, model = null, n = 0, parts = [], heatMats = [], heatOn = false, planes = [], heat = null, moving = false, listener = null;
@@ -93,11 +93,11 @@ export function createHeadView(kind = 'rodlens') {
   }
   function setHeat(on) { heatOn = on; for (const p of parts) p.m.material = on && heat && p.heat ? p.heat : p.finish; showAir(); }
   /** Warm air rises along the closed head only: in the open view it would hide the parts. The water shows in both. */
-  const showAir = () => { air.mesh.visible = heatOn && air.wanted && !!heat && (wet || !pose.open) && pose.only !== 'bar' && anim.explode.v < .02; };
+  const showAir = () => { air.mesh.visible = heatOn && air.wanted && !air.replaced && !!heat && (wet || !pose.open) && pose.only !== 'bar' && anim.explode.v < .02; };
 
   /** Puts every part where the current animation state wants it. */
   function place() {
-    const e = anim.explode.v, d = ease(anim.drawer.v) * DRAWER_OUT, gone = 1 - clamp01(e / .42);
+    const e = anim.explode.v, d = ease(anim.drawer.v) * DRAWER_OUT, gone = e > 0 ? 0 : 1;      // what is not taken apart goes away under the cross-fade of the stage
     for (const p of parts) {
       const {m, u} = p, go = u.bar !== 'N' ? u.explode : null, k = go ? ease(clamp01((e * 1.34 - p.delay))) : 0;
       m.position.set(0, 0, 0); if (go) m.position.copy(go).multiplyScalar(k * spreadScale);
@@ -132,19 +132,19 @@ export function createHeadView(kind = 'rodlens') {
 
   // ------------------------------------------------ heat
   function setHeatModel(H) {
-    heat = H; if (!H) { setHeat(heatOn); return; }
-    const D = H.data, [nz, ny, nx] = D.body.shape, [nw, nu] = D.glass.shape;
-    if (!uniforms.body.value) {
-      const b = new T.Data3DTexture(D.bodyData, nx, ny, nz); Object.assign(b, {format: T.RGFormat, type: T.UnsignedByteType, minFilter: T.LinearFilter, magFilter: T.LinearFilter, unpackAlignment: 1}); b.needsUpdate = true;
-      const g = new T.DataTexture(D.glassData, nu, nw, T.RGBAFormat, T.UnsignedByteType); Object.assign(g, {minFilter: T.LinearFilter, magFilter: T.LinearFilter, unpackAlignment: 1}); g.needsUpdate = true;
-      uniforms.body.value = b; uniforms.glass.value = g;
-      uniforms.bodySize.value.set(nx * D.body.dx, ny * D.body.dy, nz * D.body.dz); uniforms.body0.value.set(D.body.x0, D.body.y0, D.body.z0); uniforms.bodySym.value = D.body.full ? 0 : 1; uniforms.bodyRange.value.set(...D.body.range[0], ...D.body.range[1]);
-      uniforms.glassSize.value.set(nu * D.glass.d, nw * D.glass.d); uniforms.glassW0.value = D.glass.w0; uniforms.glassLo.value.fromArray(D.glass.range.map(r => r[0])); uniforms.glassHi.value.fromArray(D.glass.range.map(r => r[1]));
-    }
-    setHeat(heatOn);
+    heat = H; if (H) showFields(H.data); setHeat(heatOn);
+  }
+  /** The fields on the chip: those of the design calculation, or a moment of a run of the Simulation menu. */
+  let shown = null;
+  function showFields(D) {
+    if (D === shown) return; shown = D; const B = D.body, G = D.glass, [nz, ny, nx] = B.shape, [nw, nu] = G.shape, long = G.nx ?? 1;
+    const put = (slot, data, w, h, d, format) => { const t = slot.value; if (t && t.image.width === w && t.image.height === h && t.image.depth === d) { t.image.data = data; t.needsUpdate = true; return; } t?.dispose(); const n = new T.Data3DTexture(data, w, h, d); Object.assign(n, {format, type: T.UnsignedByteType, minFilter: T.LinearFilter, magFilter: T.LinearFilter, unpackAlignment: 1}); n.needsUpdate = true; slot.value = n; };
+    put(uniforms.body, D.bodyData, nx, ny, nz, T.RGFormat); put(uniforms.glass, D.glassData, nu, nw, long, T.RGBAFormat);
+    uniforms.bodySize.value.set(nx * B.dx, ny * B.dy, nz * B.dz); uniforms.body0.value.set(B.x0, B.y0, B.z0); uniforms.bodySym.value = B.full ? 0 : 1; uniforms.bodyRange.value.set(...B.range[0], ...B.range[1]); uniforms.sinkTop.value = B.top ?? 46.5;
+    uniforms.glassSize.value.set(nu * G.d, nw * G.d); uniforms.glassLong.value = long > 1 ? 1 / (long * G.dx) : 0; uniforms.glassW0.value = G.w0; uniforms.glassLo.value.fromArray(G.range.map(r => r[0])); uniforms.glassHi.value.fromArray(G.range.map(r => r[1]));
   }
   function paintHeat(s, lo, hi) {
-    if (!heat) return;
+    if (!heat) return; showFields(s.D ?? heat.data);
     const st = heat.steady, base = st.room + s.S, set = (k, v) => { uniforms[k].value = v; };
     set('base', base); set('leg', base + st.K.leg * st.f * s.body); set('kCar', st.kc); set('fBody', st.f * s.body); set('fGlass', st.g); uniforms.glassK.value.set(s.rails, s.rod, s.filter, s.lens);
     set('tBoard', s.board); set('tChip', s.chip); set('lo', lo); set('hi', hi);
@@ -154,7 +154,7 @@ export function createHeadView(kind = 'rodlens') {
   }
 
   return {
-    root, load, build, animate, update, place, setClipping, setHeat, setGlow, setHeatModel, paintHeat, lightOn, air, anim, pose,
+    root, load, build, animate, update, place, showAir, setClipping, setHeat, setGlow, setHeatModel, paintHeat, lightOn, air, anim, pose,
     get ready() { return !!model; }, get parts() { return parts; }, get lib() { return lib; },
     setPose(next) { Object.assign(pose, next); moving = true; place(); showAir(); },
     setSpread(k) { spreadScale = k; moving = true; place(); },
@@ -181,20 +181,20 @@ function heatMaterial(uniforms, part, {L: HEAD_L, tilt: angle}) {
   const tilt = angle * Math.PI / 180;
   const many = part < 0;                                 // all parts in one mesh: the number of the part comes with every point
   return heatSurface({...uniforms, part: {value: part}}, /* glsl */`
-    uniform highp sampler3D body; uniform sampler2D glass;
+    uniform highp sampler3D body, glass;
     uniform vec3 bodySize; uniform vec4 bodyRange, glassLo, glassHi, glassK; uniform vec2 glassSize;
-    uniform vec3 body0; uniform float bodySym, kCar, glassW0, base, leg, fBody, fGlass, tBoard, tChip, lo, hi; ${many ? '' : 'uniform int part;'}
+    uniform vec3 body0; uniform float sinkTop, glassLong, bodySym, kCar, glassW0, base, leg, fBody, fGlass, tBoard, tChip, lo, hi; ${many ? '' : 'uniform int part;'}
     float level(vec3 p, vec3 n) {
       ${many ? 'int part = int(vKind + .5);' : ''}
       float t = tChip;
       if (part == 6) t = tBoard;
       else if (part < 2) {
-        vec3 q = (vec3(bodySym > .5 ? abs(p.x) : p.x, part == 1 && bodySym > .5 ? min(abs(p.y), 46.5) : abs(p.y), p.z) - body0) / bodySize;
+        vec3 q = (vec3(bodySym > .5 ? abs(p.x) : p.x, part == 1 && bodySym > .5 ? min(abs(p.y), sinkTop) : abs(p.y), p.z) - body0) / bodySize;
         vec2 v = texture(body, q).rg;
         t = base + fBody * (part == 0 ? kCar * mix(bodyRange.x, bodyRange.y, v.r) : mix(bodyRange.z, bodyRange.w, v.g));
       } else if (part < 6) {
         float y = abs(p.y), u = y * ${Math.cos(tilt).toFixed(6)} - p.z * ${Math.sin(tilt).toFixed(6)}, w = ${HEAD_L.toFixed(3)} - (y * ${Math.sin(tilt).toFixed(6)} + p.z * ${Math.cos(tilt).toFixed(6)});
-        vec4 v = mix(glassLo, glassHi, texture(glass, vec2(abs(u), w - glassW0) / glassSize)) * glassK;
+        vec4 v = mix(glassLo, glassHi, texture(glass, vec3(vec2(abs(u), w - glassW0) / glassSize, glassLong > 0. ? abs(p.x) * glassLong : .5))) * glassK;
         t = leg + fGlass * (part == 2 ? v.r : part == 3 ? v.g : part == 4 ? v.b : v.a);
       }
       return max(0., (t - lo) / max(1e-3, hi - lo));

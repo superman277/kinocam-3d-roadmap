@@ -4,59 +4,75 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="../assets/kinocam_visualizer.ico"><title>KinoCam | UV and NIR light heads</title>
-  <link rel="stylesheet" href="../css/style.css?v=uvh6">
-  <link rel="stylesheet" href="css/rodlens.css?v=uvh6">
+  <link rel="stylesheet" href="../css/style.css?v=sim1">
+  <link rel="stylesheet" href="css/rodlens.css?v=sim1">
+  <link rel="stylesheet" href="../css/studio.css?v=sim1">
   <!-- one place for the file versions: change the ending here and everything is fetched fresh -->
   <script type="importmap">
 {
   "imports": {
     "three": "../vendor/cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
     "three/addons/": "../vendor/cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
-    "./js/air.js": "./js/air.js?v=uvh6",
-    "./js/bar.js": "./js/bar.js?v=uvh6",
-    "./js/blower.js": "./js/blower.js?v=uvh6",
-    "./js/colormaps.js": "./js/colormaps.js?v=uvh6",
-    "./js/density.js": "./js/density.js?v=uvh6",
-    "./js/floating_windows.js": "./js/floating_windows.js?v=uvh6",
-    "./js/dust.js": "./js/dust.js?v=uvh6",
-    "./js/flour_spectrum.js": "./js/flour_spectrum.js?v=uvh6",
-    "./js/flow.js": "./js/flow.js?v=uvh6",
-    "./js/fluorescence.js": "./js/fluorescence.js?v=uvh6",
-    "./js/head_dims.js": "./js/head_dims.js?v=uvh6",
-    "./js/heat_look.js": "./js/heat_look.js?v=uvh6",
-    "./js/lens_config.js": "./js/lens_config.js?v=uvh6",
-    "./js/loads.js": "./js/loads.js?v=uvh6",
-    "./js/optics_core.js": "./js/optics_core.js?v=uvh6",
-    "./js/presets.js": "./js/presets.js?v=uvh6",
-    "./js/quick_heat.js": "./js/quick_heat.js?v=uvh6",
-    "./js/ray_bundle.js": "./js/ray_bundle.js?v=uvh6",
-    "./js/scene.js": "./js/scene.js?v=uvh6",
-    "./js/split.js": "./js/split.js?v=uvh6",
-    "./js/stack.js": "./js/stack.js?v=uvh6",
-    "./js/thermal_core.js": "./js/thermal_core.js?v=uvh6",
-    "./js/uvhead.js": "./js/uvhead.js?v=uvh6",
-    "./js/uvhead_heat.js": "./js/uvhead_heat.js?v=uvh6",
-    "./js/uvhead_optics.js": "./js/uvhead_optics.js?v=uvh6",
-    "./js/uvhead_scene.js": "./js/uvhead_scene.js?v=uvh6",
-    "./js/voxel_surface.js": "./js/voxel_surface.js?v=uvh6",
-    "../js/dims.js": "../js/dims.js?v=uvh6",
-    "../js/drawer_follow.js": "../js/drawer_follow.js?v=uvh6",
-    "../js/effi_section.js": "../js/effi_section.js?v=uvh6",
-    "../js/ink.js": "../js/ink.js?v=uvh6",
-    "../js/morph.js": "../js/morph.js?v=uvh6",
-    "../js/num_field.js": "../js/num_field.js?v=uvh6",
-    "../js/shaders.js": "../js/shaders.js?v=uvh6",
-    "../js/flight.js": "../js/flight.js?v=uvh6",
-    "../js/physics_engine.js": "../js/physics_engine.js?v=uvh6",
-    "../js/high.js": "../js/high.js?v=uvh6",
-    "../js/holder.js": "../js/holder.js?v=uvh6",
-    "../js/bench.js": "../js/bench.js?v=uvh6",
-    "../js/corners.js": "../js/corners.js?v=uvh6",
-    "../js/finishes.js": "../js/finishes.js?v=uvh6",
-    "../js/look.js": "../js/look.js?v=uvh6",
-    "../js/stage.js": "../js/stage.js?v=uvh6",
-    "../js/weld.js": "../js/weld.js?v=uvh6",
-    "../js/band_solver.js": "../js/band_solver.js?v=uvh6"
+    "./js/air.js": "./js/air.js?v=sim1",
+    "./js/bar.js": "./js/bar.js?v=sim1",
+    "./js/blower.js": "./js/blower.js?v=sim1",
+    "./js/colormaps.js": "./js/colormaps.js?v=sim1",
+    "./js/density.js": "./js/density.js?v=sim1",
+    "./js/floating_windows.js": "./js/floating_windows.js?v=sim1",
+    "./js/dust.js": "./js/dust.js?v=sim1",
+    "./js/flour_spectrum.js": "./js/flour_spectrum.js?v=sim1",
+    "./js/flow.js": "./js/flow.js?v=sim1",
+    "./js/fluorescence.js": "./js/fluorescence.js?v=sim1",
+    "./js/head_dims.js": "./js/head_dims.js?v=sim1",
+    "./js/heat_look.js": "./js/heat_look.js?v=sim1",
+    "./js/lens_config.js": "./js/lens_config.js?v=sim1",
+    "./js/loads.js": "./js/loads.js?v=sim1",
+    "./js/optics_core.js": "./js/optics_core.js?v=sim1",
+    "./js/presets.js": "./js/presets.js?v=sim1",
+    "./js/quick_heat.js": "./js/quick_heat.js?v=sim1",
+    "./js/ray_bundle.js": "./js/ray_bundle.js?v=sim1",
+    "./js/scene.js": "./js/scene.js?v=sim1",
+    "./js/simulate.js": "./js/simulate.js?v=sim1",
+    "./js/head_films.js": "./js/head_films.js?v=sim1",
+    "./js/split.js": "./js/split.js?v=sim1",
+    "./js/stack.js": "./js/stack.js?v=sim1",
+    "./js/thermal_core.js": "./js/thermal_core.js?v=sim1",
+    "./js/uvhead.js": "./js/uvhead.js?v=sim1",
+    "./js/uvhead_heat.js": "./js/uvhead_heat.js?v=sim1",
+    "./js/uvhead_optics.js": "./js/uvhead_optics.js?v=sim1",
+    "./js/uvhead_scene.js": "./js/uvhead_scene.js?v=sim1",
+    "./js/voxel_surface.js": "./js/voxel_surface.js?v=sim1",
+    "../js/dims.js": "../js/dims.js?v=sim1",
+    "../js/drawer_follow.js": "../js/drawer_follow.js?v=sim1",
+    "../js/effi_section.js": "../js/effi_section.js?v=sim1",
+    "../js/ink.js": "../js/ink.js?v=sim1",
+    "../js/morph.js": "../js/morph.js?v=sim1",
+    "../js/num_field.js": "../js/num_field.js?v=sim1",
+    "../js/shaders.js": "../js/shaders.js?v=sim1",
+    "../js/flight.js": "../js/flight.js?v=sim1",
+    "../js/physics_engine.js": "../js/physics_engine.js?v=sim1",
+    "../js/high.js": "../js/high.js?v=sim1",
+    "../js/holder.js": "../js/holder.js?v=sim1",
+    "../js/bench.js": "../js/bench.js?v=sim1",
+    "../js/corners.js": "../js/corners.js?v=sim1",
+    "../js/finishes.js": "../js/finishes.js?v=sim1",
+    "../js/look.js": "../js/look.js?v=sim1",
+    "../js/stage.js": "../js/stage.js?v=sim1",
+    "../js/weld.js": "../js/weld.js?v=sim1",
+    "../js/studio/air3d.js": "../js/studio/air3d.js?v=sim1",
+    "../js/studio/air_view.js": "../js/studio/air_view.js?v=sim1",
+    "../js/studio/bvh.js": "../js/studio/bvh.js?v=sim1",
+    "../js/studio/collect.js": "../js/studio/collect.js?v=sim1",
+    "../js/studio/gpu.js": "../js/studio/gpu.js?v=sim1",
+    "../js/studio/heat3d.js": "../js/studio/heat3d.js?v=sim1",
+    "../js/studio/heat_grid.js": "../js/studio/heat_grid.js?v=sim1",
+    "../js/studio/light3d.js": "../js/studio/light3d.js?v=sim1",
+    "../js/studio/settings.js": "../js/studio/settings.js?v=sim1",
+    "../js/studio/speed.js": "../js/studio/speed.js?v=sim1",
+    "../js/studio/textures.js": "../js/studio/textures.js?v=sim1",
+    "../js/studio/tracer.js": "../js/studio/tracer.js?v=sim1",
+    "../js/studio/view.js": "../js/studio/view.js?v=sim1",
+    "../js/band_solver.js": "../js/band_solver.js?v=sim1"
   }
 }
 </script>
@@ -129,7 +145,6 @@
                     <button class="seg__btn is-active" type="button" data-nled="8">8</button>
                   </div>
                 </div>
-                <div class="ctrl__row"><span class="ctrl__label">Power / bar</span><strong id="drive-w"></strong></div>
 <div class="expert ctrl rl-ctrl">                <div class="ctrl__row"><label class="ctrl__label" for="rng-current">Current per LED</label><strong id="val-current" class="mono-val">1.00 A</strong></div>
                 <input id="rng-current" class="slider" type="range" min="0.2" max="1.0" step="0.05" value="1.0">
                 <div class="scale-row"><span>0.2 A</span><span id="cur-note"></span><span id="cur-cap">1.0 A</span></div></div>
@@ -233,7 +248,7 @@
                   <label class="motion-option" title="Distribute recorded paths across the LED rows"><input type="checkbox" id="ray-uniform" checked> Balance samples across LEDs</label>
                 </div>
               </details>
-                <div class="ctrl__row expert rl-pad"><label for="sel-rays">Rays traced</label>
+                <div class="ctrl__row expert not-new rl-pad"><label for="sel-rays">Rays traced</label>
                 <select id="sel-rays" class="sel sel--sm"><option value="300000">300 k</option><option value="1000000" selected>1 M</option><option value="3000000">3 M</option></select></div>
               </div>
             <div id="lab-drawer-dims" class="drawer-pane" hidden>
@@ -342,7 +357,7 @@
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 6l8-4 8 4-8 4zM2 10l8 4 8-4M2 14l8 4 8-4"/></svg>
               <span>Split</span>
             </button>
-            <button class="rail-btn expert" type="button" data-th-drawer="solver" title="3D thermal voxel solver" aria-pressed="false">
+            <button class="rail-btn expert not-new" type="button" data-th-drawer="solver" title="3D thermal voxel solver" aria-pressed="false">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="3.5" width="13" height="13" rx="1.5"/><path d="M3.5 8h13M3.5 12h13M8 3.5v13M12 3.5v13"/></svg>
               <span>Solver</span>
             </button>
@@ -363,9 +378,9 @@
             <div id="th-drawer-run" class="drawer-pane is-active"><section class="rl-pad fixed-id"><div class="seg" role="group" aria-label="Head"><button type="button" class="seg__btn is-active" data-head="nichia">UV 365</button><button type="button" class="seg__btn" data-head="nir">NIR 980</button></div><div class="driver-readout"></div><div class="channel-readout" hidden></div></section>
               <section id="th-kpis" class="lab-kpis">
                 <div class="lab-kpi"><span class="lab-kpi__lbl" id="kpi-led-lbl">Steady LED</span><strong class="lab-kpi__val" id="kpi-led">…</strong></div>
-                <div class="lab-kpi"><span class="lab-kpi__lbl"><span class="plain-only">Warm after</span><span class="expert">95 % warm-up</span></span><strong class="lab-kpi__val" id="kpi-warmup">…</strong></div>
+                <div class="lab-kpi"><span class="lab-kpi__lbl" id="kpi-hot-lbl">UV filter</span><strong class="lab-kpi__val" id="kpi-hot">…</strong></div>
                 <div class="lab-kpi"><span class="lab-kpi__lbl" id="kpi-sink-lbl">Heatsink</span><strong class="lab-kpi__val" id="kpi-sink">…</strong></div>
-                <div class="lab-kpi"><span class="lab-kpi__lbl">Board</span><strong class="lab-kpi__val" id="kpi-board">…</strong></div>
+                <div class="lab-kpi"><span class="lab-kpi__lbl"><span class="plain-only">Warm after</span><span class="expert">95 % warm-up</span></span><strong class="lab-kpi__val" id="kpi-warmup">…</strong></div>
               </section>
               <details class="fold" open>
                 <summary class="fold__head"><span>Time since switch-on</span><span id="th-clock" class="mono-val">Steady</span></summary>
@@ -403,6 +418,14 @@
                     </div></div>
                 </div>
               </details>
+              <details class="fold expert">
+                <summary class="fold__head"><span>Room and power</span></summary>
+                <div class="fold__body">
+                  <div class="ctrl__row"><label class="ctrl__label" for="th-ambient">Ambient</label>
+                    <div class="num-wrap"><input id="th-ambient" class="num-input" type="number" min="5" max="50" step="1" value="25"><span class="num-unit">°C</span></div></div>
+                  <div id="th-power-facts" class="heat-facts"></div>
+                </div>
+              </details>
             </div>
             <div id="th-drawer-sink" class="drawer-pane" hidden>
               <div class="rl-ctrl ctrl">
@@ -438,8 +461,7 @@
               <div id="duct-facts" class="duct-facts rl-pad"></div>
             </div>
             <div id="th-drawer-solver" class="drawer-pane" hidden>
-              <p class="rl-ctrl list-note only-new">The new head uses the solved 3D heat model of its design, scaled to LED count, current and room temperature.</p>
-              <div class="rl-ctrl ctrl not-new">
+              <div class="rl-ctrl ctrl">
                 <button id="btn-th-solve" class="btn-primary btn-block" type="button">Solve in 3D</button>
                 <div class="rl-progress"><span id="th-progress"></span></div>
                 <span id="th-solve-state" class="mono-muted"></span>
@@ -447,14 +469,11 @@
               <details class="fold" open>
                 <summary class="fold__head"><span>Solver settings</span></summary>
                 <div class="fold__body">
-                  <div class="ctrl__row not-new"><span class="ctrl__label">Cell size</span>
+                  <div class="ctrl__row"><span class="ctrl__label">Cell size</span>
                     <div class="seg" role="group" aria-label="Cell size" id="seg-mesh">
                       <button class="seg__btn is-active" type="button" data-mesh="0.5">0.5 mm</button>
                       <button class="seg__btn" type="button" data-mesh="1">1 mm (fast)</button>
                     </div></div>
-                  <div class="ctrl__row"><label class="ctrl__label" for="th-ambient">Ambient</label>
-                    <div class="num-wrap"><input id="th-ambient" class="num-input" type="number" min="5" max="50" step="1" value="25"><span class="num-unit">°C</span></div></div>
-                  <div id="th-power-facts" class="heat-facts"></div>
                 </div>
               </details>
             </div>
@@ -503,11 +522,6 @@
                 <button id="btn-th-map-min" class="icon-btn win-fold-btn" type="button" aria-label="Fold window" title="Fold / unfold"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6 8 10.5 12.5 6"/></svg></button>
               </header>
               <div class="map-win__body">
-                <div class="heat-readouts">
-                  <div><span><span class="plain-only">LED</span><span class="expert">T<sub>j</sub> LED</span></span><strong id="th-tj">–</strong></div>
-                  <div><span id="th-filter-label">Filter</span><strong id="th-filter">–</strong></div>
-                  <div><span id="th-third-label">Heatsink</span><strong id="th-steady">–</strong></div>
-                </div>
                 <div class="heat-bar-row">
                   <span id="th-bar-lo" class="mono-muted">25 °C</span>
                   <span id="th-bar" class="legend-bar heat-bar"></span>
@@ -523,6 +537,6 @@
       </div>
     </main>
   </div>
-  <script type="module" src="js/app.js?v=uvh6"></script>
+  <script type="module" src="js/app.js?v=sim1"></script>
 </body>
 </html>

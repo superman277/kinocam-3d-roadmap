@@ -58,7 +58,7 @@ export function quickHeat(model,loads,Ta) {
   function save() {
     expand();
     const {tj,stats,tSolder}=summarize(model,T,heat,loads);
-    snaps.push({t,T:T.slice(),hist:{t,tj,tSolder,filterMax:stats.filter?.max??null,
+    snaps.push({t,T:T.slice(),hist:{t,tj:t>0?tj:Ta,tSolder:t>0?tSolder:Ta,filterMax:stats.filter?.max??null,
       boardMax:stats.board.max,heatsinkMean:stats.heatsink.mean,pOpt:heat.pOpt}});
   }
   theta.fill(0); save();

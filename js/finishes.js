@@ -5,7 +5,7 @@
 import * as T from 'three';
 import {finish} from './look.js';
 
-// [name, colour, metal, rough, {grain, brushed, size, coat, cap}, glow]
+// [name, colour, metal, rough, {grain, brushed, size, coat, cap, kind}, glow]
 const LIST = [
   [/^Midnight/, 0x4d525a, .52, .37, {grain: .35, brushed: .24, size: .075}],                                 // black hard anodised aluminium
   [/^GoyaLab \| matte/, 0x2c2f34, .30, .44, {grain: .8, size: .10}],
@@ -14,7 +14,7 @@ const LIST = [
   [/^Satin aluminium/, 0xd2d4d6, 1, .33, {brushed: .55, size: .055}],
   [/^Ground steel/, 0xbcbfc3, 1, .23, {brushed: .30, size: .07}],
   [/^Nickel/, 0xcfccc2, 1, .25, {brushed: .2}],
-  [/^Silicone jacket/, 0x22252b, 0, .50], [/^Gasket/, 0x101215, 0, .60], [/^PU \| belt/, 0x1d2024, 0, .62, {grain: .5, size: .08}],
+  [/^Silicone jacket/, 0x22252b, 0, .50], [/^Gasket/, 0x101215, 0, .60], [/^PU \| belt/, 0x1d2024, 0, .62, {grain: .5, size: .08, kind: 4}],
   [/^T1 \| indigo/, 0x4a4c86, 0, .46], [/^T2 \| copper/, 0x96463a, 0, .46], [/^Sync \| amber/, 0xf0a02c, 0, .42], [/^Trigger pair/, 0xc8741f, 0, .45],
   [/^Terminal block/, 0x2f8a56, 0, .50], [/^Display \| black/, 0x0a0c0f, 0, .30],
   [/^VIS \| violet/, 0x8f79ff, .15, .34, {}, .10], [/^NIR \| vermilion/, 0xff5b40, .15, .34, {}, .10], [/^Laser mark/, 0xeef1f4, 0, .5, {}, .10], [/^Secondary mark/, 0x9fb0bd, 0, .5, {}, .06],

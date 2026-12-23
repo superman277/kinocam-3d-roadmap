@@ -21,7 +21,7 @@ export const U = {
   uEnv: {value: null}, uSH: {value: Array.from({length: 9}, () => V3(0, 0, 0))}, uFrame: {value: new T.Matrix3()}, uRoom: {value: new T.Vector4(0, 0, 0, 0)}, uEnvGain: {value: 1},
   uSunDir: {value: V3(.4, -.3, .86)}, uSunColor: {value: new T.Color(1, 1, 1)}, uSunMap: {value: null}, uSunMatrix: {value: new T.Matrix4()}, uSunSoft: {value: new T.Vector3(0, 0, 1)},
   uAo: {value: null}, uAoInfo: {value: new T.Vector4(1, 1, 0, 0)},
-  uGrain: {value: null}, uMm: {value: 1000}, uMorph: {value: new T.Vector2(0, 0)}, uCaps: {value: Array.from({length: 24}, () => new T.Color(.52, .55, .58))},
+  uWipeWay: {value: V3(0, 0, 1)}, uGrain: {value: null}, uMm: {value: 1000}, uMorph: {value: new T.Vector2(0, 0)}, uCaps: {value: Array.from({length: 24}, () => new T.Color(.52, .55, .58))},
 };
 const capsUsed = [new T.Color(.52, .55, .58)];
 /** Number of a cut colour in the shared list, for welded parts (weld.js). */
@@ -43,12 +43,36 @@ const BOXES = [
   {c: [2.7, .35, .35], u: [-.3, 1.35, 0], v: [.05, 0, .5], l: [2.7, 2.7, 2.8], edge: .9},                // white card in front: life for upright faces
   {c: [1.35, .85, -.75], u: [.9, .2, 0], v: [-.25, 1.05, 0], l: [1.9, 1.88, 1.85], edge: .95},              // the same on the bench
 ];
-const SKY = [.052, .058, .070], HORIZON = [.120, .130, .150], BENCH = [.050, .053, .060];
+const SKY = [.052, .058, .070], HORIZON = [.120, .130, .150], BENCH = [.050, .053, .060], KEY = {dir: [.62, -.60, 1.22], colour: [1.30, 1.26, 1.20], spread: .135};
+const tube = (y, l = 7.4) => ({c: [.1, y, 2.7], u: [2.2, 0, 0], v: [0, .09, 0], l: [l, l * 1.03, l * 1.02], edge: .15});
+/**
+ * Ways to light the machine, for High Rendering. boxes: soft lights at their place in the room (m). sky, horizon, bench: light of the room itself. sun: the key light
+ * that throws the clearest shadow. back: colours of the backdrop. The first one is the light of the standard picture.
+ */
+export const LIGHTINGS = {
+  studio: {label: 'Studio', boxes: BOXES, sky: SKY, horizon: HORIZON, bench: BENCH, sun: KEY},
+  soft: {label: 'Soft box', boxes: [{c: [.2, -.2, 2.5], u: [2.1, 0, 0], v: [0, 2.1, 0], l: [4.3, 4.35, 4.5], edge: .5}, {c: [2.5, -.4, .9], u: [0, 1.6, 0], v: [0, 0, .8], l: [1.7, 1.72, 1.8], edge: .9}, {c: [-2.4, .9, 1.1], u: [0, 1.5, 0], v: [0, 0, .7], l: [1.9, 2., 2.2], edge: .9}], sky: [.16, .165, .18], horizon: [.24, .25, .27], bench: [.10, .104, .11], sun: {dir: [.25, -.25, 1.4], colour: [.42, .42, .43], spread: .42}, back: {deep: [.020, .022, .026], glow: [.090, .096, .108]}},
+  contrast: {label: 'High contrast', boxes: [{c: [1.05, -1.75, 1.95], u: [.62, .42, 0], v: [-.22, .36, .40], l: [19, 17.8, 16], edge: .25}, {c: [-2.2, .95, 1.25], u: [.25, 1.55, 0], v: [.08, 0, .20], l: [20, 23, 28], edge: .3}, {c: [.4, 2.6, .8], u: [.6, -.15, 0], v: [0, .05, .3], l: [7, 5.6, 4.2], edge: .5}], sky: [.012, .014, .018], horizon: [.030, .033, .040], bench: [.018, .019, .022], sun: {dir: [.72, -.95, .95], colour: [1.75, 1.66, 1.52], spread: .055}, back: {deep: [.0035, .0042, .0060], glow: [.020, .024, .032]}},
+  daylight: {label: 'Daylight', boxes: [{c: [-.6, -2.9, 1.7], u: [1.5, 0, 0], v: [0, .35, 1.0], l: [5.2, 6.1, 7.6], edge: .4}, {c: [1.9, -2.3, 1.7], u: [.7, .5, 0], v: [0, .3, 1.0], l: [4.4, 5.2, 6.4], edge: .4}], sky: [.17, .22, .30], horizon: [.30, .33, .36], bench: [.12, .115, .105], sun: {dir: [.75, -1.15, 1.15], colour: [2.55, 2.28, 1.88], spread: .020}, back: {deep: [.045, .056, .074], glow: [.16, .185, .22]}},
+  workshop: {label: 'Workshop', boxes: [tube(-1.9), tube(-1.1), tube(-.3), tube(.5), tube(1.3), tube(2.1), {c: [2.6, 0, .9], u: [0, 2, 0], v: [0, 0, .8], l: [.8, .8, .82], edge: .9}], sky: [.13, .135, .14], horizon: [.17, .175, .18], bench: [.075, .077, .080], sun: {dir: [.12, -.10, 1.4], colour: [.60, .62, .62], spread: .30}, back: {deep: [.018, .020, .022], glow: [.060, .064, .069]}},
+  dark: {label: 'Dark room', boxes: [{c: [-2.1, .8, 1.3], u: [.3, 1.6, 0], v: [.1, 0, .22], l: [.55, .66, .86], edge: .4}, {c: [1.6, -1.8, 2.0], u: [.6, .4, 0], v: [-.2, .4, .4], l: [.34, .36, .42], edge: .5}], sky: [.0035, .0040, .0052], horizon: [.0075, .0085, .0110], bench: [.0040, .0043, .0050], sun: {dir: [.62, -.60, 1.22], colour: [.050, .052, .060], spread: .16}, back: {deep: [.0010, .0012, .0017], glow: [.0060, .0070, .0095]}},
+};
+let lit = LIGHTINGS.studio;
+/** power: brightness of all lamps, turn: degrees around the machine, warmth: -1 cool to 1 warm, hard: 0 soft to 1 sharp shadows. Returns {key} for the store of finished cubes. */
+export function chooseLight(name = 'studio', {power = 1, turn = 0, warmth = 0, hard = .5} = {}) {
+  const base = LIGHTINGS[name] ?? LIGHTINGS.studio; if (base === LIGHTINGS.studio && power === 1 && !turn && !warmth && hard === .5) { lit = base; return lit; }
+  const a = turn * Math.PI / 180, C = Math.cos(a), S = Math.sin(a), spin = v => [v[0] * C - v[1] * S, v[0] * S + v[1] * C, v[2]], tone = [1 + .22 * warmth, 1 + .02 * warmth, 1 - .26 * warmth], dye = (c, k = power) => c.map((v, i) => v * k * tone[i]), room = .35 + .65 * power, size = 2 ** (1 - 2 * hard);
+  lit = {...base, boxes: base.boxes.map(b => ({...b, c: spin(b.c), u: spin(b.u), v: spin(b.v), l: dye(b.l)})), sky: dye(base.sky, room), horizon: dye(base.horizon, room), bench: dye(base.bench, room), sun: {dir: spin(base.sun.dir), colour: dye(base.sun.colour), spread: Math.min(.6, base.sun.spread * size)}, sign: [name, power, turn, warmth].join()}; return lit;
+}
+/** Goes back to a light that was chosen before, without working anything out. */
+chooseLight.use = l => { lit = l ?? LIGHTINGS.studio; };
+/** The light that is chosen now: {sun, back, ...} in directions of the studio (Z up). */
+export const currentLight = () => lit;
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 function radiance(d) {
-  const up = smooth(-.05, .55, d[2]), low = smooth(.02, -.45, d[2]), out = [0, 1, 2].map(k => (HORIZON[k] + (SKY[k] - HORIZON[k]) * up) * (1 - low) + BENCH[k] * low);
-  for (const b of BOXES) {
+  const up = smooth(-.05, .55, d[2]), low = smooth(.02, -.45, d[2]), out = [0, 1, 2].map(k => (lit.horizon[k] + (lit.sky[k] - lit.horizon[k]) * up) * (1 - low) + lit.bench[k] * low);
+  for (const b of lit.boxes) {
     const n = cross(b.u, b.v), t = dot(b.c, n) / dot(d, n); if (!(t > 0)) continue;
     const p = d.map((v, i) => v * t - b.c[i]), x = Math.abs(dot(p, b.u) / dot(b.u, b.u)), y = Math.abs(dot(p, b.v) / dot(b.v, b.v)); if (x > 1 || y > 1) continue;
     const m = (1 - smooth(1 - b.edge, 1, x)) * (1 - smooth(1 - b.edge, 1, y)) * (1 - .28 * (x * x + y * y)); for (let k = 0; k < 3; k++) out[k] += b.l[k] * m;
@@ -68,10 +92,10 @@ function harmonics() {
 }
 /**
  * The studio as a cube map, sharper for polished and softer for rough surfaces. The light is a formula, so nothing is downloaded. It is worked
- * out here and not on the graphics chip: that needs no extra shader, takes under 0.1 s once, and survives a restart of the chip.
+ * out here and not on the graphics chip: that needs no extra shader, takes 0.1 to 0.2 s once, and survives a restart of the chip.
  */
 function studioCube(size, effort) {
-  const B = BOXES.map(b => { const n = cross(b.u, b.v), uu = dot(b.u, b.u), vv = dot(b.v, b.v); return [...n, dot(b.c, n), b.u[0] / uu, b.u[1] / uu, b.u[2] / uu, dot(b.c, b.u) / uu, b.v[0] / vv, b.v[1] / vv, b.v[2] / vv, dot(b.c, b.v) / vv, 1 - b.edge, 1 / b.edge, ...b.l]; });
+  const {sky: SKY, horizon: HORIZON, bench: BENCH} = lit, B = lit.boxes.map(b => { const n = cross(b.u, b.v), uu = dot(b.u, b.u), vv = dot(b.v, b.v); return [...n, dot(b.c, n), b.u[0] / uu, b.u[1] / uu, b.u[2] / uu, dot(b.c, b.u) / uu, b.v[0] / vv, b.v[1] / vv, b.v[2] / vv, dot(b.c, b.v) / vv, 1 - b.edge, 1 / b.edge, ...b.l]; });
   const flat = new Float64Array(B.flat()), W = B[0].length, NB = B.length; let r = 0, g = 0, b = 0;
   const light = (x, y, z, k) => {                            // radiance() without a single object
     let up = (z + .05) / .6; up = up < 0 ? 0 : up > 1 ? 1 : up; up = up * up * (3 - 2 * up); let low = (z - .02) / -.47; low = low < 0 ? 0 : low > 1 ? 1 : low; low = low * low * (3 - 2 * low); const keep = 1 - low;
@@ -83,9 +107,9 @@ function studioCube(size, effort) {
     }
     r += R * k; g += G * k; b += L * k;
   };
-  const half = T.DataUtils.toHalfFloat, out = [];           // small levels are cheap: they get more samples
+  const half = T.DataUtils.toHalfFloat, out = [];           // small levels are cheap: they get more samples. With too few the lamps leave streaks on satin surfaces such as the bench
   for (let m = 0, n = size; n >= 1; m++, n >>= 1) {
-    const rough = Math.min(1, m / LODS), a = rough ** 4, N = m ? Math.round([0, 16, 30, 48, 80, 120, 140, 140, 140, 140][m] * effort) : 0, S = [];
+    const rough = Math.min(1, m / LODS), a = rough ** 4, N = m ? Math.round([0, 16, 128, 128, 140, 140, 140, 140, 140, 140][m] * effort) : 0, S = [];
     for (let i = 0, w = 0; i < N; i++) { const u = (i + .5) / N, c2 = (1 - u) / (1 + (a - 1) * u), c = Math.sqrt(c2), s = Math.sqrt(1 - c2), ph = i * 2.399963, lz = 2 * c2 - 1; if (lz > 0) { S.push([2 * c * s * Math.cos(ph), 2 * c * s * Math.sin(ph), lz]); } }
     const sum = S.reduce((v, q) => v + q[2], 0), T3 = new Float64Array(S.flat()), faces = [];
     for (let f = 0; f < 6; f++) {
@@ -107,11 +131,18 @@ function studioCube(size, effort) {
 }
 /** effort: more samples for the soft reflections. Returns {texture, dispose}. */
 export function createStudioLight(renderer, {size = 128, effort = 1} = {}) {
-  const key = 'KinoCamStudio' + size + 'x' + effort; let store = window; try { if (window.top.location.origin === location.origin) store = window.top; } catch {}      // the light heads run in a frame of the page: one result for both
+  const key = 'KinoCamStudio' + size + 'x' + effort + (lit.sign ?? (lit === LIGHTINGS.studio ? '' : lit.label)); let store = window; try { if (window.top.location.origin === location.origin) store = window.top; } catch {}      // the light heads run in a frame of the page: one result for both
+  if (lit !== LIGHTINGS.studio) for (const k of Object.keys(store)) if (/^KinoCamStudio.*,/.test(k) && k !== key) delete store[k];      // of the many a slider passes only the last is kept
   const levels = store[key] ??= studioCube(size, effort), sheet = f => new T.DataTexture(f.data, f.width, f.height, T.RGBAFormat, T.HalfFloatType);
   const texture = new T.CubeTexture(levels[0].map(sheet)); Object.assign(texture, {format: T.RGBAFormat, type: T.HalfFloatType, colorSpace: T.NoColorSpace, minFilter: T.LinearMipmapLinearFilter, magFilter: T.LinearFilter, generateMipmaps: false, flipY: false, mipmaps: levels.slice(1).map(m => ({image: m.map(f => ({image: f}))}))}); texture.needsUpdate = true;
   U.uEnv.value = texture; U.uSH.value = harmonics();
   return {texture, dispose: () => texture.dispose()};
+}
+
+/** The lamps of the studio as they stand in the room, in units of the scene, for the ray tracer. */
+export function studioLamps() {
+  const turn = new T.Matrix4().setFromMatrix3(U.uFrame.value).transpose(), m = 1000 / U.uMm.value, middle = new T.Vector3(U.uRoom.value.x, U.uRoom.value.y, U.uRoom.value.z), g = U.uEnvGain.value, way = (a, k = m) => V3(...a).multiplyScalar(k).applyMatrix4(turn), light = a => a.map(v => v * g);
+  return {sky: light(lit.sky), horizon: light(lit.horizon), bench: light(lit.bench), sunSpread: lit.sun.spread, boxes: lit.boxes.map(b => ({at: way(b.c).add(middle), u: way(b.u), v: way(b.v), edge: b.edge, colour: new T.Color(...light(b.l))}))};
 }
 
 /* ------------------------------------------------------------------ surface grain */
@@ -136,7 +167,7 @@ export const morphGLSL = /* glsl */`
  * What High Rendering (high.js) adds to the shaders. It is empty until somebody asks for it, so the standard picture does not even carry the
  * text. on: programs that are built from now on get the additions. key: a new one for every set of additions.
  */
-export const extra = {on: false, key: '', pars: '', env: '', light: '', glass: '', out: '', bench: '', flour: '', grain: '', over: ''};
+export const extra = {on: false, key: '', pars: '', env: '', light: '', glass: '', out: '', bench: '', flour: '', grain: '', table: '', over: ''};
 /** Puts the additions into a shader at its marks. */
 export const withExtra = text => extra.on ? '#define HIGH\n' + text.replace(/\/\*HIGH_([A-Z]+)\*\//g, (_, k) => extra[k.toLowerCase()] ?? '') : text;
 /** The same for a shader of its own: heat, light map, rays. */
@@ -236,7 +267,7 @@ const FRAGMENT = /* glsl */`
   uniform sampler2D uGrain, uAo; uniform vec4 uAoInfo, uFinish; uniform vec3 uCap, uCaps[24]; uniform float uCoat, uPart;
   /*HIGH_PARS*/
   #ifdef WIPE
-    uniform vec4 uWipe; uniform vec3 uWipeTint;
+    uniform vec4 uWipe; uniform vec3 uWipeTint, uWipeWay;
   #endif
   varying vec3 vWorld, vNor, vObj, vObjN; varying vec4 vFx, vMr;
   float ggx(float nh, float a) { float d = nh * nh * (a - 1.) + 1.; return a / (d * d); }
@@ -251,12 +282,12 @@ const FRAGMENT = /* glsl */`
       cap = !gl_FrontFacing;
     #endif
     #ifdef WIPE
-      if (vWorld.z > uWipe.x) discard;
+      if (dot(vWorld, uWipeWay) > uWipe.x) discard;
     #endif
     #include <map_fragment>
     float metal = metalness, rough = roughness, glow = 0.; vec4 fin = uFinish;
     #ifdef USE_COLOR
-      if (vMr.w < .5) { diffuseColor.rgb = vColor.rgb * vColor.rgb; metal = vMr.x; rough = vMr.y; glow = vMr.z; int k = int(vFx.z * 255. + .5); fin = k == 1 ? vec4(.55, 0., .13, 0.) : k == 2 ? vec4(.12, .55, .055, 0.) : k == 3 ? vec4(.35, .24, .075, 0.) : vec4(0.); }
+      if (vMr.w < .5) { diffuseColor.rgb = vColor.rgb * vColor.rgb; metal = vMr.x; rough = vMr.y; glow = vMr.z; int k = int(vFx.z * 255. + .5); fin = k == 1 ? vec4(.55, 0., .13, 1.) : k == 2 ? vec4(.12, .55, .055, 2.) : k == 3 ? vec4(.35, .24, .075, 3.) : k == 4 ? vec4(.5, 0., .08, 4.) : vec4(0.); }
       else diffuseColor.rgb *= vColor.rgb;
     #endif
     #ifdef FLAT_SHADED
@@ -283,6 +314,14 @@ const FRAGMENT = /* glsl */`
       }
     #endif
     vec3 V = normalize(toEye);
+    float hill = 1.;
+    #ifdef HIGH                                              // surfaces of studio/textures.js, in true size on the part
+      if (fin.w > .5 && uTexOn > .5) {
+        int slot = fin.w > 3.5 ? 2 : fin.w > 1.5 && fin.w < 2.5 ? 1 : 0; vec4 X = uTex[slot]; vec3 o = abs(vObjN), m = vObj * (uMm * X.x), tx, ty; vec2 uv; if (o.z >= o.x && o.z >= o.y) { uv = m.xy; tx = modelMatrix[0].xyz; ty = modelMatrix[1].xyz; } else if (o.x > o.y) { uv = m.zy; tx = modelMatrix[2].xyz; ty = modelMatrix[1].xyz; } else { uv = m.xz; tx = modelMatrix[0].xyz; ty = modelMatrix[2].xyz; }
+        vec4 a = texture(uTexA, vec3(uv, float(slot))), b = texture(uTexB, vec3(uv, float(slot))); vec2 g = (a.xy * 2. - 1.) * X.y * uRelief;
+        N = normalize(N + normalize(tx) * g.x + normalize(ty) * g.y); rough = clamp((rough + X.z) * (1. + (a.z - .5) * 1.5), .035, 1.); metal = clamp(metal + X.w, 0., 1.); diffuseColor.rgb = min(diffuseColor.rgb * uTint[slot] * b.rgb * 2., vec3(.95)); hill = 1. + (a.w - .5) * .7; fin = vec4(0.);
+      }
+    #endif
     if (fin.x + fin.y > 0.) {                                // finish of the metal, measured in mm on the part
       vec3 o = abs(vObjN), m = vObj * (uMm * fin.z); vec2 uv = o.z > o.x && o.z > o.y ? m.xy : o.x > o.y ? m.zy : m.xz;
       vec4 g = texture2D(uGrain, uv) - .5, l = texture2D(uGrain, uv * .083 + .31) - .5;
@@ -292,7 +331,7 @@ const FRAGMENT = /* glsl */`
       diffuseColor.rgb *= 1. + .20 * fin.y * g.z + .07 * l.w * min(1., fin.x + fin.y);
     }
     float nv = clamp(dot(N, V), .02, 1.); vec3 base = diffuseColor.rgb, f0 = mix(vec3(.04), base, metal), matt = base * (1. - metal);
-    float ao = 1. - hidden; ao = mix(ao, texture2D(uAo, gl_FragCoord.xy * uAoInfo.xy).r, cap ? 0. : uAoInfo.z);
+    float ao = (1. - hidden) * min(hill, 1.); ao = mix(ao, texture2D(uAo, gl_FragCoord.xy * uAoInfo.xy).r, cap ? 0. : uAoInfo.z);
     vec3 aoTint = max(vec3(ao), ((ao * (2.0404 * base - .3324) + (-4.7951 * base + .6417)) * ao + (2.7552 * base + .6903)) * ao);   // light bounces out of bright corners
     vec3 R = reflect(-V, N); R = mix(R, N, rough * rough * .6);
     float aoMirror = clamp(pow(nv + ao, exp2(-16. * rough - 1.)) - 1. + ao, 0., 1.);
@@ -314,7 +353,7 @@ const FRAGMENT = /* glsl */`
       light += texture2D(emissiveMap, vEmissiveMapUv).rgb * emissive;
     #endif
     #ifdef WIPE
-      light += uWipeTint * uWipe.y * (1. - smoothstep(0., uWipe.z, uWipe.x - vWorld.z));
+      light += uWipeTint * uWipe.y * (1. - smoothstep(0., uWipe.z, uWipe.x - dot(vWorld, uWipeWay)));
     #endif
     #ifdef OPAQUE
       diffuseColor.a = 1.;
@@ -368,21 +407,21 @@ export const TONE = /* glsl */`vec3 CustomToneMapping( vec3 color ) {
 /**
  * Finish of a material. grain: blasted or anodised (0 to 1), brushed: turned or drawn metal, size: grain per mm, coat: varnish,
  * cap: colour of a cut through the part, part: number of the part (direction and spacing of the hatching). glass: thickness in mm, radius if it
- * is a round rod, colour depth; for High Rendering.
+ * is a round rod, colour depth; for High Rendering. kind: 4 for the belt; the others follow from grain and brushed.
  */
-export function finish(material, {grain = 0, brushed = 0, size = .13, coat = 0, cap = null, part = 0, glass = null} = {}) {
+export function finish(material, {grain = 0, brushed = 0, size = .13, coat = 0, cap = null, part = 0, glass = null, kind = 0} = {}) {
   const l = material.userData.look ??= {};
   if (glass) l.uGlass = {value: new T.Vector4(...glass, 0)};
-  l.uFinish = {value: new T.Vector4(grain, brushed, size, 0)}; l.uCoat = {value: coat}; l.uPart = {value: part}; if (cap !== null) l.uCap = {value: new T.Color(cap)};
+  l.uFinish = {value: new T.Vector4(grain, brushed, size, kind || (brushed > .4 ? 2 : brushed > .1 ? 3 : grain > .1 ? 1 : 0))}; l.uCoat = {value: coat}; l.uPart = {value: part}; if (cap !== null) l.uCap = {value: new T.Color(cap)};
   return material;
 }
 
 /* ------------------------------------------------------------------ key light */
-/** Depth of everything that throws a shadow, seen from the key light. */
-export function shadeMaterial() {
+/** Depth of everything that throws a shadow, seen from the key light. deep: also written as a number that can be read. */
+export function shadeMaterial(deep = false) {
   return new T.ShaderMaterial({
-    ...cutSettings(), side: T.DoubleSide, colorWrite: false, clipping: true, toneMapped: false, polygonOffset: true, polygonOffsetFactor: 1.6, polygonOffsetUnits: 3, uniforms: {uMorph: U.uMorph, uMm: U.uMm, uTop: {value: 1e3}},
-    vertexShader: `#include <common>\n#include <morphtarget_pars_vertex>\n#include <clipping_planes_pars_vertex>\n${cutVertexPars}\n${morphGLSL}\nuniform float uMm; varying float vHigh;
+    ...cutSettings(), side: T.DoubleSide, colorWrite: deep, clipping: true, toneMapped: false, polygonOffset: true, polygonOffsetFactor: 1.6, polygonOffsetUnits: 3, uniforms: {uMorph: U.uMorph, uMm: U.uMm, uTop: {value: 1e3}, uWipeWay: U.uWipeWay},
+    vertexShader: `#include <common>\n#include <morphtarget_pars_vertex>\n#include <clipping_planes_pars_vertex>\n${cutVertexPars}\n${morphGLSL}\nuniform float uMm; uniform vec3 uWipeWay; varying float vHigh;
       void main() {
         #include <beginnormal_vertex>
         #include <begin_vertex>
@@ -392,17 +431,17 @@ export function shadeMaterial() {
         #ifdef USE_INSTANCING
           transformed = (instanceMatrix * vec4(transformed, 1.)).xyz;
         #endif
-        vec4 world = modelMatrix * vec4(transformed, 1.); vHigh = world.z;
+        vec4 world = modelMatrix * vec4(transformed, 1.); vHigh = dot(world.xyz, uWipeWay);
         vec4 mvPosition = viewMatrix * world; gl_Position = projectionMatrix * mvPosition;
         #include <clipping_planes_vertex>
         ${cutVertex}
       }`,
-    fragmentShader: 'uniform float uTop; varying float vHigh;\n#include <clipping_planes_pars_fragment>\nvoid main() {\n#ifndef HARD_CUT\n#include <clipping_planes_fragment>\n#endif\nif (vHigh > uTop) discard; gl_FragColor = vec4(1.); }',
+    fragmentShader: 'uniform float uTop; varying float vHigh;\n#include <clipping_planes_pars_fragment>\nvoid main() {\n#ifndef HARD_CUT\n#include <clipping_planes_fragment>\n#endif\nif (vHigh > uTop) discard; gl_FragColor = vec4(gl_FragCoord.z); }',
   });
 }
-/** Map of the distances from a light that shines in one direction. size in pixels. */
-export function createShade(size) {
-  const target = new T.WebGLRenderTarget(size, size, {format: T.RedFormat, minFilter: T.NearestFilter, magFilter: T.NearestFilter, generateMipmaps: false});
+/** Map of the distances from a light that shines in one direction. size in pixels. deep: with the distances as numbers in target.texture (1 where nothing is). */
+export function createShade(size, deep = false) {
+  const target = new T.WebGLRenderTarget(size, size, {format: T.RedFormat, type: deep ? T.HalfFloatType : T.UnsignedByteType, minFilter: T.NearestFilter, magFilter: T.NearestFilter, generateMipmaps: false});
   const depth = target.depthTexture = new T.DepthTexture(size, size, T.UnsignedShortType); depth.compareFunction = T.LessEqualCompare; depth.minFilter = depth.magFilter = T.LinearFilter;
   const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), matrix = new T.Matrix4(), half = new T.Matrix4().set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1);
   return {
