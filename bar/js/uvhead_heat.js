@@ -6,16 +6,19 @@
  * safe case, only as good as the data sheet of the tube with poor contacts.
  * Head without fan (assets/uvhead-box): the hood gives the heat to rising air (temperature difference to the power 1.25) and as radiation.
  * Water-cooled head (assets/uvhead-water): the water follows the small cooling unit, everything above it the flow. Both simulated or pessimistic.
+ * NIR station (d.led 'nir'): the same metal with the heat of the 980 nm LEDs. No filter takes up light, so the lens is as warm as its rails.
  */
 import {turbo} from './colormaps.js';
 import {HEAD_ASSETS} from './uvhead_optics.js';
+import {LEDS, ledAt, headLed} from './leds.js';
+export {ledAt};
 
-const at = (file, kind) => new URL('../assets/' + HEAD_ASSETS[kind] + '/' + file + '?v=sim1', import.meta.url).href;
+const at = (file, kind) => new URL('../assets/' + HEAD_ASSETS[kind] + '/' + file + '?v=box1', import.meta.url).href;
 export const HEAD_T_END = 7200;                         // the big heatsinks need more than an hour
 /** Length of the warm-up curve in s: the small tubes with fans and the water are warm after about 20 minutes. */
 export const headEnd = kind => kind === 'rodfan' || kind === 'rodwater' ? 3600 : HEAD_T_END;
 export const R_JS = 3.9, R_JS_WORST = 5.7, R_BOARD = 1.7;      // K/W: LED typical / worst, board layer under one LED
-export const PAD_DROP = .4, LOST = .576;                       // K over the graphite pad at the reference heat; share of the UV that stays in the head
+export const PAD_DROP = .4, LOST = .576, LOST_NIR = .433;      // K over the graphite pad at the reference heat; share of the UV and of the NIR light that stays in the head
 export const WATER = 66.2;                              // W/K that one l/min of coolant carries
 
 const store = new Map();
@@ -28,9 +31,6 @@ export function unpackHeat(meta, buffer) {
   if (buffer.byteLength !== nb + ng) throw Error('Heat data incomplete');
   return {...meta, bodyData: new Uint8Array(buffer, 0, nb), glassData: new Uint8Array(buffer, nb, ng)};
 }
-
-/** LED at current a (A) with the chip at Tj (°C). Nichia NVSU233B U365, fitted to its data sheet: 3.85 V and 1.45 W at 1 A, 25 °C. */
-export const ledAt = (a, Tj) => ({pEl: a * (3.85 + .33 * (a - 1)), pOpt: 1.45 * a * Math.max(.2, 1 - .00282 * (Tj - 25))});
 
 /** Still air at one heatsink, SK 47 200 x 40 mm with upright fins of length H (m), at a mean rise dT. W/m2K between the fins and at their tips, W per m2 of radiation. */
 export function finFilm(dT, room, H = .15) {
@@ -75,23 +75,25 @@ function cooler(D, d) {
 /** Steady state and warm-up of one bar. d: {nLed, current, ambient}, with fans also {airQ, safe}, without fan {safe}, with water {flow, nirOn, safe}. */
 export function headHeat(D, d) {
   const a = d.current, n = d.nLed, room = d.ambient, ref = D.heat, K = cooler(D, d), tEnd = D.fan || D.water ? 3600 : HEAD_T_END;
+  // nothing is known yet about the spread of the NIR LEDs: the hottest one counts like the others
+  const nir = d.led === 'nir', stays = nir ? LOST_NIR : LOST, Rjs = nir ? LEDS.nir.rthJs : R_JS, Rworst = nir ? LEDS.nir.rthJs : R_JS_WORST;
   let chip = room + 50, e, led, lost, P, S, f;
   for (let i = 0; i < 12; i++) {
-    e = ledAt(a, chip); led = n * (e.pEl - e.pOpt); lost = n * e.pOpt * LOST; P = led + lost; S = K.rise(P); f = P / (ref.led + ref.lost);
-    chip = room + S + K.board * f + PAD_DROP * led / ref.led + (led / n) * (R_JS + R_BOARD);
+    e = headLed(d.led, a, chip); led = n * (e.pEl - e.pOpt); lost = n * e.pOpt * stays; P = led + lost; S = K.rise(P); f = P / (ref.led + ref.lost);
+    chip = room + S + K.board * f + PAD_DROP * led / ref.led + (led / n) * (Rjs + R_BOARD);
   }
   const g = lost / ref.lost, q = led / n, seat = room + S + K.board * f, board = seat + PAD_DROP * led / ref.led, leg = room + S + K.leg * f;
-  const st = {room, a, n, S, f, g, q, led, lost, P, seat, board, leg, fins: room + S, chip, worst: board + q * (R_JS_WORST + R_BOARD), carrier: room + S + K.carrier * f, K, kc: K.carrier / D.carrier, airOut: D.fan ? room + K.air * P : null, probe: K.probe === undefined ? null : room + S + K.probe * f, waterOut: D.water ? room + S + K.warms * P : null, flow: K.flow ?? null,
-    rails: leg + D.rails * g, rod: leg + D.rod * g, filter: leg + D.filter * g, filterEdge: leg + D.filterEdge * g, lens: leg + D.lens * g, pEl: n * e.pEl, pOpt: n * e.pOpt};
+  const st = {room, a, n, S, f, g, q, led, lost, P, seat, board, leg, fins: room + S, chip, worst: board + q * (Rworst + R_BOARD), carrier: room + S + K.carrier * f, K, kc: K.carrier / D.carrier, airOut: D.fan ? room + K.air * P : null, probe: K.probe === undefined ? null : room + S + K.probe * f, waterOut: D.water ? room + S + K.warms * P : null, flow: K.flow ?? null,
+    rails: leg + D.rails * g, rod: leg + D.rod * g, filter: nir ? null : leg + D.filter * g, filterEdge: nir ? null : leg + D.filterEdge * g, lens: leg + (nir ? D.rails : D.lens) * g, pEl: n * e.pEl, pOpt: n * e.pOpt};
   // ---- warm-up: heatsink, carrier, board, rails, rod, filter, lens
-  const J = D.J, Pf = ref.filter * g, Pl = .45 * Pf, Tc = st.carrier - room;
-  const G = {cs: P / Math.max(Tc - S, .01), bc: led / Math.max(board - room - Tc, .01), rc: lost / Math.max(st.rails - room - Tc, .01), fr: Pf / Math.max(st.filter - st.rails, .01), lr: Pl / Math.max(st.lens - st.rails, .01), or: J.rod / 160};
+  const J = D.J, Pf = nir ? 0 : ref.filter * g, Pl = .45 * Pf, Tc = st.carrier - room;
+  const G = {cs: P / Math.max(Tc - S, .01), bc: led / Math.max(board - room - Tc, .01), rc: lost / Math.max(st.rails - room - Tc, .01), fr: nir ? 0 : Pf / Math.max(st.filter - st.rails, .01), lr: nir ? .45 * ref.filter / (D.lens - D.rails) : Pl / Math.max(st.lens - st.rails, .01), or: J.rod / 160};
   const T = {s: 0, c: 0, b: 0, r: 0, o: 0, f: 0, l: 0}, hist = [], dt = .25, Q = Float64Array.from({length: 151}, (_, i) => K.give(i));
   const lose = x => { const i = Math.min(149, Math.max(0, x | 0)); return Q[i] + (x - i) * (Q[i + 1] - Q[i]); };
   let next = 0;
   for (let k = 0, t = 0; t <= tEnd + .01; k++, t = k * dt) {
     if (t >= next - 1e-6) {
-      hist.push({t, S: T.s, c: T.c, b: T.b, r: T.r, o: T.o, f: T.f, l: T.l, tj: room + T.b + (t > .5 ? q * (R_JS + R_BOARD) : t > 0 ? q * R_JS : 0)});
+      hist.push({t, S: T.s, c: T.c, b: T.b, r: T.r, o: T.o, f: T.f, l: T.l, tj: room + T.b + (t > .5 ? q * (Rjs + R_BOARD) : t > 0 ? q * Rjs : 0)});
       next += t < 60 ? 2 : t < 900 ? 15 : 60;
     }
     const qc = G.cs * (T.c - T.s), qb = G.bc * (T.b - T.c), qr = G.rc * (T.r - T.c), qf = G.fr * (T.f - T.r), ql = G.lr * (T.l - T.r);
@@ -100,13 +102,14 @@ export function headHeat(D, d) {
   }
   const end = hist.at(-1), share = (x, y) => y > .01 ? Math.min(1, Math.max(0, x / y)) : 1;
   // the factors that turn the steady fields into the fields at a time t (Infinity = steady)
+  const pale = nir ? D.rails / D.lens : 1;                     // the field of the lens was solved with a filter lying on it
   function at(t) {
-    if (!(t < Infinity)) return {t: Infinity, S, body: 1, rails: 1, rod: 1, filter: 1, lens: 1, chip, board, fins: st.fins, carrier: st.carrier, filterMax: st.filter, lensMax: st.lens, worst: st.worst};
+    if (!(t < Infinity)) return {t: Infinity, S, body: 1, rails: 1, rod: 1, filter: 1, lens: pale, chip, board, fins: st.fins, carrier: st.carrier, filterMax: st.filter, lensMax: st.lens, worst: st.worst};
     let i = 0; while (i + 1 < hist.length && hist[i + 1].t <= t) i++;
     const p = hist[i], w = hist[Math.min(i + 1, hist.length - 1)], x = w.t > p.t ? (t - p.t) / (w.t - p.t) : 0, h = {}; for (const key in p) h[key] = p[key] + x * (w[key] - p[key]);
     const body = share(h.c - h.S, st.carrier - room - S), legNow = room + h.S + K.leg * f * body, k = (v, full) => share(room + v - legNow, full);
-    const rails = k(h.r, st.rails - leg), filter = k(h.f, st.filter - leg), lens = k(h.l, st.lens - leg);
-    return {t, S: h.S, body, rails, rod: k(h.o, st.rod - leg), filter, lens, chip: h.tj, board: room + h.b, fins: room + h.S, carrier: room + h.c, filterMax: legNow + D.filter * g * filter, lensMax: legNow + D.lens * g * lens, worst: h.tj + (st.worst - chip) * (t > .5 ? 1 : 0)};
+    const rails = k(h.r, st.rails - leg), filter = nir ? 1 : k(h.f, st.filter - leg), lens = k(h.l, st.lens - leg);
+    return {t, S: h.S, body, rails, rod: k(h.o, st.rod - leg), filter, lens: lens * pale, chip: h.tj, board: room + h.b, fins: room + h.S, carrier: room + h.c, filterMax: nir ? null : legNow + D.filter * g * filter, lensMax: legNow + D.lens * g * lens * pale, worst: h.tj + (st.worst - chip) * (t > .5 ? 1 : 0)};
   }
   const target = room + .95 * (chip - room), t95 = hist.find(h => h.tj >= target)?.t ?? null;
   const snaps = hist.map(h => { const s = at(h.t); return {t: h.t, hist: {t: h.t, tj: s.chip, filterMax: s.filterMax, boardMax: s.board, heatsinkMean: s.fins, pOpt: e.pOpt}}; });
@@ -213,7 +216,7 @@ export function sectionAcross(ctx, H, s, lo, hi, {bars = [1, -1], x = 3.16, res 
       add(uw(arc(m * g.cord[0], g.cord[1], g.cord[2] / 2, 0, 2 * Math.PI, 20)), inBar(T.rail), .3);
     }
     add(uw(arc(0, g.rodW, g.rodD / 2, 0, 2 * Math.PI, 56)), inBar(T.rod), .4);
-    const f = g.filtWidth / 2; add(uw([[-f, g.filtW0], [f, g.filtW0], [f, g.filtW0 + g.filtT], [-f, g.filtW0 + g.filtT]]), inBar(T.filter), .25);
+    const f = g.filtWidth / 2; if (H.steady.filter !== null) add(uw([[-f, g.filtW0], [f, g.filtW0], [f, g.filtW0 + g.filtT], [-f, g.filtW0 + g.filtT]]), inBar(T.filter), .25);
     add(uw(lensOutline(g)), inBar(T.lens), .3);
     }
     // housing: no heat calculated, only its outline
@@ -258,7 +261,7 @@ export function sectionAlong(ctx, H, s, lo, hi, {top = 112, line = .18, res = .5
   const pitch = 50.5 / H.steady.n;
   for (let i = 0; i < H.steady.n; i++) { const c = (i - (H.steady.n - 1) / 2) * pitch; add(c - 1.75, c + 1.75, -.68, .55, () => T.chip, 1); }
   add(-25, 25, 1.15, 11.15, (X, Y) => T.rod(0, W(Y), X), .5);
-  add(-25, 25, g.filtW0, g.filtW0 + g.filtT, (X, Y) => T.filter(0, W(Y), X), .5);
+  if (H.steady.filter !== null) add(-25, 25, g.filtW0, g.filtW0 + g.filtT, (X, Y) => T.filter(0, W(Y), X), .5);
   add(-25, 25, g.lensW0, g.lensW0 + g.lensCT, (X, Y) => T.lens(0, W(Y), X), .5);
   return best;
 }

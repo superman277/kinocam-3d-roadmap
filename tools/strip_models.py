@@ -1,6 +1,6 @@
 """Takes the shapes out of the model files that the app never shows, so that the page loads faster.
 
-The nodes stay, with their names and places: the app hangs the real light heads, drivers and flour on them. Run it again after a new
+The nodes stay, with their names and places: the app hangs the real light heads and the flour on them. Run it again after a new
 export of the machine:
 
     py tools/strip_models.py assets/models assets/models_hd
@@ -11,7 +11,6 @@ import json, os, re, struct, sys
 NEVER_SHOWN = {
     "gantry.glb": r"^(LED_Heatsink|LED_Housing|LED_Optics)_(UV|NIR)",      # the old 12-LED bars: replaced by the real heads
     "conveyor.glb": r"^Flour_Bed",                                          # the flour is drawn by the app, moving
-    "t_lights.glb": r"^TLight_2(_Aux)?$",                                   # the NIR head has its own driver
 }
 
 

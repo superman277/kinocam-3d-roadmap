@@ -1,14 +1,14 @@
 import * as T from 'three';
 import {createDimsController} from '../../js/dims.js';
-import {OPTICS,lensLayout,toWorld,isHead,isFan,isBox,isWater,headOf} from './lens_config.js';
+import {OPTICS,opticAt,lensLayout,toWorld,isHead,isFan,isBox,isWater,headOf} from './lens_config.js';
 
-/** Dimensions of the new UV head. Bar on the near side (+z of the view). */
+/** Dimensions of a line head. Bar on the near side (+z of the view). */
 function headGroups(d,tab){
-  const HEAD=headOf(d),fan=isFan(d),slim=d.optic!=='rodlens',f=d.hFlour,p=(x,u,w)=>{const [y,z]=toWorld(d,u,w);return [x,z,y]},along=[1,0,0],up=[0,1,0],across=[0,0,1];
+  const HEAD=headOf(d),nir=d.led==='nir',fan=isFan(d),slim=d.optic!=='rodlens',f=d.hFlour,p=(x,u,w)=>{const [y,z]=toWorld(d,u,w);return [x,z,y]},along=[1,0,0],up=[0,1,0],across=[0,0,1];
   const m=(name,tag,a,b,dir,off=5)=>({name,tag,a,b,dir,off,value:Math.hypot(...a.map((v,i)=>v-b[i]))}),only=(name,value,unit)=>({name,value,unit,noDraw:true});
   const led=p(0,0,0),[offset,z]=toWorld(d,0,0),L=HEAD.lens,F=HEAD.filter,R=HEAD.rod,end=L.w0+L.ct;
   const list=[
-    {id:'led',name:'Rows & aim ('+(slim?OPTICS[d.optic].short:'new UV head')+')',view:[1,.11,.08],color:'#7dd3fc',dims:[
+    {id:'led',name:'Rows & aim ('+opticAt(d.optic,d.led).short+')',view:[1,.11,.08],color:'#7dd3fc',dims:[
       m('LED height above flour','Height',led,[0,f,offset],across,30),
       m('Row offset from the line','Offset',led,[0,z,0],up,8),
       m('LED to line centre','Aim',[0,z,-offset],[0,f,0],across,-10),
@@ -17,9 +17,9 @@ function headGroups(d,tab){
       m('Scan length','Line',[-25,f,0],[25,f,0],across,8),
       m('Scan width','Width',[25,f,-2],[25,f,2],along)
     ]},
-    {id:'optics',name:'Rod, filter, lens',color:'#c6a9ff',view:[1,.1,.2],dims:[
+    {id:'optics',name:nir?'Rod and lens':'Rod, filter, lens',color:'#c6a9ff',view:[1,.1,.2],dims:[
       m('Rod diameter','Rod Ø',p(25,-R.R,R.wc),p(25,R.R,R.wc),along,4),only('Rod length',R.len),
-      m('Filter width','Filter',p(25,-F.width/2,F.w0),p(25,F.width/2,F.w0),along,9),only('Filter length',F.len),only('Filter thickness',F.t),
+      ...(nir?[]:[m('Filter width','Filter',p(25,-F.width/2,F.w0),p(25,F.width/2,F.w0),along,9),only('Filter length',F.len),only('Filter thickness',F.t)]),
       m('Lens width','Lens',p(25,-L.width/2,L.w0),p(25,L.width/2,L.w0),along,14),only('Lens thickness, middle',L.ct),only('Lens length (two pieces)',50),
       m('Lens to line centre','To line',p(12,0,end),[12,f,0],along,0)
     ]},

@@ -2,28 +2,30 @@
  * Data for the machine report and the dimension export: the two light heads as they are mounted now, with their calculated light
  * and heat, and the sizes measured on the 3D models. Nothing has been measured on a real part yet.
  */
-import {UV_DESIGN, NIR_DESIGN, CHANNEL_W, OPTICS, isHead, ledPoint, stringPower} from '../bar/js/lens_config.js';
+import {START, CHANNEL_W, OPTICS, isHead, ledPoint, stringPower} from '../bar/js/lens_config.js';
 import {preset, presetTj} from '../bar/js/presets.js';
 import {loadHeat, headHeat} from '../bar/js/uvhead_heat.js';
 
 const LINE_CM2 = 5 * .4;                                     // the 50 x 4 mm line
-const DRAWER_MM = 130;                                      // of the new UV heads, from their CAD
+const DRAWER_MM = 130;                                      // of the line heads, from their CAD
 const HEAD_NOTE = {rodlens: '4.25 kg. The two heatsinks are its long walls.', rodfan: '1.7 kg. Air goes in at +X and out at -X, beside the belt: leave about 100 mm free in front of the grilles.',
   rodbox: '1.4 kg. The housing is the cooler and gets 50 to 65 °C hot: leave 50 mm free on both sides and never cover it.', rodwater: '1.0 kg. Two water tubes of 8 mm leave at the rear and run to a small cooling unit outside the enclosure.'};
-const HEAD_NAME = {rodlens: 'UV line head', rodfan: 'UV line head with fans', rodbox: 'UV line head without fan', rodwater: 'UV line head, water-cooled'};
+const HEAD_NAME = {rodlens: 'UV line head with heatsinks', rodfan: 'UV line head with fans', rodbox: 'UV line head without fan', rodwater: 'UV line head, water-cooled'};
+/** The housing of the UV head at the NIR station. It runs cooler there, and nobody has drawn it as a NIR head yet. */
+const NIR_HEAD = {name: 'NIR line head without fan', note: '1.4 kg. Sizes of the UV version, a NIR version has not been drawn yet. The housing is the cooler: leave 50 mm free on both sides and never cover it.'};
 
 /**
  * Numbers of the head at a station. designs and results: what the Lighting Lab last sent (ui.js). Without them, or when the head was
- * changed since, the stored light of the same standard head is used.
+ * changed since, the stored light of the same head is used.
  */
 export async function headNumbers(led, designs, results) {
-  const d = designs.get(led) || (led === 'nir' ? NIR_DESIGN : UV_DESIGN), told = results.get(led), head = isHead(d);
+  const d = designs.get(led) || START[led], told = results.get(led), head = isHead(d);
   const shown = told && JSON.stringify(told.design) === JSON.stringify(d) ? told : null;
   const stored = shown ? null : await preset({...d}), heat = head ? headHeat(await loadHeat(d.optic), d) : null;
   const Tj = shown?.Tj ?? heat?.tj ?? presetTj(d) ?? 75, lamp = ledPoint(d, Tj), lm = shown || {eta: stored.lm.etaBand, fwhm: stored.lm.fwhm, U: stored.lm.U};
   const light = d.bars * d.nLed * lamp.pOpt, pLine = lm.eta * light, string = head ? stringPower(d) : null;
   return {led, d, head, Tj, light, pLine, E: pLine / LINE_CM2, eta: lm.eta, fwhm: lm.fwhm, U: lm.U, input: d.bars * d.nLed * ledPoint(d, 25).pEl, string, heat: heat?.steady ?? null, t95: heat?.t95 ?? null,
-    name: head ? HEAD_NAME[d.optic] : 'B01 bar, ' + OPTICS[d.optic].short};
+    name: head ? (led === 'nir' ? NIR_HEAD.name : HEAD_NAME[d.optic]) : 'B01 bar, ' + OPTICS[d.optic].short};
 }
 
 /** One table for both heads: [item, UV station, NIR station]. */
@@ -35,7 +37,7 @@ export function headTable(uv, nir) {
     row('Current per LED', h => n(h.d.current, 2, 'A')),
     row('Electrical input, cold', h => n(h.input, 1, 'W')),
     row('Driver', h => h.head ? `2 T-Lights, one per bar, ${h.string.watts.toFixed(1)} of ${CHANNEL_W} W per channel` : '1 driver for both bars'),
-    row('Optic', h => h.head ? 'Ø10 mm quartz rod, ZWB2 filter 2 mm, cylinder lens' : OPTICS[h.d.optic].label.replace('B01 · ', '') + (h.led === 'nir' ? ', no filter' : ', ZWB2 filter 2 mm')),
+    row('Optic', h => h.head ? 'Ø10 mm quartz rod, ' + (h.led === 'nir' ? 'no filter' : 'ZWB2 filter 2 mm') + ', cylinder lens' : OPTICS[h.d.optic].label.replace('B01 · ', '') + (h.led === 'nir' ? ', no filter' : ', ZWB2 filter 2 mm')),
     row('Light leaving the LEDs, warm', h => n(h.light, 1, 'W')),
     row('Light on the 50 × 4 mm line', h => n(h.pLine, 2, 'W')),
     row('Share that reaches the line', h => n(100 * h.eta, 1, '%')),
@@ -68,7 +70,7 @@ export function mountedDimensions(view, m, heads) {
     const b = box[ch] = view.objectBoxMM(view.getLedHardware(ch).bar);
     if (!b) continue;
     rows.push({part: `${ch} head as mounted: ${h.name} (under ${station})`, ...size(b), note: h.head
-      ? `${HEAD_NOTE[h.d.optic]} Plugs and cables leave at the rear (-X), room for them is not included. The glass drawers slide out to +X: leave about ${DRAWER_MM} mm free on that side for service.`
+      ? `${ch === 'NIR' ? NIR_HEAD.note : HEAD_NOTE[h.d.optic]} Plugs and cables leave at the rear (-X), room for them is not included. The glass drawers slide out to +X: leave about ${DRAWER_MM} mm free on that side for service.`
       : `${h.d.bars} × ${h.d.nLed} LEDs with heatsinks and optic. Bracket and cables not included.`});
   }
   if (box.UV && box.NIR) {
@@ -84,7 +86,8 @@ export function mountedDimensions(view, m, heads) {
     }
   }
   rows.push({part: 'Pitch between the two station axes (VIS → NIR)', y: S, exact: true, note: 'Two enclosures side by side along the belt must fit this pitch, or share one enclosure.'});
-  rows.push({part: 'T-Light driver (two for the UV head)', x: t.depth_x_mm, y: t.width_y_mm, z: t.height_mm, exact: true, note: 'Stands outside the enclosure, 5 m cable to the head.'});
+  const two = heads.filter(h => h.head).map(h => h.led === 'nir' ? 'NIR' : 'UV');
+  if (two.length) rows.push({part: `T-Light driver (two for the ${two.join(' head, two for the ')} head)`, x: t.depth_x_mm, y: t.width_y_mm, z: t.height_mm, exact: true, note: 'Stands outside the enclosure, 5 m cable to the head.'});
   if (heads[0].d.optic === 'rodwater') rows.push({part: 'Cooling unit of the water-cooled UV head', x: 385.5, y: 156, z: 64, exact: true, note: 'Stands outside the enclosure in clean, dry air, up to 10 m away. Two tubes of 8 mm to the head. The NIR head can use the same unit.'});
   return rows;
 }

@@ -12,7 +12,7 @@ The same two light bars as the [standard UV head](../uv-head/README.md): 4 to 8 
 
 8 LEDs per bar, 1.1 A per string, 25 °C room, filter 75 %, new filter mats, 16 m³/h of air per bar. Where there are two numbers, the first is simulated, the second assumes that the cooler is only as good as the data sheet of its maker and that the contacts are poor.
 
-| | with fans | standard head |
+| | with fans | with heatsinks |
 |---|---|---|
 | Height | 91 mm | 178 mm |
 | Weight without the bracket | 1.7 kg | 4.25 kg |

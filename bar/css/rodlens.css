@@ -7,6 +7,7 @@
 .rl-status:empty { display: none; }
 .rl-prof { width: 100%; height: 124px; display: block; margin-top: 6px; border: 1px solid var(--border); border-radius: 3px; background: #0c0c0f; }
 .lab-map-window.is-solo:not(.is-resized) .rl-prof { height: 174px; }
+.lab-map-window.is-flat:not(.is-solo):not(.is-resized) .rl-prof { display: none; }      /* fluorescence.js: a low stage has no room for both windows */
 .th-map-window.is-solo:not(.is-resized) .th-chart-wrap { height: 164px; }
 .rl-progress { height: 3px; margin: 4px 0 0; background: var(--border); border-radius: 2px; overflow: hidden; }
 .rl-progress span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
@@ -237,6 +238,7 @@ body.embedded .lab-map-window, body.embedded .th-map-window {max-height:calc(100
 
 /* ------------------------------------------------------------------ new UV head */
 .new-head .not-new,body:not(.new-head) .only-new{display:none!important}
+.nir-station .only-uv,body:not(.nir-station) .only-nir{display:none!important}
 body:not(.still-head) .only-still,body:not(.fan-head) .only-fan,body:not(.box-head) .only-box,body:not(.water-head) .only-water{display:none!important}
 #lab-kpis,#th-kpis,#loss-facts,.lab-map-window{transition:opacity .22s ease}
 .is-updating{opacity:.45}

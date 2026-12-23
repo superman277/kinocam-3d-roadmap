@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {mountedDimensions, headTable} from '../js/machine_report.js';
-import {UV_DESIGN, UV_BOX_DESIGN, UV_WATER_DESIGN, NIR_DESIGN, stringPower} from '../bar/js/lens_config.js';
+import {UV_DESIGN, UV_BOX_DESIGN, NIR_BOX_DESIGN, UV_WATER_DESIGN, NIR_DESIGN, stringPower} from '../bar/js/lens_config.js';
 
 const config = {...JSON.parse(readFileSync('config/dimensions.json', 'utf8')), station_spacing_mm: 160};
 const boxes = {UV: {min: [-100, -77.2, 4], max: [100, 77.2, 182]}, NIR: {min: [-42, 100.5, 11], max: [42, 219.5, 75.6]}};
@@ -28,6 +28,13 @@ for (const [d, word] of [[UV_BOX_DESIGN, 'never cover it'], [UV_WATER_DESIGN, 's
   const list = mountedDimensions(view, {height_mm: 230}, [{...uv, d}, nir]);
   assert.ok(list.find(r => r.part.includes('UV head as mounted')).note.includes(word)); assert.equal(list.filter(r => r.part.startsWith('Cooling unit')).length, d === UV_WATER_DESIGN ? 1 : 0);
 }
+
+// both stations as the viewer starts: the NIR head says that it has no drawings of its own, and no filter
+const nirHead = {...nir, d: NIR_BOX_DESIGN, head: true, name: 'NIR line head without fan', string: stringPower(NIR_BOX_DESIGN), heat: {filter: null, fins: 42}, t95: 4680};
+const both = mountedDimensions(view, {height_mm: 230}, [{...uv, d: UV_BOX_DESIGN}, nirHead]), start = headTable({...uv, d: UV_BOX_DESIGN}, nirHead), of = name => start.find(r => r[0].startsWith(name));
+assert.match(both.find(r => r.part.includes('NIR head as mounted')).note, /has not been drawn yet/); assert.ok(both.some(r => r.part === 'T-Light driver (two for the UV head, two for the NIR head)'));
+assert.match(of('Optic')[1], /ZWB2/); assert.match(of('Optic')[2], /no filter/); assert.match(of('Driver')[2], /one per bar, 4\.7 of 18 W/); assert.equal(of('Hottest point')[2], '–'); assert.equal(of('Cooler')[2], '42 °C');
+assert.ok(rows.some(r => r.part === 'T-Light driver (two for the UV head)'));
 
 const table = headTable(uv, nir), cell = name => table.find(r => r[0].startsWith(name));
 assert.ok(table.every(r => r.length === 3 && r.every(v => typeof v === 'string' && !/NaN|undefined|null/.test(v))));

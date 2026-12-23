@@ -1,4 +1,4 @@
-# New UV head, 365 nm
+# UV head with heatsinks, 365 nm (option)
 
 Two mirror-image light bars around a camera that looks straight down. Each bar has 4 to 8 Nichia NVSU233B LEDs, a quartz rod, a ZWB2 filter 50 × 12 × 2 mm and a cylinder lens. No fan. It goes together by hand with screws.
 

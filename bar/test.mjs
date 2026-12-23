@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import {readFileSync as read} from 'node:fs';
 import {duct} from './js/flow.js';
-import {UV_DESIGN,UV_FAN_DESIGN,UV_BOX_DESIGN,UV_WATER_DESIGN,maxCurrent,B01_DESIGN as UV,NIR_DESIGN as NIR,thermalGeometry,ledPoint,traceConfig,checkClearances,b01Optics,opticsFor,withOptic,isHead,stringPower,toWorld} from './js/lens_config.js';
+import {UV_DESIGN,UV_FAN_DESIGN,UV_BOX_DESIGN,NIR_BOX_DESIGN,UV_WATER_DESIGN,START,LEDS,maxCurrent,B01_DESIGN as UV,NIR_DESIGN as NIR,thermalGeometry,ledPoint,traceConfig,checkClearances,b01Optics,opticsFor,withOptic,isHead,stringPower,toWorld} from './js/lens_config.js';
 import {traceBar,lineMetrics} from './js/optics_core.js';
 import {traceHead,HEAD,HEADS,HEAD_ASSETS,sameLight,filterAlpha} from './js/uvhead_optics.js';
-import {unpackHeat,headHeat,headEnd,finHeat,hoodHeat,HEAD_T_END,headYZ} from './js/uvhead_heat.js';
+import {unpackHeat,headHeat,headEnd,finHeat,hoodHeat,HEAD_T_END,LOST_NIR,headYZ} from './js/uvhead_heat.js';
 const near=(a,b,tol,what)=>assert(Math.abs(a-b)<=tol,`${what}: ${a} instead of ${b}`);
 const closes=t=>Math.abs([...Object.values(t.loss),...Object.values(t.absorbed)].reduce((v,x)=>v+x,t.flour)-1)<1e-8;
 
-// ---- B01 bar: NIR station and comparison
+// ---- both stations start with the head without fan
+assert.deepEqual(Object.entries(START).map(([led,d])=>[led,d.led,d.optic,d.nLed]),[['nichia','nichia','rodbox',8],['nir','nir','rodbox',8]]);
+// ---- B01 bar, for comparison
 for(const d of [UV,NIR]){
  for(let nLed=4;nLed<=8;nLed++)for(const optic of b01Optics){
   const a={...d,nLed,optic};
@@ -100,6 +102,22 @@ const lit=(D,d,B=1.5)=>{let H,c=d.current;for(let i=0;i<12;i++){H=headHeat(D,{..
  near(H.t95/60,74.5,5,'minutes until 95 % warm');near(bad.t95/60,87.9,6,'the same, pessimistic');
  const f=H.field(H.at(Infinity));near(f.filter(0,24),s.filter,1.2,'middle of the filter');for(const [x,y,z,v] of [[20,43,60,51.1],[-120,43,60,48.5],[20,43,34,50.3],[0,30,90,53.2]])near(f.sink(x,y,z),v,.5,'hood at '+[x,y,z]);assert(f.carrier(0,35,60)>f.sink(0,43,60),'heat flows from the carrier to the hood');
 }
+// ---- the same head at the NIR station: 980 nm LEDs, no filter. No report exists for it, so these checks are about physics, not about numbers of a design
+{
+ for(let nLed=4;nLed<=8;nLed++){
+  const d={...NIR_BOX_DESIGN,nLed},t=traceHead(traceConfig(d),{nRays:200000,keepPaths:200}),m=lineMetrics(t);
+  near(m.etaBand,.409,.004,nLed+' NIR LEDs, share on the line');assert(closes(t));assert.equal(t.absorbed.filter,0);assert(checkClearances(d).ok);
+  near(1-t.flour-t.loss.escaped,LOST_NIR,.004,'NIR light that stays in the head');
+  for(const {pts,status} of t.paths)if(status==='flour')near(toWorld(d,...pts.at(-1).slice(1))[1],0,1e-6,'ray ends on the flour');
+ }
+ assert.equal(sameLight('rodbox','nir'),'rodbox');assert.equal(maxCurrent(NIR_BOX_DESIGN),.7);
+ const D=fields(HEAD_ASSETS.rodbox),H=headHeat(D,NIR_BOX_DESIGN),s=H.steady,p=ledPoint(NIR_BOX_DESIGN,s.chip);
+ near(p.pEl,.7*LEDS.nir.vf(.7,s.chip),1e-9,'NIR LED');near(s.P,8*(p.pEl-p.pOpt*(1-LOST_NIR)),.01,'all power that is not light leaving the head is heat');near(hoodHeat(s.S,25,D.box.sim),s.P,.01,'the hood gives away all heat');
+ assert(s.P<headHeat(D,UV_BOX_DESIGN).steady.P,'less heat than with UV');assert(s.chip>s.board&&s.board>s.carrier&&s.carrier>s.fins&&s.rails>s.leg);assert(s.chip<LEDS.nir.tjMax&&headHeat(D,{...NIR_BOX_DESIGN,ambient:35,safe:true}).steady.worst<LEDS.nir.tjMax);
+ assert.equal(s.filter,null);near(s.lens,s.rails,1e-9,'no filter, so the lens is as warm as its rails');
+ let last=0;for(const {t,hist} of H.snaps){assert(hist.tj>=last-1e-6&&hist.tj<=H.tj+.01);last=hist.tj;assert.equal(hist.filterMax,null);assert(t<=headEnd('rodbox'))}assert(H.t95>1800&&H.t95<headEnd('rodbox'));
+ const f=H.field(H.at(Infinity)),end=H.at(headEnd('rodbox'));near(f.lens(0,26.5),s.rails,1.5,'field of the lens');near(end.lensMax,s.lens,1,'lens at the end of the warm-up');near(end.chip,s.chip,1,'LED at the end of the warm-up');assert(Object.values(f).every(v=>typeof v!=='number'||Number.isFinite(v)));
+}
 // ---- water-cooled: heat, against the numbers of its simulation report
 {
  const D=fields(HEAD_ASSETS.rodwater),at=(o,B)=>lit(D,{...UV_WATER_DESIGN,...o},B),H=at({}),s=H.steady,bad=at({safe:true}),nir={nirOn:true,flow:D.water.qNir};
@@ -117,7 +135,7 @@ for(const led of ['nichia','nir'])for(const optic of opticsFor(led)){
  const from=led==='nir'?NIR:UV_DESIGN,d=withOptic({...from,nLed:5,ambient:30},optic);
  assert.equal(d.led,led);assert.equal(d.nLed,5);assert.equal(d.ambient,30);assert.equal(d.L,isHead(d)?HEADS[optic].L:34);
 }
-assert(!opticsFor('nir').some(k=>HEADS[k]));assert.deepEqual(opticsFor('nichia').slice(0,4),Object.keys(HEADS));
+assert.deepEqual(opticsFor('nir').filter(k=>HEADS[k]),['rodbox']);assert.deepEqual(opticsFor('nichia').slice(0,4).sort(),Object.keys(HEADS).sort());for(const led in START)assert.equal(opticsFor(led)[0],START[led].optic);
 assert.equal(withOptic({...UV_DESIGN,current:.9},'rodfan').current,.9);
 // a head for less light comes with its own current, and the way back too
 assert.equal(withOptic(UV_DESIGN,'rodbox').current,.42);assert.equal(withOptic(UV_BOX_DESIGN,'rodwater').current,.39);assert.equal(withOptic(UV_WATER_DESIGN,'rodlens').current,1.1);
@@ -125,5 +143,5 @@ assert.equal(withOptic(UV_WATER_DESIGN,'rodbox').flow,undefined);assert.equal(wi
 const line=(d,tj)=>JSON.parse(read(new URL('./assets/presets/index.json',import.meta.url)))[[d.led,d.nLed,d.optic].join('-')].eta*2*d.nLed*ledPoint(d,tj).pOpt;
 near(line(UV_DESIGN,H.tj),5.9,.1,'W on the line, whole head');
 near(line(UV_FAN_DESIGN,57.8),6.2,.1,'W on the line, head with fans');
-near(line(UV_BOX_DESIGN,60.8),2.33,.04,'W on the line, head without fan');near(line(UV_WATER_DESIGN,36.3),2.33,.04,'W on the line, water-cooled head');
+near(line(UV_BOX_DESIGN,60.8),2.33,.04,'W on the line, head without fan');near(line(NIR_BOX_DESIGN,50.3),2.76,.03,'W on the line, NIR head without fan');near(line(UV_WATER_DESIGN,36.3),2.33,.04,'W on the line, water-cooled head');
 console.log('new UV heads, standard, with fans, without fan and water-cooled: share, drive, heat and warm-up agree with the design');

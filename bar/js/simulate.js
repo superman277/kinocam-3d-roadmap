@@ -45,7 +45,7 @@ export function createHeatRun(renderer) {
     solver.usual = all;
     if (!Number.isFinite(r)) throw Error('The solver lost its way: this graphics card calculates too coarsely for it'); return true;
   }
-  function grids(msg) { return new Promise((ok, no) => { worker ??= new Worker(new URL('../../js/studio/heat_worker.js?v=sim1', import.meta.url), {type: 'module'}); worker.onmessage = e => e.data.error ? no(Error(e.data.error)) : ok(e.data); worker.onerror = e => { worker = null; no(Error(e.message || 'The grid could not be made')); }; worker.postMessage(msg); }); }
+  function grids(msg) { return new Promise((ok, no) => { worker ??= new Worker(new URL('../../js/studio/heat_worker.js?v=box1', import.meta.url), {type: 'module'}); worker.onmessage = e => e.data.error ? no(Error(e.data.error)) : ok(e.data); worker.onerror = e => { worker = null; no(Error(e.message || 'The grid could not be made')); }; worker.postMessage(msg); }); }
 
   /** Solved cells to means over blocks, one channel per part. */
   function condense(show, px, keep) { const {to, share, fill} = show, out = new Float32Array(share.length); for (let i = 0; i < to.length; i++) { const k = to[i]; if (k >= 0) out[k] += px[i] * share[k]; } for (let i = 0; i < fill.length; i += 2) out[fill[i + 1]] = out[fill[i]]; return out; }

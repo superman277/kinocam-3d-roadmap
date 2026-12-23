@@ -44,7 +44,7 @@ export function createHeadPanel({setAdvancedMode,changed,result}){
    if(e.data?.kind==='headResult')result?.(e.data.r);
  });
  /** Loads the light heads, also before their tab is opened. */
- function wake(){if(!frame.hasAttribute('src'))frame.src='bar/index.html?v=sim1'}
+ function wake(){if(!frame.hasAttribute('src'))frame.src='bar/index.html?v=box1'}
  /** now: the new view has to be drawn before this returns. */
  function syncTab(t,now=false){
    tab=['thermal','optics'].includes(t)?t:'sleep';

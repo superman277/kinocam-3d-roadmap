@@ -464,12 +464,15 @@ function paintRangeFill(el) {
   el.style.setProperty('--fill', pct.toFixed(2) + '%');
 }
 
-/** Supplies of the UV head. Phase 2 adds the T-Link, which triggers the four colours. */
-function showDrivers(){const h=headState.get('nichia'),two=!h||isHead(h);$('head-drivers').textContent=sim.metrics.phase===2?(two?'2 T-Lights':'1 driver')+' + T-Link':two?'2 T-Lights, 1 per bar':'1 for both bars'}
+/** Supplies of both heads. Phase 2 adds the T-Link, which triggers the four colours of the UV head. */
+function showDrivers(){
+ const two=led=>{const h=headState.get(led);return !h||isHead(h)},all=led=>two(led)?'2 T-Lights, 1 per bar':'1 for both bars';
+ $('head-drivers').textContent=sim.metrics.phase===2?(two('nichia')?'2 T-Lights':'1 driver')+' + T-Link':all('nichia');$('nir-drivers').textContent=all('nir');
+}
 function changeHead(d){
  headState.set(d.led,d);appState.sceneView?.setBarDesign(d);
  const nir=d.led==='nir', prefix=nir?'nir':'head', w=2*d.nLed*ledPoint(d,25).pEl;
- if(!nir)showDrivers();
+ showDrivers();
  $(prefix+'-count').textContent='2 × '+d.nLed+' LEDs';
  $(prefix+'-watts').textContent=w.toFixed(1)+' W';
 }
@@ -881,7 +884,7 @@ function exportMachineReport(kind) {
       ['Delay from VIS to NIR image', `${pc.delay.toFixed(1)} s`],
     ];
     const pictures = [
-      ...shootWithoutFrame(view, [{ name: 'machine', objects: ['Gantry_Z_Carriage', 'LED_Mount_UV', 'LED_Mount_NIR', 'Conveyor_Assembly', 'TLight_1', 'TLight_1_Aux', 'Driver_NIR', 'External_PC_Group'], dir: [1, -.485, .575], fill: .88 }]),
+      ...shootWithoutFrame(view, [{ name: 'machine', objects: ['Gantry_Z_Carriage', 'LED_Mount_UV', 'LED_Mount_NIR', 'Conveyor_Assembly', 'TLight_1', 'TLight_1_Aux', 'TLight_2', 'TLight_2_Aux', 'Driver_UV', 'Driver_NIR', 'External_PC_Group'], dir: [1, -.485, .575], fill: .88 }]),
       ...shootStations(view),
     ];
     const caption = { machine: 'The machine. The example mounting frame is left out.', both: 'Both stations from the front: VIS camera above the UV head, NIR camera above the NIR head.',

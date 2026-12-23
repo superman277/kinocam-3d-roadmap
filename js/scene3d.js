@@ -19,7 +19,7 @@ import {getBar,disposeBar} from '../bar/js/bar.js';
 import {blowerRun} from '../bar/js/blower.js';
 import {coolingUnit} from '../bar/js/cooling_unit.js';
 import {getUvHead,isMount} from '../bar/js/uvhead.js';
-import {isHead,isFan,isWater,UV_DESIGN,NIR_DESIGN} from '../bar/js/lens_config.js';
+import {isHead,isFan,isWater,START} from '../bar/js/lens_config.js';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -808,7 +808,7 @@ export async function createScene3D(element,options={}) {
       const file=d.assets?.modules?.[i] || name;
       let root;
       try {
-        root=(await loader.loadAsync(new URL(file+'?v=sim1',baseUrl).href)).scene;
+        root=(await loader.loadAsync(new URL(file+'?v=box1',baseUrl).href)).scene;
         for(const node of required) if(!root.getObjectByName(node))
           throw new Error('Missing required GLB node '+node);
         prepare(root,{anisotropy:aniso});
@@ -840,7 +840,7 @@ export async function createScene3D(element,options={}) {
     // the painted picture of the monitor lies behind the live screen
     at('PC_Monitor_Hypercube').traverse(o=>{if(o.isMesh&&/^(LCD|Spectrum|Control)/.test(o.material.name)){o.userData.welded=true;o.layers.mask=0;}});
     weld(at('External_PC_Group'),partsOf(at('External_PC_Group'),/^PC_Live_Screen$/),{name:'Computer'});
-    for(const n of ['TLight_1','TLight_1_Aux','Driver_NIR','Phase2_Group'])if(at(n))weld(at(n),partsOf(at(n)),{name:n+'_Weld'});
+    for(const n of ['TLight_1','TLight_1_Aux','TLight_2','TLight_2_Aux','Driver_NIR','Phase2_Group'])if(at(n))weld(at(n),partsOf(at(n)),{name:n+'_Weld'});
     return held;
   }
 
@@ -851,7 +851,7 @@ export async function createScene3D(element,options={}) {
   const [stdSet] = await Promise.all([
     loadModuleSet(base, { highRes: false, allowFallback: true }),
     getBar().catch(() => null).finally(step),
-    getUvHead().catch(() => null).finally(step),
+    getUvHead(START.nichia.optic).catch(() => null).finally(step),      // both stations start with it
   ]);
   tierCache.standard = stdSet.assets;
   let activeAssets = stdSet.assets;
@@ -1201,12 +1201,12 @@ export async function createScene3D(element,options={}) {
     return port;
   });
   let installed = original.slice();
-  // UV station: the new UV head. NIR station: the B01 bars. They replace the old 12-LED bars of the GLB permanently.
+  // Both stations start with the head without fan (START). The heads chosen in the Lighting Lab replace the old 12-LED bars of the GLB permanently.
   const b01Mode = true;
   for(const bar of original) if(bar) bar.visible = false;
   rig.setGlbHeatsinkHidden(true);
   let frameOn=options.showFrame ?? true;
-  const barPairs=[null,null],barVersion=[0,0],barConfigs=[{...UV_DESIGN},{...NIR_DESIGN}];
+  const barPairs=[null,null],barVersion=[0,0],barConfigs=[{...START.nichia},{...START.nir}];
   /** Height, width and middle (mm) of the head at a station, and from where to look at it. */
   function headSpan(i){return isHead(barConfigs[i])?{rodfan:[190,330,48,1,-.62,.40],rodbox:[190,330,46,1,-.62,.40],rodwater:[180,320,40,1,-.62,.40]}[barConfigs[i].optic]??[272,330,86,1,-.62,.40]:[124,176,36,1,-.46,.48]}
   /** Middle of the M12 plugs of a new head: half their distance, height (mm). */
@@ -1285,11 +1285,11 @@ export async function createScene3D(element,options={}) {
     if(token!==barVersion[idx]||disposed)return;
     const pair=new T.Group();pair.name=idx?'NIR_Head':'UV_Head';
     if(fresh){
-      const loose=u=>/^hose_/.test(u.name),body=lib.buildMerged(d.nLed,u=>!isMount(u)&&!loose(u)),mount=lib.buildMerged(d.nLed,isMount);
+      const loose=u=>/^hose_/.test(u.name),body=lib.buildMerged(d.nLed,d.led,u=>!isMount(u)&&!loose(u)),mount=lib.buildMerged(d.nLed,d.led,isMount);
       body.scale.setScalar(mm);mount.scale.setScalar(mm);
       mount.name='FixedRailMount';mount.visible=frameWipe?.shown??frameOn;mount.traverse(o=>{o.userData.noBox=true});
       pair.add(body,mount,plugs(d.optic));
-      if(isWater(d)){const unit=coolingUnit(),tubes=lib.buildMerged(d.nLed,loose);unit.scale.setScalar(mm);tubes.scale.setScalar(mm);tubes.traverse(o=>{o.userData.noBox=true});pair.add(unit,tubes);}      // the tubes are as loose as the cables: they do not count for the size of the head
+      if(isWater(d)){const unit=coolingUnit(),tubes=lib.buildMerged(d.nLed,d.led,loose);unit.scale.setScalar(mm);tubes.scale.setScalar(mm);tubes.traverse(o=>{o.userData.noBox=true});pair.add(unit,tubes);}      // the tubes are as loose as the cables: they do not count for the size of the head
       lib.onTexture.add(()=>{stage.touch();dirty=true});
     }else for(let sign of [-1,1]){
       const part=assemble(d),a=35*Math.PI/180;

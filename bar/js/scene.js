@@ -148,9 +148,9 @@ export function createScene(host) {
   const ko = new THREE.Group();
   scene.add(cad, rays, heat, ductGhost, ko);
   rays.userData.stage = ko.userData.stage = 'glow';          // light and lines: drawn anew in every picture
-  // the new UV heads: standard, with fans, without fan, water-cooled. Only the chosen one is loaded and shown
-  const headSet = Object.fromEntries(['rodlens', 'rodfan', 'rodbox', 'rodwater'].map(kind => [kind, createHeadView(kind)]));
-  let head = headSet.rodlens;
+  // the line heads: standard without fan, with heatsinks, with fans, water-cooled. Only the chosen one is loaded and shown
+  const headSet = Object.fromEntries(['rodbox', 'rodlens', 'rodfan', 'rodwater'].map(kind => [kind, createHeadView(kind)]));
+  let head = headSet.rodbox;
   for (const h of Object.values(headSet)) scene.add(h.root);
   // a piece of the 18 x 16 mm gantry rail for the mounting view
   const railPiece = new THREE.Mesh(new THREE.BoxGeometry(18, 16, 176), new THREE.MeshStandardMaterial({name: 'Satin aluminium'}));
@@ -268,8 +268,8 @@ export function createScene(host) {
   const gltfLoader = new GLTFLoader();
   const modelsBase = new URL('../../assets/models/', import.meta.url);
   Promise.all([
-    gltfLoader.loadAsync(new URL('conveyor.glb?v=sim1', modelsBase).href).catch(() => null),
-    gltfLoader.loadAsync(new URL('gantry.glb?v=sim1', modelsBase).href).catch(() => null),
+    gltfLoader.loadAsync(new URL('conveyor.glb?v=box1', modelsBase).href).catch(() => null),
+    gltfLoader.loadAsync(new URL('gantry.glb?v=box1', modelsBase).href).catch(() => null),
   ]).then(([conv, gant]) => {
     if (conv?.scene) {
       const fb = conv.scene.getObjectByName('Flour_Bed');
@@ -858,7 +858,7 @@ export function createScene(host) {
       for (const f of readyListeners) f();
     }).catch(e => { h.asked = false; host.insertAdjacentText('beforeend', 'UV head model could not be loaded'); console.error(e); });
   }
-  loadHead('rodlens');
+  loadHead('rodbox');
   /** The drawer contact: the light is on only while both drawers are in. */
   for (const h of Object.values(headSet)) h.onLight(on => { if (h !== head) return; lit = on; if (on) strike(); setMode(mode); lightListener?.(on); });
   let lightListener = null; const readyListeners = [];
@@ -950,7 +950,7 @@ export function createScene(host) {
     if (isHead(d)) {
       for (const child of [...adapter.children]) disposeBar(child);
       rebuildDuctGhost(null);
-      loadHead(d.optic); head.build(d.nLed);
+      loadHead(d.optic); head.build(d.nLed, d.led);
       poseHead(); buildKeepout(); setMode(mode);
       return;
     }
@@ -1259,7 +1259,7 @@ export function createScene(host) {
   halo.name = 'Part_under_the_pointer'; halo.visible = false; halo.matrixAutoUpdate = false; halo.frustumCulled = false; halo.renderOrder = 12; halo.userData.stage = 'glow'; halo.raycast = () => {}; scene.add(halo);
   function mark(m) {
     if (marked === m) return;
-    marked = m; halo.visible = Boolean(m) && m.userData.unit.mat !== 'led_chip';
+    marked = m; halo.visible = Boolean(m) && !m.userData.unit.mat.endsWith('_chip');
     if (halo.visible) { halo.geometry = m.geometry; m.updateWorldMatrix(true, false); halo.matrix.copy(m.matrixWorld); halo.matrixWorldNeedsUpdate = true; const c = cutPlane(); cutMaterial(halo.material, c ? [c] : []); }
     dirty = true;
   }

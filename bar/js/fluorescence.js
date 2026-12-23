@@ -27,7 +27,7 @@ export function cameraCounts(E,exposureMs,{cal=mWPerCount,spread=1}={}){
   return {samples,clipMs,clipped:exposureMs>=clipMs,peak:samples[peakBand].high};
 }
 
-export function fluorescence(fitCanvas, {onVisibilityChange = null} = {}) {
+export function fluorescence(fitCanvas, {onVisibilityChange = null, onMapChange = null} = {}) {
   const $=id=>document.getElementById(id);
   const win=$('fl-window'), btn=$('btn-fl'), map=$('lab-map-window');
   const chart=$('fl-chart'),calInput=$('fl-cal');
@@ -57,23 +57,39 @@ export function fluorescence(fitCanvas, {onVisibilityChange = null} = {}) {
   $('fl-reset').onclick=start;
   const floating=makeFloatingWindow(win,{id:'b01-fl',defaultAnchor:'top-right',
     minWidth:322,minHeight:268,onResize:draw});
+  /**
+   * Its place: above the light map and below the buttons. On a low stage it goes up beside the buttons, which app.js moves to its left,
+   * and the map makes its curves lower, leaves them out or folds up, so that both title bars stay in reach.
+   */
+  let curvesNow=0, mapNeeds=0, folded=false, keepMap=false;      // folded: by this window, not by the user. keepMap: the user opened it again
+  function foldMap(on){folded=on;map.classList.toggle('is-min',on);onVisibilityChange?.(!win.hidden);onMapChange?.()}
+  $('btn-map-win-min')?.addEventListener('click',()=>{keepMap||=folded;folded=false});
   function dock(){
     if(win.hidden||win.classList.contains('is-floated'))return;
-    const stage=win.parentElement;
+    const stage=win.parentElement,gap=8,small=82;
     if(!stage.clientWidth)return;
-    const space=map.offsetTop-58;
     win.style.width=Math.min(stage.clientWidth-16,Math.max(354,map.offsetWidth))+'px';
-    win.style.left=Math.max(8,map.offsetLeft+map.offsetWidth-win.offsetWidth)+'px';
-    // At short viewport heights the active window overlaps the map.
-    win.style.top=Math.max(8,map.offsetTop-win.offsetHeight-8)+'px';
-    win.style.setProperty('--plot-h',Math.max(82,Math.min(185,space-(document.body.classList.contains('client')?177:210)))+'px');
+    win.style.left=Math.max(gap,map.offsetLeft+map.offsetWidth-win.offsetWidth)+'px';
+    const buttons=stage.querySelector('.stage-top-right'),under=Math.max(50,buttons.offsetTop+buttons.offsetHeight+gap),beside=stage.clientWidth-(stage._inset||0)-win.offsetWidth-28>=190;
+    const body=win.querySelector('.map-win__body'),highest=beside?gap:under,rest=win.offsetHeight-body.clientHeight+body.scrollHeight-chart.offsetHeight;
+    if(!['is-floated','is-resized'].some(c=>map.classList.contains(c))&&(folded||!map.classList.contains('is-min'))){
+      if(!folded){const curves=map.querySelector('.rl-prof'),inside=map.querySelector('.map-win__body');mapNeeds=map.offsetHeight-inside.clientHeight+inside.scrollHeight-(curves.offsetHeight?curves.offsetHeight+6:0)}
+      const spare=win.classList.contains('is-min')?999:Math.floor(stage.clientHeight-12-mapNeeds-gap-rest-small-highest);      // px that are left for the curves
+      if(folded!==(spare<0&&!keepMap))foldMap(!folded);
+      const left=Math.min(124,spare-6);
+      if(!folded&&left!==curvesNow){curvesNow=left;map.classList.toggle('is-flat',left<56);map.style.setProperty('--curves',Math.max(56,left)+'px');onMapChange?.()}
+    }
+    const room=map.offsetTop-gap-rest;
+    win.style.setProperty('--plot-h',Math.min(185,room-under>=small?room-under:Math.max(small,room-highest))+'px');
+    win.style.top=Math.max(highest,map.offsetTop-win.offsetHeight-gap)+'px';
   }
   new ResizeObserver(()=>{dock();draw()}).observe(map);
   new MutationObserver(dock).observe(map,{attributes:true,attributeFilter:['style','class']});
   new ResizeObserver(()=>{dock();onVisibilityChange?.(!win.hidden)}).observe(win.parentElement);      // another window size: back to its place above the map
   new ResizeObserver(()=>{dock();draw()}).observe(win);
   function open(on){
-    win.hidden=!on;
+    win.hidden=!on;keepMap=false;
+    if(!on&&folded)foldMap(false);
     if(on)win.classList.remove('is-min');
     btn.setAttribute('aria-expanded',String(on));
     onVisibilityChange?.(on && !win.classList.contains('is-min'));

@@ -1,5 +1,5 @@
 /**
- * UV line head: the 3D model for the Lighting Lab, the Thermal tab and the machine view.
+ * Line head of both stations: the 3D model for the Lighting Lab, the Thermal tab and the machine view.
  * Head frame in mm: X along the light line, Y along the belt, Z up, origin on the mean flour under the camera.
  * Bar P sits on +Y, bar N on -Y. Both glass drawers slide out to +X. Shapes: assets/uvhead, and uvhead-fan,
  * uvhead-box and uvhead-water for the heads with fans, without fan and with water (all exported from the CAD).
@@ -9,7 +9,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {refine} from '../../js/finishes.js';
 import {HEAD_ASSETS} from './uvhead_optics.js';
 
-const at = (file, kind = 'rodlens') => new URL('../assets/' + HEAD_ASSETS[kind] + '/' + file + '?v=sim1', import.meta.url).href;
+const at = (file, kind = 'rodlens') => new URL('../assets/' + HEAD_ASSETS[kind] + '/' + file + '?v=box1', import.meta.url).href;
 const RAD = Math.PI / 180;
 /** Unit vectors of a bar in the head frame: along its light and across it. */
 function axes(tilt) { const S = Math.sin(tilt * RAD), C = Math.cos(tilt * RAD); return {S, C, LIGHT: {P: [0, -S, -C], N: [0, S, -C]}, ACROSS: {P: [0, C, -S], N: [0, C, S]}}; }
@@ -21,13 +21,15 @@ const LOOK = {
   pcb: [0xd59a70, .55, .36], graphite: [0x33373f, .20, .58], silicone: [0xd2553a, 0, .55], white_plastic: [0xe7e8e6, 0, .42], white_plastic2: [0xd6d8d8, 0, .36],
   black_plastic: [0x22252b, 0, .45], gold: [0xe8bd62, .9, .25], tin: [0xc4c8cd, .85, .32], ceramic: [0xf1efe4, 0, .5], thermostat: [0x2f55c8, .1, .42],
   alu: [0xd5dae1, .62, .34], fan_black: [0x3d424c, .12, .55], fan_rotor: [0x525966, .12, .45], filter_mat: [0xeae5d6, 0, .92], poly_black: [0x2c3037, 0, .48],
-  violet: [0x8559ee, .28, .38], led_chip: [0xcbb8ff, .1, .4],
-  quartz: [0xcfeaff, .05, .06, .30], bk7: [0xbfe6ff, .05, .06, .34], zwb2: [0x3f1aa6, .05, .10, .78], led_glass: [0xe9f0ff, 0, .05, .22],
+  violet: [0x8559ee, .28, .38], ember: [0xd9552f, .28, .38], led_chip: [0xcbb8ff, .1, .4], nir_chip: [0xffd2bd, .1, .4], mask: [0x1c1e22, .05, .5],
+  quartz: [0xcfeaff, .05, .06, .30], bk7: [0xbfe6ff, .05, .06, .34], zwb2: [0x3f1aa6, .05, .10, .78], led_glass: [0xe9f0ff, 0, .05, .22], nir_glass: [0xfff0ea, 0, .05, .22],
 };
+/** What is different at the NIR station: the LEDs and an orange front instead of the violet one. There is no filter in the drawer and no print of the UV version on the boards. */
+const AT_NIR = {violet: 'ember', led_chip: 'nir_chip', led_glass: 'nir_glass'}, NIR_LED = 'NIR LED, 980 nm, type still open';
 const isGlass = key => LOOK[key]?.length > 3;
 
 const library = new Map();
-/** kind: 'rodlens' for the standard head, 'rodfan' with fans, 'rodbox' without fan, 'rodwater' water-cooled. Each is loaded when it is first asked for. */
+/** kind: 'rodbox' for the standard head without fan, 'rodlens' with heatsinks, 'rodfan' with fans, 'rodwater' water-cooled. Each is loaded when it is first asked for. */
 export function getUvHead(kind = 'rodlens') {
   if (!library.has(kind)) library.set(kind, Promise.all([
     new GLTFLoader().loadAsync(at('uvhead.glb', kind)),
@@ -92,6 +94,14 @@ function makeLibrary(root, data) {
     u.explode = spread(u, LIGHT, ACROSS, data.geo.sink.kind);
   }
 
+  const twins = new Map();
+  /** A part as it is at the NIR station. */
+  function atNir(u) {
+    if (!AT_NIR[u.mat] && u.part !== 'E2') return u;
+    if (!twins.has(u)) twins.set(u, {...u, mat: AT_NIR[u.mat] ?? u.mat, label: u.part === 'E2' ? NIR_LED : u.label});
+    return twins.get(u);
+  }
+
   /** Bar frame of the CAD (x, u, t = -w) to the head frame. */
   const barFrame = bar => new T.Matrix4().makeTranslation(0, (bar === 'P' ? 1 : -1) * HEAD_L * S, HEAD_L * C)
     .multiply(new T.Matrix4().makeRotationX((bar === 'P' ? -1 : 1) * HEAD_TILT * RAD));
@@ -115,11 +125,11 @@ function makeLibrary(root, data) {
     return out;
   }
 
-  // printed side of the LED board: the face towards the light, with the artwork of the real board
+  // printed side of the LED board: the face towards the light, with the artwork of the real board (n = 0: plain black)
   const prints = new Map(), textures = new Map(), [x0, x1, hw] = data.geo.pcb;
   function boardPrint(n) {
     if (prints.has(n)) return prints.get(n);
-    if (!textures.has(n)) {
+    if (n && !textures.has(n)) {
       const t = new T.TextureLoader().load(at('board' + n + '.webp'), () => onTexture.forEach(f => f()));
       t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8; textures.set(n, t);
     }
@@ -137,7 +147,7 @@ function makeLibrary(root, data) {
       const geo = new T.BufferGeometry();
       geo.setAttribute('position', new T.Float32BufferAttribute(P, 3)); geo.setAttribute('normal', new T.Float32BufferAttribute(N, 3)); geo.setAttribute('uv', new T.Float32BufferAttribute(U, 2));
       geo.computeBoundingBox(); geo.computeBoundingSphere();
-      const u = {name: 'pcb_print_' + bar, part: 'E1', group: 'board_' + bar, mat: 'print' + n, geo};
+      const u = {name: 'pcb_print_' + bar, part: 'E1', group: 'board_' + bar, mat: n ? 'print' + n : 'mask', geo};
       finish(u); out.push(u);
     }
     prints.set(n, out);
@@ -150,21 +160,24 @@ function makeLibrary(root, data) {
     const [color, metalness, roughness, opacity] = LOOK[key] || [0x888888, .2, .5];
     const m = new T.MeshStandardMaterial({name: key, color, metalness, roughness});
     if (opacity) Object.assign(m, {transparent: true, opacity, depthWrite: false, side: T.DoubleSide, envMapIntensity: 1.6});
-    if (key === 'led_chip') { m.emissive.set(0x9a66ff); m.emissiveIntensity = 2.2; }
-    if (key === 'led_glass') { m.emissive.set(0x7d4dff); m.emissiveIntensity = .5; }
+    if (key === 'led_chip' || key === 'nir_chip') { m.emissive.set(key === 'led_chip' ? 0x9a66ff : 0xff4a1e); m.emissiveIntensity = 2.2; }
+    if (key === 'led_glass' || key === 'nir_glass') { m.emissive.set(key === 'led_glass' ? 0x7d4dff : 0xff5a2c); m.emissiveIntensity = .5; }
     return refine(m);                                       // the finish of the real part (js/finishes.js)
   }
 
-  /** All parts for n LEDs per bar. */
-  const list = n => [...[...units.values()].filter(u => !u.name.startsWith('led_')), ...leds(n), ...boardPrint(n)];
+  /** All parts for n LEDs per bar at a station (led: 'nichia' or 'nir'). */
+  function list(n, led) {
+    const nir = led === 'nir', all = [...[...units.values()].filter(u => !u.name.startsWith('led_')), ...leds(n), ...boardPrint(nir ? 0 : n)];
+    return nir ? all.filter(u => !u.name.startsWith('filter_')).map(atNir) : all;
+  }
 
   /**
    * One mesh per part, in the assembled position. Every mesh knows its label, bar, drawer and the way it moves apart.
    * filter(unit) picks the parts.
    */
-  function build(n, filter = () => true) {
+  function build(n, led, filter = () => true) {
     const group = new T.Group(); group.name = 'UV_line_head';
-    for (const u of list(n)) {
+    for (const u of list(n, led)) {
       if (!filter(u)) continue;
       const m = new T.Mesh(u.geo, material(u.mat));
       m.name = u.name; m.userData = {unit: u, label: u.label, bar: u.bar, drawer: u.drawer, glass: isGlass(u.mat), ownMaterial: true};
@@ -176,11 +189,11 @@ function makeLibrary(root, data) {
   }
 
   /** Few meshes, one per material: for the machine view. */
-  function buildMerged(n, filter = () => true) {
+  function buildMerged(n, led, filter = () => true) {
     const group = new T.Group(), by = new Map(); group.name = 'UV_line_head';
-    for (const u of list(n)) if (filter(u)) { if (!by.has(u.mat)) by.set(u.mat, []); by.get(u.mat).push(u.geo); }
+    for (const u of list(n, led)) if (filter(u)) { if (!by.has(u.mat)) by.set(u.mat, []); by.get(u.mat).push(u.geo); }
     for (const [key, geos] of by) {
-      const m = new T.Mesh(key.startsWith('print') ? joinPrint(geos) : join(geos), material(key));
+      const m = new T.Mesh(/^(print|mask)/.test(key) ? joinPrint(geos) : join(geos), material(key));
       m.name = 'uvhead_' + key; m.userData.ownGeometry = m.userData.ownMaterial = true;
       m.castShadow = !isGlass(key); m.receiveShadow = true; if (isGlass(key)) m.renderOrder = 2;
       group.add(m);

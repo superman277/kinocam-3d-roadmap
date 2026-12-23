@@ -41,7 +41,7 @@ export function createSimPanel(host, {head, go, wake, renderer}) {
 
   /** Opens the tab where the result can be seen and waits until the head is there. */
   async function open(tab) {
-    wake(); go(tab); const t = performance.now(); while (!(api()?.ready && api().tab === tab)) { if (api() && api().head === '' && performance.now() - t > 1500) throw Error('These solvers are for the new UV heads. Choose one under Optics in the Lighting Lab.'); if (performance.now() - t > 30000) throw Error('The light head did not load.'); await pause(120); }
+    wake(); go(tab); const t = performance.now(); while (!(api()?.ready && api().tab === tab)) { if (api() && api().head === '' && performance.now() - t > 1500) throw Error('These solvers are for the UV line heads. Choose UV 365 and one of them under Optics in the Lighting Lab.'); if (performance.now() - t > 30000) throw Error('The light head did not load.'); await pause(120); }
     const q = await api().load(); q.light.live = s.live; return q;
   }
   function say(text) { note.textContent = text; note.hidden = !text; clearTimeout(say.t); if (text) say.t = setTimeout(() => say(''), 9000); }
@@ -57,7 +57,7 @@ export function createSimPanel(host, {head, go, wake, renderer}) {
     const going = busy(i); c.root.classList.toggle('is-running', going); c.bar.parentElement.hidden = !going && i?.state !== 'done'; c.bar.style.width = (100 * (i?.k ?? 0)).toFixed(1) + '%'; const text = going ? 'Stop' : i?.state === 'done' ? 'Run again' : labels; if (c.run.textContent !== text) c.run.textContent = text; c.run.disabled = !ready && !going; c.run.classList.toggle('is-stop', going); c.hold.hidden = !going || i.state === 'building'; c.hold.textContent = i?.state === 'paused' ? 'Go on' : 'Pause'; return going;
   }
   function tick() {
-    const q = parts(), a = api(); if (!q || !a.head || !a.known) { for (const c of [heat, light, air]) { state(c, null, false, 'Run'); c.eta.textContent = a && !a.head ? 'Only for the new UV heads. Choose one in the Lighting Lab.' : 'Loading the light head…'; c.left.textContent = ''; c.more.hidden = true; } return; }
+    const q = parts(), a = api(); if (!q || !a.head || !a.known) { for (const c of [heat, light, air]) { state(c, null, false, 'Run'); c.eta.textContent = a && !a.head ? 'Only for the UV line heads. Choose UV 365 and one of them in the Lighting Lab.' : 'Loading the light head…'; c.left.textContent = ''; c.more.hidden = true; } return; }
     { // heat
       const i = q.heat.info, going = state(heat, i, true, 'Run'), [body, drawer] = CELLS[s.heatCells], [Name, name] = COOLER[a.head] ?? COOLER.rodlens, p = going ? null : q.heat.plan({body, drawer, mode: s.heatMode, end: a.end, power: s.power}), run = q.heat.run;
       heat.eta.textContent = i.state === 'paused' ? 'Paused' : going ? i.phase + (i.mode === 'warm' && i.t ? ' · minute ' + (i.t / 60).toFixed(i.t < 600 ? 1 : 0) + ' of ' + i.end / 60 : '') : i.state === 'failed' ? i.error : p ? many(p.sizes.body + p.sizes.drawer) + ' cells' : ''; heat.left.textContent = going ? 'about ' + clock(i.left) + ' left' : i.state === 'done' && run?.made === undefined && i.seconds ? 'took ' + clock(i.seconds) : p ? 'about ' + clock(p.total / 1000) : '';

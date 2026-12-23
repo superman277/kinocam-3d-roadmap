@@ -28,15 +28,16 @@ export function createHeadView(kind = 'rodlens') {
   const uniforms = {body: {value: null}, glass: {value: null}, bodySize: {value: new T.Vector3(1, 1, 1)}, body0: {value: new T.Vector3()}, bodySym: {value: 1}, kCar: {value: 1}, bodyRange: {value: new T.Vector4()}, sinkTop: {value: 46.5}, glassLong: {value: 0},
     glassSize: {value: new T.Vector2(1, 1)}, glassW0: {value: 0}, glassLo: {value: new T.Vector4()}, glassHi: {value: new T.Vector4()}, glassK: {value: new T.Vector4(1, 1, 1, 1)},
     base: {value: 25}, leg: {value: 25}, fBody: {value: 1}, fGlass: {value: 1}, tBoard: {value: 25}, tChip: {value: 25}, lo: {value: 25}, hi: {value: 130}};
-  let lib = null, model = null, n = 0, parts = [], heatMats = [], heatOn = false, planes = [], heat = null, moving = false, listener = null;
+  let lib = null, model = null, n = 0, station = '', parts = [], heatMats = [], heatOn = false, planes = [], heat = null, moving = false, listener = null;
   const solids = new Map();
   const pose = {open: false, sinks: true, mount: true, only: ''}, anim = {explode: {v: 0, to: 0, ms: 1250}, drawer: {v: 0, to: 0, ms: 1100}};
   const fan = kind === 'rodfan', wet = kind === 'rodwater', air = fan ? blownAir() : wet ? waterFlow() : kind === 'rodbox' ? risingAir({y: 44.5, base: -2, h: 7, z0: 8, len: 84, x0: -121, n: 18, join: 32}) : risingAir({y: 37.17, base: 10, h: 40, z0: 32, len: 150}); root.add(air.mesh);
 
   async function load() { lib ??= await getUvHead(kind); return lib; }
-  function build(count) {
-    if (!lib || (model && n === count)) return false;
-    clear(); n = count; model = lib.build(n); root.add(model);
+  /** count: LEDs per bar. led: 'nichia' or 'nir', the station it stands at. */
+  function build(count, led) {
+    if (!lib || (model && n === count && station === led)) return false;
+    clear(); n = count; station = led; model = lib.build(n, led); root.add(model);
     parts = model.children.map(m => ({m, u: m.userData.unit, finish: m.material, opacity: m.material.opacity, glassy: m.material.transparent, id: heatPart(m.name, kind), heat: null}));
     const far = Math.max(...parts.map(p => p.u.explode?.length() || 0));
     for (const p of parts) {
@@ -59,7 +60,7 @@ export function createHeadView(kind = 'rodlens') {
     const key = packKey(); if (key === (packed?.key ?? '')) return false;
     const had = release(); if (!key || !now && !packs.has(key)) return had;
     if (!packs.has(key)) {
-      const seen = parts.filter(p => p.m.visible), hot = seen.filter(p => p.m.material === p.heat), cold = seen.filter(p => p.m.material === p.finish && plain(p.m) && p.u.mat !== 'led_chip'), meshes = [];
+      const seen = parts.filter(p => p.m.visible), hot = seen.filter(p => p.m.material === p.heat), cold = seen.filter(p => p.m.material === p.finish && plain(p.m) && !p.u.mat.endsWith('_chip')), meshes = [];
       const w = weld(model, cold.map(p => p.m), {name: 'Head_still', material: packMaterial}); if (w) meshes.push(w);
       if (hot.length) meshes.push(packHeat(hot));
       packs.set(key, {key, meshes, from: [...cold, ...hot]});
@@ -128,7 +129,7 @@ export function createHeadView(kind = 'rodlens') {
     return active ? 3 : other ? 2 : blows ? 1 : 0;
   }
   const lightOn = () => anim.drawer.v < .06 && anim.drawer.to === 0 && anim.explode.v < .02;
-  function setGlow(k) { for (const p of parts) { if (p.u.mat === 'led_chip') p.finish.emissiveIntensity = 2.2 * k; if (p.u.mat === 'led_glass') p.finish.emissiveIntensity = .5 * k; } }
+  function setGlow(k) { for (const p of parts) { if (p.u.mat.endsWith('_chip')) p.finish.emissiveIntensity = 2.2 * k; if (/^(led|nir)_glass$/.test(p.u.mat)) p.finish.emissiveIntensity = .5 * k; } }
 
   // ------------------------------------------------ heat
   function setHeatModel(H) {
@@ -162,7 +163,7 @@ export function createHeadView(kind = 'rodlens') {
     /** Everything solid in the assembled head as one geometry, for the filled cut faces. */
     solid() {
       const key = n + '/' + (pose.open ? 1 : 0) + (pose.sinks ? 1 : 0) + (pose.mount && !pose.open ? 1 : 0); if (solids.has(key)) return solids.get(key);
-      const g = lib.join(parts.filter(p => p.m.visible && !p.glassy && !p.u.mat.startsWith('print')).map(p => p.u.geo)); solids.set(key, g); return g;
+      const g = lib.join(parts.filter(p => p.m.visible && !p.glassy && !/^(print|mask)/.test(p.u.mat)).map(p => p.u.geo)); solids.set(key, g); return g;
     },
     /** Box of what is visible, in three.js coordinates. */
     box() { const b = new T.Box3(), t = new T.Box3(); root.updateMatrixWorld(true); for (const p of parts) if (p.m.visible) { t.copy(p.u.geo.boundingBox).applyMatrix4(p.m.matrixWorld); b.union(t); } return b; },

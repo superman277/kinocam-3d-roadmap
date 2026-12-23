@@ -254,7 +254,7 @@ const SETTLE = /* glsl */`
 /**
  * floor(): {normal, level, colour, middle, reach} of the bench. areas(): lights near the parts as in high.js. backdrop(): {deep, glow, at, aspect}.
  */
-export function createTracer({renderer, floor, areas, backdrop, surfaces = null, workerURL = new URL('./bvh_worker.js?v=sim1', import.meta.url)}) {
+export function createTracer({renderer, floor, areas, backdrop, surfaces = null, workerURL = new URL('./bvh_worker.js?v=box1', import.meta.url)}) {
   const v3 = () => new T.Vector3(), none = table(new Float32Array(4), 1, 1), noneU = table(new Uint32Array(4), 1, 1), u = x => ({value: x}), list = () => Array.from({length: LAMPS}, () => new T.Vector4());
   const shared = {tNodes: u(none), tTri: u(none), tNor: u(noneU), tUv: u(noneU), tMat: u(none), tMaps: u(labelSheet([])), tGrain: U.uGrain, uCut: u(new T.Vector4(0, 0, 0, 1)), uFloor: u(new T.Vector4(0, 0, 1, 0)), uSkin: u(1e-6), uMm: U.uMm, uFrame: U.uFrame,
     uSun: u(new T.Vector4(0, 0, 1, .99)), uSunC: u(new T.Color()), uSky: u(new T.Color()), uHorizon: u(new T.Color()), uBench: u(new T.Color()), uFloorC: u(new T.Color()), uMiddle: u(v3()), uReach: u(1), uDeep: u(new T.Color()), uGlow: u(new T.Color()), uBack: u(new T.Vector4(0, 0, 1, 1)), uView: u(new T.Vector4()),

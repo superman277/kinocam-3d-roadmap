@@ -1474,6 +1474,7 @@ button { cursor: pointer; }
 .stage-telemetry { font-size:12px; color:#e1e4ee; white-space:nowrap; transition:opacity .2s; }
 [data-mode="advanced"] .stage-telemetry { left:calc(var(--inset, 0px) + 88px); }
 .stage-top-right { display:flex; gap:8px; }
+.stage-top-right.is-aside { left:auto; flex-wrap:wrap; justify-content:flex-end; }   /* beside an open window (bar/js/app.js) */
 .lab-inspector,.lab-stage-col { min-width:0; }
 .lab-kpi__val { font-size:14px; }
 .study-bar-row:disabled { cursor:default; }

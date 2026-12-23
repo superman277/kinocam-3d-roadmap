@@ -6,6 +6,8 @@
  * The black rails cut the light at their true edges. The two polished end plates at |x| = 25.25 mm send light
  * back into the line; they reach down to 4.2 mm above the flour. Only the direct path counts, light that is
  * reflected back at a glass surface is lost. Same rules as the design calculation (26.9 % with 8 LEDs, 26.7 % for the other three heads).
+ *
+ * At the NIR station (cfg.led 'nir') the same head carries 980 nm LEDs: no filter in the drawer, and quartz and N-BK7 bend the light less.
  */
 export const HEAD = Object.freeze({
   L: 45.25, tilt: 31, nLedMax: 8,
@@ -22,8 +24,10 @@ export const HEAD_FAN = Object.freeze({...HEAD, L: 46.3, tilt: 32.5, channelEnd:
   filter: {...HEAD.filter, w0: 23.05}, lens: {...HEAD.lens, w0: 25.15}, clear: {camera: 1.44, metal: 4.02, glass: 13.18}});
 /** By optic of the design. The head without fan and the water-cooled one have the light parts, the angle and the camera gap of the head with fans. */
 export const HEADS = {rodlens: HEAD, rodfan: HEAD_FAN, rodbox: HEAD_FAN, rodwater: HEAD_FAN};
-/** Heads with the same light path share the stored ray traces. */
-export const sameLight = optic => optic === 'rodbox' || optic === 'rodwater' ? 'rodfan' : optic;
+/** Heads with the same light path share the stored ray traces. The NIR head has its own. */
+export const sameLight = (optic, led) => led !== 'nir' && (optic === 'rodbox' || optic === 'rodwater') ? 'rodfan' : optic;
+/** A head at 980 nm. The seat of the filter is empty, which counts as air. A plain chip of 1 mm stands for the LED that has not been chosen yet. */
+const atNir = H => ({...H, rod: {...H.rod, n: 1.4507}, filter: {...H.filter, n: 1}, lens: {...H.lens, n: 1.5078, alpha: 0}, chip: 1, glow: 1, chipShare: 1});
 /** Folder in bar/assets with the 3D model and the heat of a head. */
 export const HEAD_ASSETS = {rodlens: 'uvhead', rodfan: 'uvhead-fan', rodbox: 'uvhead-box', rodwater: 'uvhead-water'};
 const F = HEAD.filter, face = 1 - ((F.n - 1) / (F.n + 1)) ** 2;
@@ -52,7 +56,7 @@ function refract(r, nu, nw, n1, n2) {
 }
 
 export function traceHead(cfg, {nRays = 1000000, seed = 1, keepPaths = 300, xBin = .5, yBin = .25, xHalf = 32, yHalf = 12, onProgress = null} = {}) {
-  const H = HEADS[cfg.head] ?? HEAD, rnd = mulberry32(seed), {nLed} = cfg, hF = cfg.hFlour ?? 0, alpha = filterAlpha(cfg.filterT ?? H.filter.T);
+  const nir = cfg.led === 'nir', own = HEADS[cfg.head] ?? HEAD, H = nir ? atNir(own) : own, rnd = mulberry32(seed), {nLed} = cfg, hF = cfg.hFlour ?? 0, alpha = nir ? 0 : filterAlpha(cfg.filterT ?? H.filter.T);
   const t = H.tilt * Math.PI / 180, st = Math.sin(t), ct = Math.cos(t), L = H.L, X = H.mirrorX;
   const nx = Math.round(2 * xHalf / xBin), ny = Math.round(2 * yHalf / yBin), map = new Float64Array(nx * ny);
   const fx = .5, fu = .5, nfx = Math.round(2 * X / fx), nfu = 32, filtMap = new Float64Array(nfx * nfu);
@@ -102,7 +106,7 @@ export function traceHead(cfg, {nRays = 1000000, seed = 1, keepPaths = 300, xBin
       const dg = H.filter.t / r.dw, xm = r.x + dg / 2 * r.dx, um = r.u + dg / 2 * r.du, e = soak('filter', alpha, dg);
       const xq = Math.abs(xm) > X ? Math.sign(xm) * 2 * X - xm : xm;
       filtMap[Math.min(nfu - 1, Math.max(0, Math.floor((um + nfu * fu / 2) / fu))) * nfx + Math.min(nfx - 1, Math.max(0, Math.floor((xq + X) / fx)))] += e;
-      fly(dg, true); note();
+      fly(dg, !nir); note();
       T = refract(r, 0, 1, H.filter.n, 1); if (T < 0) { loss.tir += wt; break trace; }
       pass(T);
       if (Math.abs(r.u) >= H.filterClear) { loss.edges += wt; break trace; }

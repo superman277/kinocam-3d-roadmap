@@ -1,4 +1,4 @@
-import {bodyGrid, drawerGrid, showBody, showDrawer} from './heat_grid.js?v=sim1';
+import {bodyGrid, drawerGrid, showBody, showDrawer} from './heat_grid.js?v=box1';
 self.onmessage = e => {
   const {id, geo, body, drawer, absorbed, most, poor} = e.data;
   try {

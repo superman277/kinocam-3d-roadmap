@@ -1,4 +1,6 @@
-# UV head without fan, 365 nm (option for 1.5 W/cm²)
+# UV head without fan, 365 nm (standard)
+
+Since 23 December 2026 the viewer starts with this head at both stations. The NIR version exists only in the viewer: the same housing with 980 nm LEDs, whose type is still open, and without the filter. Everything below is about the UV version.
 
 The same two light bars as the [head with fans](../uv-head-fan/README.md), made for less light: **1.5 W/cm² in the middle of the line for hours, 2.0 W/cm² for up to 10 minutes**, with the 2 mm filter in place. At this level the head makes only 21 W of heat. One folded sheet of aluminium is roof, side walls, light skirt and cover over the plugs, and it is the cooler. No fan, no fins, no filter mat, no water. Smooth outside, easy to wipe.
 
@@ -12,7 +14,7 @@ The same two light bars as the [head with fans](../uv-head-fan/README.md), made 
 
 8 LEDs per bar, filter 75 %. Where there are two numbers, the first is simulated. The second is the pessimistic case: poor joints, 20 % less heat to the air because of a layer of flour, weaker heat radiation.
 
-| | without fan | with fans | standard head |
+| | without fan | with fans | with heatsinks |
 |---|---|---|---|
 | Made for, middle of the line | 1.5 W/cm², 2.0 for 10 min | 4 W/cm² | 3.8 W/cm² |
 | Height × width × length | 88 × 89 × 184 mm | 91 × 154 × 199 mm | 178 × 154 × 200 mm |

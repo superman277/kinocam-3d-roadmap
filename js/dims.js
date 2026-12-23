@@ -139,12 +139,13 @@ export function createDimsController({getSceneView, getMetrics, getDesign, getOp
     if (bar) headDims('led', 'UV head (installed)', 'UV head', bar, y0, COLORS[4]);
     const bar2 = headBox('NIR');
     if (bar2) headDims('led2', 'NIR head (installed)', 'NIR head', bar2, y0 + sp, '#fca5a5', [1, .42, .5]);   // from downstream: the UV head stands in front on the other side
-    const t1 = boxOf(view.scene.getObjectByName('TLight_1')), pc = boxOf(view.scene.getObjectByName('PC_Indus_Chassis'));
+    // the T-Lights of the heads that have them: a B01 bar has one box for both bars instead
+    const lights = ['TLight_1', 'TLight_2'].map(n => view.scene.getObjectByName(n)).filter(o => o?.visible), pc = boxOf(view.scene.getObjectByName('PC_Indus_Chassis'));
     const tl = d.t_light, p = d.pc_indus;
-    if (t1) {
-      const at = view.scene.getObjectByName('TLight_1').getWorldPosition(new T.Vector3()).multiplyScalar(1000);   // middle of the housing: the ear and the plugs stick out on one side
+    if (lights.length) {
+      const at = lights[0].getWorldPosition(new T.Vector3()).multiplyScalar(1000);   // middle of the housing: the ear and the plugs stick out on one side
       const tb = {min: new T.Vector3(at.x - tl.depth_x_mm / 2, at.y - tl.width_y_mm / 2, c.floor_z_mm + 2), max: new T.Vector3(at.x + tl.depth_x_mm / 2, at.y + tl.width_y_mm / 2, c.floor_z_mm + 2 + tl.height_mm)};
-      g.push({id: 'tlight', name: 'T-Light driver (×2, UV head)', view: [-.12, -1, 1.05], dims: boxDims('T-Light box', 'T-Light', tb, COLORS[5])});
+      g.push({id: 'tlight', name: `T-Light driver (×2${lights.length > 1 ? ' per head' : lights[0].name === 'TLight_2' ? ', NIR head' : ', UV head'})`, view: [-.12, -1, 1.05], dims: boxDims('T-Light box', 'T-Light', tb, COLORS[5])});
     }
     if (pc) g.push({id: 'pc', name: 'Industrial PC & monitor', dims: [
       ...boxDims('Industrial PC (with fins, feet)', 'PC', pc, COLORS[5]),
